@@ -255,6 +255,26 @@ void Report(uint8_t* base, int me) {
   while (g_results.size() > 8) g_results.pop_front();
 }
 
+void Forfeit(uint8_t* base, int me, bool won) {
+  if (me != 0 && me != 1) return;
+  Result r;
+  r.me = me;
+  r.quit = true;
+  for (int p = 0; p < 2; ++p) r.characters[p] = DisplayName(CharacterName(base, p));
+  r.health[me] = won ? 1.0f : 0.0f;
+  r.health[1 - me] = won ? 0.0f : 1.0f;
+  uint32_t tag = 0;
+  {
+    QuietFaults quiet;
+    r.tag = Read32(base, kGameInfo + kTagMode, &tag) && tag != 0;
+  }
+  REXLOG_INFO("[fight] quitality: {} vs {}, {} (player {} {}){}", r.characters[0], r.characters[1],
+              won ? "won by this side" : "lost by this side", me + 1, won ? "stayed" : "left", r.tag ? " (tag)" : "");
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_results.push_back(std::move(r));
+  while (g_results.size() > 8) g_results.pop_front();
+}
+
 bool Take(Result* out) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_results.empty()) return false;

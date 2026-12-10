@@ -38,8 +38,12 @@ void Confirm(int64_t final_upto);
 // The fight's rollback is over (lockstep again, or the session's end): every held free is done.
 void End();
 
+// mk9-lauta (2026-12-09): a boundary's stretch after the other threads go on and before the frame's own run (a
+// diagnostic: the operations made there were tagged with the frame before the boundary until 1.4.4)
+void SetWindow(bool open);
 struct Stats {
   uint64_t allocations = 0, frees_held = 0, undone = 0, forgotten = 0, freed_late = 0, virtual_ops = 0;
+  uint64_t in_window = 0;  // operations made in that stretch
 };
 Stats Totals();
 

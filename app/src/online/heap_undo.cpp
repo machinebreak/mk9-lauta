@@ -42,6 +42,7 @@ std::deque<Record> g_records;  // oldest first
 std::atomic<bool> g_active{false};
 std::atomic<int64_t> g_frame{0};
 thread_local bool g_doing = false;  // this thread frees for real (a held free done, an allocation undone)
+std::atomic<bool> g_window{false};
 Stats g_stats;
 
 // The free the title asked for, done now (the export's own work: MmFreePhysicalMemory, SystemHeapFree).
@@ -62,6 +63,12 @@ bool Observe(uint32_t op, uint32_t address, uint32_t size, uint32_t /*extra*/) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_active.load(std::memory_order_relaxed)) return false;
   const int64_t frame = g_frame.load(std::memory_order_relaxed);
+  if (g_window.load(std::memory_order_relaxed) && op != kVirtualAlloc && op != kVirtualFree) {
+    if (++g_stats.in_window <= 10) {
+      REXLOG_INFO("[heap] frame {}: {} of {:08X} ({} bytes) after the boundary let the other threads go", frame,
+                  op == kPhysicalAlloc || op == kSystemAlloc ? "allocation" : "free", address, size);
+    }
+  }
   switch (op) {
     case kPhysicalAlloc:
     case kSystemAlloc:
@@ -104,6 +111,8 @@ void Begin() {
 }
 
 void SetFrame(int64_t frame) { g_frame.store(frame, std::memory_order_relaxed); }
+
+void SetWindow(bool open) { g_window.store(open, std::memory_order_relaxed); }
 
 void RollBack(int64_t to) {
   std::deque<Record> undone;

@@ -105,6 +105,9 @@ struct SessionInfo {
   bool active = false;
   bool ended = false;       // it ran, or tried to, and is over (end_reason)
   EndReason end_reason = EndReason::kNone;
+  // mk9-lauta (2026-12-09): the session ended in the middle of a 1v1 fight: 1 the other player left it or went quiet
+  // (the match is this side's, the quitality), -1 this player left it (lost), 0 neither
+  int quitality = 0;
   int player = 0;           // 0: player 1 (the host), 1: player 2
   double rtt_ms = 0;
   int delay = 0;            // this epoch's input delay, frames

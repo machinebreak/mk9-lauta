@@ -23,6 +23,13 @@
 REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
                       "Path to SDL gamecontroller mappings file");
 
+// mk9-lauta (2026-12-09): the controllers keep playing when the window is not the one in front. SDL drops a pad's
+// presses then (SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS is off by default), and a game window that opened behind
+// another one, or in front but not active (Windows refuses a window the focus when the player touched another program
+// meanwhile: the game started again by an online session), took no START until Alt+Tab or a click (issue #31)
+REXCVAR_DEFINE_BOOL(hid_background_input, true, "Input",
+                    "Controllers drive the game even when its window is not the one in front");
+
 namespace rex::input::sdl {
 
 namespace {
@@ -89,6 +96,7 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
           this);
 
       // Initialize game controller subsystem
+      SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, REXCVAR_GET(hid_background_input) ? "1" : "0");
       if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         REXLOG_ERROR("SDL: Failed to init gamecontroller subsystem: {}", SDL_GetError());
         return;

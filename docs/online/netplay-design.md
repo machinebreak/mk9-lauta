@@ -1207,3 +1207,50 @@ vida en el online" (los cuadros re-corridos ahora dibujan el HUD): en la 1.4.1 c
 por cuadro no avanzaba nunca (el cartel FIGHT de un video de un jugador); con la 1.4.2, en esa misma sesión de 90 %
 de predicciones erradas, el HUD se ve como sin rollback.
 
+
+### Estabilidad después de la 1.4.4 (2026-12-09)
+
+**Los cierres en el online.** De cinco cierres de jugadores (dos minidumps, dos dumps de issues y un log), tres son
+`sub_82590460`, en el hilo de render de UE3, al hacer el Swap (la llama el callback de swap de D3D `sub_82BE5E48`):
+borra los objetos cuyo borrado espera a que nadie los referencie. Hay dos listas (`TArray` de 12 bytes en
+`0x833EE230` y `0x833EE23C`; `sub_825AFD70` pone ahí un objeto que todavía tiene referencias en `+4`) y un índice
+en `0x833EDE88` que vale 0 o 1. En los dos minidumps la primera lectura (la cuenta de la lista) cayó en una
+dirección armada con un índice que no era 0 ni 1 (`0x029CA640` y similares): la palabra estaba pisada. En el log
+(`[FATAL] ... from sub_82590460 + 0x264`) el destructor de un objeto ya liberado estaba en 0. Esa pelea no tuvo
+ningún rollback (ping 30 ms, delay 1, todos los cuadros en vivo sin foto), así que no es la restauración de la
+memoria. Quién pisa el índice no se encontró: en las pruebas de acá (dos juegos minimizados, 15-150 ms por lado,
+miles de rollbacks) las listas están siempre vacías (los objetos se borran en el momento). `mk9_cleanup_guard.cpp`
+hace ahora el mismo trabajo revisando antes el índice, la lista y cada objeto (que esté en memoria, que su
+destructor exista, una espera de 10 s como máximo por sus referencias): lo roto queda en el log (`[cleanup]`, con
+las palabras alrededor del índice, para reconocer al que escribió) y se saltea, y el juego sigue. Los otros dos
+cierres (`sub_82921598`, una lectura del hilo del juego en `0x4A07C720` justo después de deshacer dos operaciones
+del heap con 304 ms de ida y vuelta; `sub_82A4F710`, el árbol del hilo de render) siguen sin causa.
+
+**Las operaciones del heap, con su cuadro** (`heap_undo`). El borde con rollback decía el cuadro nuevo al final,
+después de soltar a los otros hilos; lo que hacían en ese tramo quedaba con el cuadro anterior (tras un rollback, uno
+más nuevo). Ahora se dice antes de soltarlos, como el SyncTest. Medido: casi no pasa nada ahí (0 operaciones en
+cuatro peleas; en toda una sesión hay ~20 reservas vigiladas, todas en la primera pelea), así que no explica los
+cierres; queda el contador (`[heap] the fight's heap so far`).
+
+**El que se va pierde** (la "quitality", pedida por jugadores). Una sesión de dos que termina en medio de una pelea
+1 contra 1 (estado 8) por la salida del jugador o del rival (su despedida, o 20 s sin noticias con el lobby de este
+lado conectado: el cierre del otro juego) anota la pelea en el récord: ganada para el que se quedó, perdida para el
+que se fue (`fight_state::Forfeit`, `SessionInfo::quitality`, el cartel del fin de la sesión). Cerrar el juego en
+plena pelea anota la derrota antes de salir. Probado con el lobby local (`room_test.ps1 -GuestExtra
+"--mk9_online_test_leave_s=95"`): el anfitrión anotó la victoria y el invitado la derrota.
+
+**Los que no llegan a la sesión** (issue #32). Los dos juegos arrancan de nuevo para la sesión; el de un jugador
+estuvo 49 s sin cuadros antes de conectarse y el otro ya se había ido a los 30. El saludo espera ahora 90 s (el que
+deja la sala la termina enseguida igual).
+
+**START del jugador 2 y los mandos en el online** (issue #31). El juego que arranca la sesión puede quedar delante sin
+ser la ventana activa (Windows le niega el foco cuando el jugador tocó otra cosa mientras cargaba), y SDL no le pasa
+los botones de los mandos a una ventana sin foco (`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`): nadie podía apretar
+START hasta un Alt+Tab o un clic. Ahora los mandos juegan igual sin foco (`hid_background_input`, prendido), la
+ventana pide el frente una vez al empezar la sesión (`notify::BringToFront`) y, si sigue sin ser la activa, un cartel
+dice que el teclado no le llega.
+
+**Los botones del online en el FINISH HIM** (issue #30): en lockstep sólo se traducían en el estado 8; ahora también
+en el 11 (`GS_FATALITY`, del FINISH HIM a la pose del ganador). **Práctica**: la pausa durante la reproducción decía
+"mando desconectado" para el jugador 2 (el mando del muñeco se iba con la reproducción); ahora se queda, quieto, hasta
+salir de la Práctica. **Íconos automáticos**: siguen al mando conectado (la 1.4.4 se quedaba con la primera respuesta).

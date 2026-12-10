@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -472,50 +473,58 @@ void DrawCell(Canvas &c, const Atlas &atlas, const Cell &cell, bool by_position,
 // asks again at each atlas for the game's first minute (the menus' atlases then take the controller's), and keeps
 // the first answer that has one.
 Style ChosenStyle() {
-  static std::atomic<int> latched{-1};
-  if (const int v = latched.load(std::memory_order_acquire); v >= 0) return Style(v);
   const std::string value = REXCVAR_GET(mk9_button_icons);
-  Style found = Style::kSwitch;
-  bool final = true;
-  if (value == "xbox") found = Style::kXbox;
-  else if (value == "playstation") found = Style::kPlayStation;
-  else if (value == "keyboard") found = Style::kKeyboard;
-  else if (value == "auto") {
+  if (value == "xbox") return Style::kXbox;
+  if (value == "playstation") return Style::kPlayStation;
+  if (value == "keyboard") return Style::kKeyboard;
+  if (value != "auto") return Style::kSwitch;
 #if MK9_PC
-    static const auto started = std::chrono::steady_clock::now();
-    SDL_Gamepad *pad = SDL_GetGamepadFromPlayerIndex(0);
-    SDL_JoystickID id = pad ? SDL_GetGamepadID(pad) : 0;
+  // mk9-lauta (2026-12-09): "auto" follows the controllers as they come and go (1.4.4 kept its first answer: a
+  // controller plugged in after the game's first minute left the keyboard's keys for good). Asked again at most once
+  // a second; the game's button pictures painted after a change (the next screen's) take the new style.
+  static std::mutex mutex;
+  static auto asked = std::chrono::steady_clock::time_point{};
+  static Style style = Style::kKeyboard;
+  static SDL_JoystickID said_id = 0;
+  static bool said = false;
+  std::lock_guard<std::mutex> lock(mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (said && now - asked < std::chrono::seconds(1)) return style;
+  asked = now;
+  SDL_Gamepad *pad = SDL_GetGamepadFromPlayerIndex(0);
+  SDL_JoystickID id = pad ? SDL_GetGamepadID(pad) : 0;
+  if (!id) {
     int count = 0;
-    if (!id) {
-      SDL_JoystickID *pads = SDL_GetGamepads(&count);
-      if (pads && count > 0) id = pads[0];
-      if (pads) SDL_free(pads);
-    }
-    found = Style::kKeyboard;
-    if (id) {
-      switch (SDL_GetGamepadTypeForID(id)) {
-        case SDL_GAMEPAD_TYPE_PS3:
-        case SDL_GAMEPAD_TYPE_PS4:
-        case SDL_GAMEPAD_TYPE_PS5: found = Style::kPlayStation; break;
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: found = Style::kSwitch; break;
-        default: found = Style::kXbox; break;
-      }
-    } else {
-      final = std::chrono::steady_clock::now() - started > std::chrono::seconds(60);
-    }
-    if (final) {
-      const char *name = id ? SDL_GetGamepadNameForID(id) : nullptr;
-      static const char *const kNames[] = {"Xbox", "Switch", "PlayStation", "keyboard"};
-      REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)],
-                  id ? (name ? name : "a controller") : "no controller in the game's first minute");
-    }
-#endif
+    SDL_JoystickID *pads = SDL_GetGamepads(&count);
+    if (pads && count > 0) id = pads[0];
+    if (pads) SDL_free(pads);
   }
-  if (final) latched.store(int(found), std::memory_order_release);
-  return found;
+  Style found = Style::kKeyboard;
+  if (id) {
+    switch (SDL_GetGamepadTypeForID(id)) {
+      case SDL_GAMEPAD_TYPE_PS3:
+      case SDL_GAMEPAD_TYPE_PS4:
+      case SDL_GAMEPAD_TYPE_PS5: found = Style::kPlayStation; break;
+      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: found = Style::kSwitch; break;
+      default: found = Style::kXbox; break;
+    }
+  }
+  if (!said || found != style || id != said_id) {
+    const char *name = id ? SDL_GetGamepadNameForID(id) : nullptr;
+    static const char *const kNames[] = {"Xbox", "Switch", "PlayStation", "keyboard"};
+    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)],
+                id ? (name ? name : "a controller") : "no controller");
+  }
+  said = true;
+  said_id = id;
+  style = found;
+  return style;
+#else
+  return Style::kSwitch;
+#endif
 }
 
 bool SwitchIconsOn() { return ChosenStyle() != Style::kXbox; }

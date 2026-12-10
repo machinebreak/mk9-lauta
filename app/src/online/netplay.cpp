@@ -1338,8 +1338,24 @@ const char* ReasonText(EndReason why) {
 
 // The session's end (game thread). goodbye: the other machines hear why at once (three datagrams each, as one may be
 // lost; the byte after the type says why).
+// mk9-lauta (2026-12-09): the game's memory, for a session that ends between frames (the quitality's fighters)
+uint8_t* g_end_base = nullptr;
+std::atomic<int> g_quitality{0};
+
 void EndSession(EndReason why, bool goodbye) {
   if (g.ended) return;
+  // mk9-lauta (2026-12-09): the quitality (a player's idea): a 1v1 fight left in the middle (the player's own leaving,
+  // the other's goodbye, or 20 s of silence: a crash, a closed game) goes to the one who stayed. Silence counts only
+  // when this side still has the lobby (its own connection did not go: the other's did).
+  if (g_end_base && g.started && !g.watching && !g.replay && g.machines == 2 && !g.koth &&
+      g.game_state.load(std::memory_order_relaxed) == fight_state::kStatePlay) {
+    const bool lobby_up = lobby::Snapshot().link == lobby::Link::kOnline;
+    if (why == EndReason::kLeft || why == EndReason::kPeerLeft || (why == EndReason::kPeerLost && lobby_up)) {
+      const bool won = why != EndReason::kLeft;
+      fight_state::Forfeit(g_end_base, g.player, won);
+      g_quitality.store(won ? 1 : -1, std::memory_order_release);
+    }
+  }
   if (goodbye) {
     auto p = Header(kBye);
     p.push_back(uint8_t(why));
@@ -2051,7 +2067,10 @@ bool Configure() {
 // the 0.2.0 sessions that froze had ICE "completed" on the guest's side and never a datagram from the host.
 // (mk9-lauta, 2026-11-17: with every other machine; the guests take the host's, machine 0's.)
 bool Handshake() {
-  const uint64_t timeout = std::max<uint64_t>(30000000, TimeoutUs() + 10000000);
+  // mk9-lauta (2026-12-09): 90 s (30 until 1.4.4): both games start again for the session, and one can take far longer
+  // than the other to get there (a player's restarted game stood 49 s before its first frames; the other had given up
+  // at 30, issue #32). A player who leaves the room meanwhile ends it at once (the room's goodbye, TakeEndRequest).
+  const uint64_t timeout = std::max<uint64_t>(90000000, TimeoutUs() + 10000000);
   const uint64_t start = NowUs();
   uint64_t said_at = start;
   uint64_t hello_at[kMaxMachines] = {}, path_since[kMaxMachines] = {};
@@ -2549,8 +2568,10 @@ void LockstepFrame(PPCContext& ctx, uint8_t* base) {
     Pad& mine = g.local[size_t(target)];
     mine = ReadLocalPad();
     // mk9-lauta (2026-11-16): a lockstep fight: the player's buttons as the game's own (online_buttons.h); the menus
-    // get them as they are
-    if (g.game_state.load(std::memory_order_relaxed) == fight_state::kStatePlay) {
+    // get them as they are. mk9-lauta (2026-12-09): the fight's end too (state 11, from FINISH HIM to the winner's
+    // pose: the fatality's inputs went with the pad's own buttons, issue #30)
+    if (const int state = g.game_state.load(std::memory_order_relaxed);
+        state == fight_state::kStatePlay || state == fight_state::kStateFinish) {
       SteadyAnalog(base, mine.bytes, mine.bytes2);  // mk9-lauta (2026-11-22): first, so the buttons see it steady
       online_buttons::ToGameButtons(mine.bytes);
       online_buttons::ToGameButtons(mine.bytes2);
@@ -2794,7 +2815,16 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     g.frame = to;
     if (g.mode_change_at >= to) g.mode_change_at = -1;
   }
+  // mk9-lauta (2026-12-09): the heap operations from here on are the frame about to run's, said while every other
+  // thread is still parked, as the SyncTest does. Said at the end of the boundary (as before), the threads released
+  // here and the game thread's own calls into the game (sound_sync, sound_replay) were tagged with the frame before
+  // the boundary: after a rollback a later frame's, so the next rollback freed blocks the restored game still used,
+  // and otherwise an earlier one's, so a held free was done while a rollback could still bring its block back. The
+  // online crashes after rollbacks: an unmapped read in sub_82921598, a deleted object's null vtable in the deferred
+  // cleanup (sub_82590460).
+  heap_undo::SetFrame(g.frame);
   quiesce::Release();
+  heap_undo::SetWindow(true);
   g.rollback_to = -1;
   CompareFinalHashes();
   RecordFinal();
@@ -2812,6 +2842,13 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     g.mode_change_at = -1;
     g.delay_check_at = 0;  // the lockstep after the fight: its delay for the round trip from the next frame
     g.timeline = snapshot::Timeline();
+    heap_undo::SetWindow(false);
+    {
+      const heap_undo::Stats h = heap_undo::Totals();
+      REXLOG_INFO("[heap] the fight's heap so far: {} allocations, {} frees held, {} undone, {} forgotten, {} done "
+                  "late, {} made in a boundary's stretch after the threads went on",
+                  h.allocations, h.frees_held, h.undone, h.forgotten, h.freed_late, h.in_window);
+    }
     heap_undo::End();
     sound_replay::OnFrame(ctx, base, 0, false);
     sound_sync::PassedEnd();
@@ -2849,6 +2886,7 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
   if (g.frame == g.latest && g.frame % 600 == 0) fight_state::Diagnose(base);  // mk9_diag_fighters
   sa2::renut::SetFrameHidden(g.frame < g.latest);
   g.prev_hidden = g.frame < g.latest;
+  heap_undo::SetWindow(false);
   heap_undo::SetFrame(g.frame);
   ++g.frame;
   ++g.frames_window;
@@ -3364,6 +3402,7 @@ bool Active() {
 }
 
 void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
+  g_end_base = base;
   if ((game_frame & 3) == 0 || g_state_any.load(std::memory_order_relaxed) < 0) {
     const int before = g_state_any.load(std::memory_order_relaxed);
     const int state = fight_state::State(base);
@@ -3591,6 +3630,7 @@ SessionInfo Info() {
   info.ended = g.ended || g.failed;
   info.end_reason = EndReason(g_end_reason.load(std::memory_order_acquire));
   if (info.end_reason == EndReason::kNone && g.failed) info.end_reason = EndReason::kFailed;
+  info.quitality = g_quitality.load(std::memory_order_acquire);
   if (const uint64_t since = g_waiting_since_us.load(std::memory_order_relaxed); since && info.active) {
     const uint64_t now = NowUs();
     info.waiting_s = now > since ? double(now - since) / 1e6 : 0.0;

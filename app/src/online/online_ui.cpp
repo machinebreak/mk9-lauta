@@ -48,6 +48,7 @@
 #include "online/i18n.h"
 #include "online/lobby.h"
 #include "online/netplay.h"
+#include "online/notify.h"
 #include "online/profiles.h"
 #include "online/room.h"
 #include "online/session.h"
@@ -181,6 +182,9 @@ std::atomic<bool> g_show{false};  // mk9-lauta (2026-11-18, issue #13): Show() a
 
 class OnlineWindow : public renut::gpu::overlay::Dialog {
  public:
+  // mk9-lauta (2026-12-09): the results reported so far into the record, now (LeaveBeforeClose)
+  void TakeResultsNow(const room::State& room) { TakeResults(room); }
+
   OnlineWindow() {
     name_ = session::LoadName();
     std::snprintf(name_buf_, sizeof(name_buf_), "%s", name_.c_str());
@@ -924,6 +928,38 @@ class OnlineWindow : public renut::gpu::overlay::Dialog {
   // meters (the top right is player 2's health bar and name).
   // mk9-lauta (2026-11-11, PLAN-0.4 C5): 10 s without a word from the other player: a warning in the middle of the
   // screen with the seconds left before the session ends (the badge's "waiting for" said it from the start).
+  // mk9-lauta (2026-12-09, issue #31): the session's game and the keyboard. The game started again for the session can
+  // open in front of the others and still not be the window Windows gives the keyboard to (the controllers play on
+  // anyway: hid_background_input): it asks to be once its players are joined, and says so while it is not.
+  void DrawNotInFront(const netplay::SessionInfo& info) {
+    // (not in test runs, whose windows stay minimized and out of the way)
+    static const bool tests = rex::cvar::GetFlagByName("window_start_minimized") == "true";
+    if (!info.active || tests) return;
+    const auto now = Clock::now();
+    if (!brought_to_front_) {
+      brought_to_front_ = true;
+      notify::BringToFront();
+    }
+    if (notify::InFront()) {
+      not_in_front_since_ = {};
+      return;
+    }
+    if (not_in_front_since_ == Clock::time_point{}) not_in_front_since_ = now;
+    if (now - not_in_front_since_ < std::chrono::seconds(2)) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.8f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_NoInputs;
+    if (ImGui::Begin("##not_in_front", nullptr, flags)) {
+      ImGui::TextColored(kGold, "%s", T("El juego no es la ventana activa: el teclado no le llega."));
+      ImGui::TextColored(kGrey, "%s", T("Hacé clic en la ventana del juego (los mandos siguen andando)."));
+    }
+    ImGui::End();
+  }
+
   void DrawPeerSilent(const room::State& room, const netplay::SessionInfo& info) {
     constexpr double kWarnAfter = 10.0;
     if (info.silent_s < kWarnAfter || info.timeout_s <= kWarnAfter) {
@@ -974,6 +1010,7 @@ class OnlineWindow : public renut::gpu::overlay::Dialog {
       return;
     }
     DrawPeerSilent(room, info);
+    DrawNotInFront(info);
     PlaceBadge(info);
     ImGui::SetNextWindowBgAlpha(0.45f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
@@ -1339,7 +1376,8 @@ class OnlineWindow : public renut::gpu::overlay::Dialog {
   void TakeResults(const room::State& room) {
     fight_state::Result r;
     while (fight_state::Take(&r)) {
-      if (!room.in_session) continue;
+      // (a fight left in the middle: the session may be over already, its room still the one it was)
+      if (!room.in_session && !r.quit) continue;
       // mk9-lauta (2026-11-17): a session of three or four machines is the game's two against two, whose sides the
       // players chose in its own team screen: no side of this machine's here (and a tag match counts no result)
       // (King of the Hill: a match this machine fought, its rival the other seat's member of that match)
@@ -1800,6 +1838,11 @@ class OnlineWindow : public renut::gpu::overlay::Dialog {
         break;
       default: why = T("La sesión terminó."); break;
     }
+    // mk9-lauta (2026-12-09): a 1v1 fight left in the middle (netplay.cpp EndSession, the quitality)
+    if (info.quitality > 0) {
+      why += std::string("\n") + Tf("¡QUITALITY! {} dejó la pelea: cuenta como ganada para vos.", Other(room));
+    }
+    if (info.quitality < 0) why += std::string("\n") + T("Dejaste la pelea a la mitad: cuenta como perdida.");
     // mk9-lauta (2026-11-11, A3): a desync during the session left a report (netplay.cpp WriteDesyncReport)
     if (!info.desync_report.empty()) why += std::string("\n") + T("Hubo un desync: el reporte quedó en la carpeta logs.");
     const ImGuiIO& io = ImGui::GetIO();
@@ -1865,6 +1908,8 @@ class OnlineWindow : public renut::gpu::overlay::Dialog {
   bool koth_room_ = false;  // mk9-lauta (2026-11-17): ... or of King of the Hill
   size_t room_lines_ = 0, global_lines_ = 0, last_seen_lines_ = 0;
   Clock::time_point toast_until_{}, leave_deadline_{}, ended_at_{};
+  bool brought_to_front_ = false;          // the session's game asked to be in front once (DrawNotInFront)
+  Clock::time_point not_in_front_since_{};  // ... and is not since then
   const Clock::time_point started_ = Clock::now();
 };
 
@@ -1895,6 +1940,9 @@ void LeaveBeforeClose() {
   room::Leave();
   if (room.in_session) netplay::Leave();
   std::this_thread::sleep_for(std::chrono::milliseconds(400));  // the lobby's thread sends it
+  // mk9-lauta (2026-12-09): a fight left in the middle by closing the game: its loss in the record now (the game
+  // thread ended the session meanwhile; the window that would take it closes with the game)
+  if (g_window) g_window->TakeResultsNow(room);
 }
 
 }  // namespace mk9::online_ui

@@ -19,6 +19,7 @@
 #endif
 
 #include <rex/cvar.h>
+#include <rex/logging.h>
 
 REXCVAR_DEFINE_BOOL(mk9_online_notify, true, "MK9 Online",
                     "With the game's window not in front: its taskbar button flashes and a sound plays when a rival "
@@ -65,6 +66,30 @@ void Attention(bool sound) {
   FlashWindowEx(&flash);
   if (sound) PlaySoundW(L"Notification.Default", nullptr, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
 }
+
+bool InFront() {
+  static HWND window = nullptr;
+  if (!window || !IsWindow(window)) window = GameWindow();
+  if (!window) return true;
+  return GetForegroundWindow() == window;
+}
+
+void BringToFront() {
+  const HWND window = GameWindow();
+  if (!window) return;
+  const HWND front = GetForegroundWindow();
+  if (front == window) return;
+  // the thread of the window in front lends its input to the game's (what SDL_HINT_FORCE_RAISEWINDOW does)
+  const DWORD mine = GetWindowThreadProcessId(window, nullptr);
+  const DWORD theirs = front ? GetWindowThreadProcessId(front, nullptr) : 0;
+  const bool attached = theirs && theirs != mine && AttachThreadInput(theirs, mine, TRUE);
+  if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+  BringWindowToTop(window);
+  SetForegroundWindow(window);
+  if (attached) AttachThreadInput(theirs, mine, FALSE);
+  REXLOG_INFO("[window] the game asked to be in front: {}",
+              GetForegroundWindow() == window ? "it is" : "Windows kept another window there");
+}
 #else
 namespace {
 
@@ -107,6 +132,14 @@ void Attention(bool sound) {
   SDL_FlashWindow(window, SDL_FLASH_UNTIL_FOCUSED);  // until the window comes to the front
   if (sound) PlayMessageSound();
 }
+
+bool InFront() {
+  SDL_Window* window = GameWindow();
+  if (!window) return true;
+  return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
+void BringToFront() {}  // (the desktop decides; SDL's raise belongs to the window's own thread)
 #endif
 
 }  // namespace mk9::notify

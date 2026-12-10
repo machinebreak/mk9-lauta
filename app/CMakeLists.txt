@@ -114,6 +114,8 @@ set(MK9_SOURCES
     # mk9-lauta (2026-11-16, issue #8): code plugins (plugins/*.dll, rex_mod.h), off by default.
     src/mk9_plugins.cpp
     src/mk9_native_bones.cpp
+    # mk9-lauta (2026-12-09): the game's deferred deletions checked before they run (online crashes of 1.4.4).
+    src/mk9_cleanup_guard.cpp
     src/mk9_native_constants.cpp
     # The SA2-only parts of the renderer glue that are not ported (native Direct3D layer, census): off.
     src/me/mk9_api_stubs.cpp

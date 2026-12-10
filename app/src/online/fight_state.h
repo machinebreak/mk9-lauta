@@ -17,7 +17,9 @@ std::string DisplayName(const std::string& game_name);
 float Health(uint8_t* base, int player);
 
 // The game's state (its GS_ names: sub_829B01D8), -1 when there is no game object yet. Game thread.
-enum GameState : int { kStateLoadingFight = 1, kStateMainMenu = 3, kStateSelect = 7, kStatePlay = 8 };
+// mk9-lauta (2026-12-09): kStateFinish: the match decided, the fight goes on to its end (FINISH HIM, the fatality, the
+// winner's pose); then 9 for a frame and the next load
+enum GameState : int { kStateLoadingFight = 1, kStateMainMenu = 3, kStateSelect = 7, kStatePlay = 8, kStateFinish = 11 };
 int State(uint8_t* base);
 
 // mk9-lauta (2026-11-17): the game's mode ([[0x833848D4] + 8], as the scripts ask it: 0 the Ladder, 1 VERSUS, 2
@@ -50,9 +52,14 @@ struct Result {
   std::string characters[2];  // DisplayName, by player
   float health[2] = {-1, -1};
   bool tag = false;           // a tag match (two fighters a side): no winner taken
+  // mk9-lauta (2026-12-09): the quitality: decided by a player leaving the fight (its health then: 1 the one who
+  // stayed, 0 the one who left)
+  bool quit = false;
 };
 // The game thread reports it (at the frame the fight's mode ended); the online screens take it (any thread).
 void Report(uint8_t* base, int me);
+// mk9-lauta (2026-12-09): a 1v1 fight that ended with a player leaving it (or going quiet): won by the one who stayed.
+void Forfeit(uint8_t* base, int me, bool won);
 bool Take(Result* out);
 
 // mk9_diag_fighters: each fighter's character and health in the log.

@@ -86,6 +86,11 @@ bool g_oriented = false;
 // end one on the other and change sides. Game thread.
 enum Corner : int { kCornerMiddle = 0, kCornerLeft = 1, kCornerRight = 2 };
 bool g_practice_fight = false;  // a Practice fight's frame (the recording on or not)
+// mk9-lauta (2026-12-09): the dummy's controller, once the recording or a playback made it there, stays there (neutral)
+// for the rest of Practice: START's pause stopped the playback and so took it away the same frame, and the game paused
+// on "controller disconnected" for player 2, which no one could answer
+bool g_dummy_kept = false;
+bool g_dummy_real = false;  // this frame, player 2's own controller answered (its XInputGetState came back 0)
 int g_corner_request = -1;     // a reset was asked (BACK): its corner, -1 none
 int g_corner = kCornerMiddle;  // the reset under way
 int g_corner_frames = 0;       // frames since the BACK
@@ -103,6 +108,9 @@ uint16_t Be16(const uint8_t* p) { return uint16_t(uint16_t(p[0]) << 8 | p[1]); }
 void PutBe16(uint8_t* p, uint16_t v) {
   p[0] = uint8_t(v >> 8);
   p[1] = uint8_t(v);
+}
+uint32_t Be32(const uint8_t* p) {
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
 }
 void PutBe32(uint8_t* p, uint32_t v) {
   p[0] = uint8_t(v >> 24);
@@ -125,6 +133,7 @@ int CornerAsked(const uint8_t* pad) {
 void SetMode(Mode mode, const char* why) {
   if (g_mode == mode) return;
   g_mode = mode;
+  if (mode != Mode::kIdle) g_dummy_kept = true;
   g_pos = 0;
   REXLOG_INFO("[practice] {} ({} frames recorded)", why, g_frames.size());
 }
@@ -231,8 +240,12 @@ class Panel : public renut::gpu::overlay::Dialog {
 }  // namespace
 
 void OnFrame(uint8_t* base) {
-  const bool fight = !netplay::SessionGame() && fight_state::State(base) == fight_state::kStatePlay &&
-                     fight_state::Mode(base) == kModePractice;
+  const bool practice_mode = !netplay::SessionGame() && fight_state::Mode(base) == kModePractice;
+  if (!practice_mode && g_dummy_kept) {
+    g_dummy_kept = false;
+    REXLOG_INFO("[practice] out of Practice: the dummy's controller goes");
+  }
+  const bool fight = practice_mode && fight_state::State(base) == fight_state::kStatePlay;
   const bool practice = fight && REXCVAR_GET(mk9_practice_record);
   overlay_input::SetPracticeCombos(practice);
   // the fighters' places (the fight's sides taken at its start, the feature on or not: it can be turned on in a fight)
@@ -360,8 +373,31 @@ void OnFrame(uint8_t* base) {
   g_view_practice = true;
 }
 
+// Player 2's blocks while the dummy's controller is kept and nothing plays on it: there, idle, unless player 2's own
+// controller answers (the result comes first, then the capabilities and the state).
+void KeepDummy(uint8_t* base, uint32_t tag, uint32_t data, uint32_t size, uint32_t r1) {
+  uint8_t* out = base + data;
+  if (tag == 0x00FF0003 && size == 4 && data - r1 < 0x400) {
+    g_dummy_real = Be32(out) == 0;
+    if (!g_dummy_real) PutBe32(out, 0);
+  } else if (g_dummy_real) {
+    return;
+  } else if (tag == 0x00FF0002 && size == 20) {
+    static const uint8_t caps[20] = {1,    1,    0,    0,    0xF3, 0xFF, 0xFF, 0xFF, 0xFF, 0xC0,
+                                     0xFF, 0xC0, 0xFF, 0xC0, 0xFF, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF};
+    std::memcpy(out, caps, sizeof(caps));
+  } else if (tag == 0x00FF0002 && size == 16) {
+    static const uint8_t idle[12] = {};
+    Give(out, idle);
+  }
+}
+
 void OnPadBlock(uint8_t* base, uint32_t tag, uint32_t data, uint32_t size, uint32_t user, uint32_t r1) {
-  if (!g_practice_fight || !data) return;
+  if (!data) return;
+  if (!g_practice_fight) {
+    if (g_dummy_kept && user == 1) KeepDummy(base, tag, data, size, r1);
+    return;
+  }
   if (!g_practice) {
     // the recording off: only BACK's reset in a corner
     if (tag == 0x00FF0002 && size == 16 && user == 0) {
@@ -399,7 +435,11 @@ void OnPadBlock(uint8_t* base, uint32_t tag, uint32_t data, uint32_t size, uint3
     }
     return;
   }
-  if (user != 1 || g_mode == Mode::kIdle) return;
+  if (user != 1) return;
+  if (g_mode == Mode::kIdle) {
+    if (g_dummy_kept) KeepDummy(base, tag, data, size, r1);
+    return;
+  }
   if (tag == 0x00FF0003 && size == 4 && data - r1 < 0x400) {
     PutBe32(out, 0);  // XInputGetState's result: player 2's controller is there
     return;
