@@ -49,6 +49,11 @@ constexpr auto kPingEvery = std::chrono::seconds(25);
 // Once the DNS failed for the lobby's name, every connection after goes straight to its address (no 8 s wait first).
 std::atomic<bool> g_by_address{false};
 
+// mk9-lauta (2026-12-09): the failures after which the lobby is tried at the address in its name: the name not
+// found ("dns"), and the name's connection refused or silent ("connect", "timeout"; a DNS filter that answers
+// 0.0.0.0 or a web filter that stops the name).
+bool FallsBackToAddress(const std::string& why) { return why == "dns" || why == "connect" || why == "timeout"; }
+
 #if defined(_WIN32)
 std::wstring Wide(const std::string& s) {
   if (s.empty()) return {};
@@ -473,7 +478,7 @@ class Client {
       DWORD error = 0;
       json out = FetchIce(url, g_by_address, &error);
       if (!out.empty()) return KeepIce(out);
-      if (!g_by_address && !address.empty() && error == ERROR_WINHTTP_NAME_NOT_RESOLVED) {
+      if (!g_by_address && !address.empty() && FallsBackToAddress(Why(error, 0))) {
         out = FetchIce(url, true, &error);
         if (!out.empty()) {
           g_by_address = true;
@@ -502,7 +507,7 @@ class Client {
       std::string kind;
       json out = FetchIce(url, g_by_address && !address.empty() ? address : std::string(), &kind);
       if (!out.empty()) return KeepIce(out);
-      if (!g_by_address && !address.empty() && kind == "dns") {
+      if (!g_by_address && !address.empty() && FallsBackToAddress(kind)) {
         out = FetchIce(url, address, &kind);
         if (!out.empty()) {
           g_by_address = true;
@@ -694,10 +699,12 @@ class Client {
     static const bool by_address_from_start = REXCVAR_GET(mk9_lobby_by_address);
     if (by_address_from_start && !address.empty()) g_by_address = true;
     if (Attempt(text, url, address, g_by_address)) return true;
-    // the name not found: its address straight away (the provider's DNS), and from now on
-    if (!g_by_address && !address.empty() && LastWhy() == "dns" && Attempt(text, url, address, true)) {
+    // the name not found: its address straight away (the provider's DNS), and from now on. mk9-lauta (2026-12-09):
+    // also when the name's connection does not open or answer ("connect", "timeout": WinHTTP 12029 for several
+    // players of 1.4.4 with the lobby up): a DNS that hides the name gives 0.0.0.0, a web filter may stop it by name
+    if (!g_by_address && !address.empty() && FallsBackToAddress(LastWhy()) && Attempt(text, url, address, true)) {
       g_by_address = true;
-      REXLOG_WARN("[lobby] this connection's DNS does not find {}: connected to its address, {}", text,
+      REXLOG_WARN("[lobby] {} could not be reached by its name: connected to its address, {}", text,
                   std::string(address.begin(), address.end()));
       return true;
     }
@@ -783,10 +790,10 @@ class Client {
     static const bool by_address_from_start = REXCVAR_GET(mk9_lobby_by_address);
     if (by_address_from_start && !address.empty()) g_by_address = true;
     if (Attempt(text, address, g_by_address)) return true;
-    // the name not found: its address straight away (the provider's DNS), and from now on
-    if (!g_by_address && !address.empty() && LastWhy() == "dns" && Attempt(text, address, true)) {
+    // the name not found or not answering: its address straight away, and from now on (see the Windows side)
+    if (!g_by_address && !address.empty() && FallsBackToAddress(LastWhy()) && Attempt(text, address, true)) {
       g_by_address = true;
-      REXLOG_WARN("[lobby] this connection's DNS does not find {}: connected to its address, {}", text, address);
+      REXLOG_WARN("[lobby] {} could not be reached by its name: connected to its address, {}", text, address);
       return true;
     }
     return false;
