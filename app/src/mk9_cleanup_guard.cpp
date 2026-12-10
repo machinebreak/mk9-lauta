@@ -158,3 +158,51 @@ REX_HOOK_RAW(sub_82590460) {
   const uint32_t now = Ld32(base, kIndex);
   St32(base, kIndex, now > 1 ? 1 : 1 - now);
 }
+
+// mk9-lauta (2026-12-10): the game's fatal errors (UE3's appErrorf, sub_82774210(device, text, ...)) said in the log:
+// on the console it stops there; here the game thread waits for good and the window just freezes (a costume's
+// ladder in the arcade, a Steam Deck player's report), with nothing in the log to say why.
+extern "C" REX_FUNC(__imp__sub_82774210);
+REX_HOOK_RAW(sub_82774210) {
+  std::string text;
+  for (uint32_t a = ctx.r4.u32; a && Readable(a, 1) && text.size() < 400; ++a) {
+    const char c = char(*At(base, a));
+    if (!c) break;
+    text += (c >= 32 && c < 127) ? c : '?';
+  }
+  // the guest's calls that led here: the back chain of its stack frames (0(r1)) and each frame's saved link (-8)
+  std::string chain = fmt::format(" {:08X}", uint32_t(ctx.lr));
+  uint32_t frame = ctx.r1.u32;
+  for (int depth = 0; depth < 16 && Readable(frame, 4); ++depth) {
+    const uint32_t next = Ld32(base, frame);
+    if (!next || next <= frame || !Readable(next - 8, 4)) break;
+    chain += fmt::format(" {:08X}", Ld32(base, next - 8));
+    frame = next;
+  }
+  REXLOG_ERROR("[game] fatal error: {} (called from{})", text, chain);
+  rex::FlushLogging();
+  __imp__sub_82774210(ctx, base);
+}
+
+// mk9-lauta (2026-12-10): the arcade ladder's body renders (the fighters on the tower). Its script's native
+// (sub_824A2E70) duplicates the fighter's template for the slot (sub_82781940(template, name): the template, then its
+// +168 and +172, through StaticDuplicateObject, whose class is the source's +48). With a PS Vita costume (Rain's MK3,
+// Skarlet's three: costumes the console's game never had) the template it finds is an empty object, class 0: "Empty
+// class for object BodyRenderBackLeft", a fatal error, and the game froze for good after choosing the difficulty (a
+// Steam Deck player's report, reproduced on Windows). An empty template is left alone here: no copy (0, as a template
+// not found), and the ladder goes on without that picture.
+extern "C" REX_FUNC(__imp__sub_82781940);
+REX_HOOK_RAW(sub_82781940) {
+  const uint32_t source = ctx.r3.u32;
+  auto usable = [&](uint32_t object) { return object && Readable(object, 52) && Ld32(base, object + 48) != 0; };
+  const bool ok = usable(source) && Readable(source, 176) && usable(Ld32(base, source + 168)) &&
+                  usable(Ld32(base, source + 172));
+  if (!ok) {
+    Tell("a body render's template at {:08X} is empty (class {:08X}): not copied (a costume the ladder has no picture "
+         "for)",
+         source, source && Readable(source, 52) ? Ld32(base, source + 48) : 0);
+    ctx.r3.u64 = 0;
+    return;
+  }
+  __imp__sub_82781940(ctx, base);
+}

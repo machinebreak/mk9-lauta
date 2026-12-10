@@ -16,6 +16,8 @@
 // dialog, as the tick gives it: the same frame on both machines. The original runs when it would not ask anyway (the
 // game's own online or Practice's recorder installed: [0x8342D01C]; [0x83424840] set).
 
+#include <string>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 
@@ -61,6 +63,10 @@ void St32(uint8_t* base, uint32_t a, uint32_t v) {
 
 }  // namespace
 
+namespace {
+bool g_answered = false;  // the question was answered here during the call (game thread)
+}  // namespace
+
 extern "C" REX_FUNC(__imp__sub_829D62E8);
 REX_HOOK_RAW(sub_829D62E8) {
   const uint32_t user = ctx.r3.u32;
@@ -80,11 +86,44 @@ REX_HOOK_RAW(sub_829D62E8) {
   St32(base, kRequest, 0);
   St32(base, kObject + 3124, Ld32(base, kObject + 3124) & ~0x200u);
   ctx.r3.u64 = 0;  // state 1: nothing to wait for
+  g_answered = true;
   static uint32_t logged = 0;
   if (!(logged & (1u << user))) {
     logged |= 1u << user;
     REXLOG_INFO("[profile] user {} has no gamer profile: continues without saving (no sign-in question)", user);
   }
+}
+
+// mk9-lauta (2026-12-09): the settings' save (sub_829D6D38(user, ...): OPCIONES > MANDO's "Guardar configuración")
+// queues the save (state 10), and when the user's profile record is empty (a second player: its profile is never
+// read) asks the sign-in question (sub_829D62E8) and then, the manager's awaited state still clear, makes it 16: on
+// the console the question's answer clears it again a few frames later (the manager's tick, state 2). Answered here
+// at once, the 16 came after the answer and stayed: the menu waited with the dragon spinning for good (a player's
+// report: the second player's buttons). Answered here, the save's wait goes with the answer, as there; the buttons
+// apply, unsaved, as for a player who continues without saving.
+// sub_824C0DF0(?, user) (the profile's save: the button setup's) does the same through sub_829D5968(16).
+namespace {
+void ClearSaveWait(uint8_t* base) {
+  if (g_answered && Ld32(base, kRequest) == 16) {
+    St32(base, kRequest, 0);
+    REXLOG_INFO("[profile] a player with no profile saved its settings: continued without saving (the wait cleared)");
+  }
+  g_answered = false;
+}
+}  // namespace
+
+extern "C" REX_FUNC(__imp__sub_829D6D38);
+REX_HOOK_RAW(sub_829D6D38) {
+  g_answered = false;
+  __imp__sub_829D6D38(ctx, base);
+  ClearSaveWait(base);
+}
+
+extern "C" REX_FUNC(__imp__sub_824C0DF0);
+REX_HOOK_RAW(sub_824C0DF0) {
+  g_answered = false;
+  __imp__sub_824C0DF0(ctx, base);
+  ClearSaveWait(base);
 }
 
 // mk9-lauta (2026-11-18, issue #14): saving the options (OPCIONES > AUDIO / VIDEO and the like) asked player one to
@@ -105,6 +144,22 @@ REXCVAR_DEFINE_BOOL(mk9_profile_load_at_menu, true, "MK9",
 namespace mk9::profile {
 
 void OnFrame(uint8_t* base) {
+  // (diagnostic: the manager's state, its request and its queue, whenever they change)
+  if (static const bool trace = std::getenv("MK9_TEST_PROFILE_TRACE") != nullptr; trace) {
+    static uint32_t last[4] = {~0u, ~0u, ~0u, ~0u};
+    const uint32_t queue = Ld32(base, 0x83426F20);
+    const uint32_t now[4] = {Ld32(base, kState), Ld32(base, kRequest), Ld32(base, 0x83426F24),
+                             queue ? Ld32(base, queue) : 0};
+    if (std::memcmp(now, last, sizeof(now)) != 0) {
+      std::memcpy(last, now, sizeof(now));
+      std::string items;
+      for (uint32_t i = 0; i < now[2] && i < 6 && queue; ++i) {
+        items += fmt::format(" [{:X} {:X} {:X} {:X}]", Ld32(base, queue + 16 * i), Ld32(base, queue + 16 * i + 4),
+                             Ld32(base, queue + 16 * i + 8), Ld32(base, queue + 16 * i + 12));
+      }
+      REXLOG_INFO("[profile] manager state {} request {} queue {}:{}", now[0], now[1], now[2], items);
+    }
+  }
   static bool done = !REXCVAR_GET(mk9_profile_load_at_menu);
   if (done || mk9::netplay::SessionGame() || mk9::netplay::GameState() != 3) return;  // GS_MAINMENU
   done = true;
