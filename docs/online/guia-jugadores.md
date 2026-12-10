@@ -158,12 +158,15 @@ como "Otra versión" (esta versión los jugaría distinto).
 - F1, pestaña **Sala**, "Terminar la sesión y volver al lobby".
 - Si tu rival se va o se corta la conexión, el juego te avisa y vuelve solo al lobby en 6 segundos; **"Volver al lobby
   ahora"** (o A en el mando) vuelve al toque.
+- **El que se va pierde** (desde la 1.4.5): si una pelea 1 contra 1 termina a la mitad porque alguien se fue, cerró el
+  juego o se le cortó, cuenta en el récord como **ganada para el que se quedó** y perdida para el que se fue.
 - Si el otro deja de responder, el cartel **"Sin noticias de…"** tiene **"Salir de la sesión ahora"**: no hace falta
   esperar a que la sesión termine sola.
 - Cerrar la ventana (la X o Alt+F4) pregunta antes: "Seguir jugando" o "Cerrar el juego". Si cerrás en una sala o en
   una sesión, los demás se enteran al momento (no se quedan esperando).
 - Al volver al lobby el juego se abre de nuevo sin los logos de WB y NetherRealm, y su ventana pasa al frente (igual al
-  abrir el juego): con un mando solo no hace falta Alt+Tab.
+  abrir el juego): con un mando solo no hace falta Alt+Tab. Los mandos andan aunque la ventana del juego no sea la
+  activa; si el teclado no le llega, un cartel arriba lo dice: hacé clic en la ventana del juego.
 
 ## Controles
 
@@ -197,7 +200,9 @@ pausa) y el primero se queda con sus letras (sin las flechas). Cada uno cambia s
 un solo jugador. Con "Somos dos en esta PC" en la sala, sirve también para el 2 contra 2 online. Algunos teclados no
 registran muchas teclas apretadas a la vez.
 
-Qué golpe hace cada botón se cambia en el menú del juego, **OPCIONES > MANDO**, y el teclado lo sigue.
+Qué golpe hace cada botón se cambia en el menú del juego, **OPCIONES > MANDO**, y el teclado lo sigue. El segundo mando
+también puede cambiar los suyos ahí: valen mientras el juego está abierto (como en la consola para un jugador sin
+perfil, no quedan guardados).
 
 Para practicar combos: **F2 > Controles > Mostrar las entradas en la pelea**. A la izquierda aparecen tus direcciones
 (flechas) y botones, lo último arriba, con cuántos cuadros duró cada uno, en la notación de MK con los botones de

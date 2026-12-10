@@ -1254,3 +1254,20 @@ dice que el teclado no le llega.
 en el 11 (`GS_FATALITY`, del FINISH HIM a la pose del ganador). **Práctica**: la pausa durante la reproducción decía
 "mando desconectado" para el jugador 2 (el mando del muñeco se iba con la reproducción); ahora se queda, quieto, hasta
 salir de la Práctica. **Íconos automáticos**: siguen al mando conectado (la 1.4.4 se quedaba con la primera respuesta).
+
+**El dragón del jugador 2** (1.4.5). OPCIONES > MANDO con el segundo mando, "Guardar configuración": el guardado
+(`sub_824C0DF0`, y `sub_829D6D38` para las demás opciones) ve el registro de perfil del usuario 1 vacío (nunca se lee),
+hace la pregunta de iniciar sesión (`sub_829D62E8`, que el port contesta al instante: seguir sin guardar) y después
+pone el estado que espera el menú en 16 (`[0x834261A0]`); en la consola la respuesta llega unos cuadros después y
+lo limpia, acá llegaba antes y el 16 quedaba: el menú esperaba para siempre (`sub_829D5B70`: estado 1, espera 0, cola
+`0x83426F20` vacía). Ahora, si la pregunta se contestó durante el guardado, la espera se limpia al volver. Los botones
+del jugador 2 valen mientras el juego está abierto (sin guardar, como un jugador sin perfil). `MK9_TEST_PROFILE_TRACE`
+deja en el log el estado del administrador, su espera y su cola.
+
+**Trajes de la Vita en el arcade** (1.4.5). Con Rain MK3 o cualquier traje de Skarlet de la Vita, elegir la dificultad
+del torneo arcade dejaba el juego congelado: un error fatal de UE3 ("Empty class for object BodyRenderBackLeft",
+`appErrorf` = `sub_82774210`, que en el port espera para siempre). El nativo del guion de la escalera
+(`sub_824A2E70`) duplica la plantilla de la imagen de cuerpo entero del luchador (`sub_82781940`: la plantilla, su
+`+168` y su `+172`, por `StaticDuplicateObject`, cuya clase es el `+48` de la fuente) y para esos trajes no hay
+plantilla (0). Ahora una plantilla vacía no se copia y la escalera sigue (`mk9_cleanup_guard.cpp`). Los errores
+fatales del juego quedan en el log (`[game] fatal error: ...`).
