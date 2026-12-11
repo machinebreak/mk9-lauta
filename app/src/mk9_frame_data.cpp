@@ -237,6 +237,7 @@ class Panel : public renut::gpu::overlay::Dialog {
 }  // namespace
 
 void OnFrame(uint8_t* base) {
+  fight_state::DumpPlayers(base);
   const bool wanted = REXCVAR_GET(mk9_frame_data) || REXCVAR_GET(mk9_frame_data_log);
   bool practice = false;
   if (wanted && !netplay::SessionGame() && fight_state::State(base) == fight_state::kStatePlay) {

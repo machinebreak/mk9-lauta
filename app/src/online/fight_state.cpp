@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -185,13 +186,31 @@ int Mode(uint8_t* base) {
   return int(mode);
 }
 
+// mk9-lauta (2026-12-11): a tag match's two fighters a side: the player's block keeps both (+0xDF4 and +0xE00, 12 bytes
+// apart) and does not swap them on a tag; the one out of the fight stands in action 0x4208. The one in it, the last
+// one seen (both in a tag's change).
+uint32_t FighterObject(uint8_t* base, int player) {
+  static int slot[2] = {0, 0};
+  uint32_t first = 0;
+  if (!Read32(base, kGameInfo + kObject + uint32_t(player) * kPlayerStride, &first)) return 0;
+  uint32_t tag = 0;
+  if (player < 0 || player > 1 || !Read32(base, kGameInfo + kTagMode, &tag) || !tag) return first;
+  uint32_t objects[2] = {first, 0}, actions[2] = {0, 0};
+  if (!Read32(base, kGameInfo + kObject + 12 + uint32_t(player) * kPlayerStride, &objects[1])) return first;
+  bool ok[2];
+  for (int i = 0; i < 2; ++i) {
+    ok[i] = objects[i] >= 0x30000000u && objects[i] < 0xA0000000u && Read32(base, objects[i] + 0x1D4, &actions[i]);
+  }
+  if (!ok[1]) return first;
+  const bool out0 = actions[0] == 0x4208, out1 = actions[1] == 0x4208;
+  if (out0 != out1) slot[player] = out0 ? 1 : 0;
+  return objects[slot[player]];
+}
+
 bool ReadFighter(uint8_t* base, int player, FighterFrame* out) {
   QuietFaults quiet;
-  uint32_t object = 0;
-  if (!Read32(base, kGameInfo + kObject + uint32_t(player) * kPlayerStride, &object) || object < 0x30000000u ||
-      object >= 0xA0000000u) {
-    return false;
-  }
+  const uint32_t object = FighterObject(base, player);
+  if (object < 0x30000000u || object >= 0xA0000000u) return false;
   uint32_t animation = 0, health = 0;
   if (!Read32(base, object + 0x1D4, &out->action) || !Read32(base, object + 0x188, &out->move) ||
       !Read32(base, object + 0x2F74, &out->attack) || !Read32(base, object + 0x2D4, &animation) ||
@@ -201,6 +220,47 @@ bool ReadFighter(uint8_t* base, int player, FighterFrame* out) {
   std::memcpy(&out->animation, &animation, 4);
   std::memcpy(&out->health, &health, 4);
   return true;
+}
+
+// (diagnostic, MK9_TEST_TAG_DUMP: the players' blocks around their fighter's pointer, twice a second; the second fighter
+// of a tag match)
+void DumpPlayers(uint8_t* base) {
+  static const bool on = std::getenv("MK9_TEST_TAG_DUMP") != nullptr;
+  static uint32_t calls = 0;
+  if (!on || (++calls % 30) != 0) return;
+  QuietFaults quiet;
+  uint32_t tag = 0;
+  Read32(base, kGameInfo + kTagMode, &tag);
+  std::string line = fmt::format("[tagdump] tag {}", tag);
+  for (uint32_t p = 0; p < 4; ++p) {
+    line += fmt::format(" | p{}", p);
+    for (uint32_t o = 0xDE0; o <= 0xE14; o += 4) {
+      uint32_t v = 0;
+      if (!Read32(base, kGameInfo + o + p * kPlayerStride, &v)) continue;
+      line += fmt::format(" {:X}:{:08X}", o, v);
+      uint32_t h = 0;
+      if (v >= 0x30000000u && v < 0xA0000000u && Read32(base, v + kHealth, &h)) {
+        float f;
+        std::memcpy(&f, &h, 4);
+        if (f >= 0.0f && f <= 1.0f) {
+          line += fmt::format("(hp {:.2f}", f);
+          uint32_t actor = 0, w[3] = {};
+          if (Read32(base, v + 8, &actor) && actor >= 0x30000000u && actor < 0xA0000000u && Read32(base, actor + 0xDC, &w[0]) &&
+              Read32(base, actor + 0xE0, &w[1]) && Read32(base, actor + 0xE4, &w[2])) {
+            float x, y, z;
+            std::memcpy(&x, &w[0], 4);
+            std::memcpy(&y, &w[1], 4);
+            std::memcpy(&z, &w[2], 4);
+            line += fmt::format(" at {:.0f},{:.0f},{:.0f}", x, y, z);
+          }
+          uint32_t a = 0;
+          if (Read32(base, v + 0x1D4, &a)) line += fmt::format(" act {:X}", a);
+          line += ")";
+        }
+      }
+    }
+  }
+  REXLOG_INFO("{}", line);
 }
 
 bool Position(uint8_t* base, int player, float out[3]) {

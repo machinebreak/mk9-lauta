@@ -635,9 +635,102 @@ bool EditCoalesced(const std::string& data, const std::vector<const Costume*>& c
   return true;
 }
 
+// mk9-lauta (2026-12-11): the costume menu's names (Localization/Coalesced.<lang>, MK9Game.<lang>'s [PlayerSelect]:
+// "char_<costume>=<name>" and "<costume>=<the fighter's name>"). The disc names every PS Vita costume but two (Skarlet's
+// D and Kenshi's B): their menu said "BUG_ME". The lines missing are added: MK1/MK2/MK3 by the costume's look (its
+// SourceAsset), else the language's name of a second costume (char_scorpion_b's). Nothing when nothing is missing.
+bool EditLocalization(const std::string& data, const std::vector<const Costume*>& costumes, std::string& out,
+                      int& added) {
+  added = 0;
+  std::vector<std::pair<std::string, std::string>> entries;
+  const auto* d = reinterpret_cast<const uint8_t*>(data.data());
+  size_t o = 4;
+  while (o < data.size()) {
+    if (o + 4 > data.size()) return false;
+    const size_t n = Be32(d + o);
+    if (o + 8 + n > data.size()) return false;
+    std::string name = data.substr(o + 4, n);
+    o += 4 + n;
+    const size_t m = Be32(d + o);
+    if (o + 4 + m > data.size()) return false;
+    entries.emplace_back(std::move(name), data.substr(o + 4, m));
+    o += 4 + m;
+  }
+  for (auto& [name, body] : entries) {
+    if (Lower(name).find("\\mk9game.") == std::string::npos) continue;
+    std::string end;
+    if (!body.empty() && body.back() == '\0') {
+      body.pop_back();
+      end = std::string(1, '\0');
+    }
+    const std::string eol = body.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    std::vector<std::string> lines = Split(body, eol);
+    auto [h, e] = SectionSpan(lines, "[PlayerSelect]");
+    if (h == std::string::npos) {
+      body += end;
+      continue;
+    }
+    auto value = [&](const std::string& key) -> std::string {
+      for (size_t i = h + 1; i < e; ++i) {
+        const size_t eq = lines[i].find('=');
+        if (eq != std::string::npos && Lower(lines[i].substr(0, eq)) == key) return lines[i].substr(eq + 1);
+      }
+      return {};
+    };
+    const std::string second = value("char_scorpion_b");
+    if (second.empty()) {  // (a language with no costume names: none added)
+      body += end;
+      continue;
+    }
+    std::vector<std::string> add;
+    for (const Costume* c : costumes) {
+      const std::string key = Lower(c->key);
+      const size_t cut = key.rfind('_');
+      if (cut == std::string::npos) continue;
+      if (value("char_" + key).empty()) {
+        std::string look;
+        for (const IniEdit& edit : c->ini) {
+          if (Lower(edit.line).rfind("sourceasset=", 0) == 0) look = Lower(edit.line);
+        }
+        const std::string label = look.find("_mk3") != std::string::npos   ? "MK3"
+                                  : look.find("_mk2") != std::string::npos ? "MK2"
+                                  : look.find("_mk1") != std::string::npos ? "MK1"
+                                                                            : second;
+        add.push_back("char_" + key + "=" + label);
+      }
+      if (value(key).empty()) {
+        const std::string fighter = value(key.substr(0, cut));
+        if (!fighter.empty()) add.push_back(key + "=" + fighter);
+      }
+    }
+    if (add.empty()) {
+      body += end;
+      continue;
+    }
+    lines.insert(lines.begin() + long(h) + 1, add.begin(), add.end());
+    added += int(add.size());
+    body.clear();
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (i) body += eol;
+      body += lines[i];
+    }
+    body += end;
+  }
+  if (!added) return true;
+  out = data.substr(0, 4);
+  for (const auto& [name, body] : entries) {
+    PutBe32(out, uint32_t(name.size()));
+    out += name;
+    PutBe32(out, uint32_t(body.size()));
+    out += body;
+  }
+  return true;
+}
+
 // The TOC: Coalesced.ini's line with its new size, a line per costume package ("<size> 0 0 ..\Asset\<name> 0"; the
 // size set when the game's TOC lists it already).
-std::string EditToc(const std::string& toc, uint64_t coalesced, const std::vector<std::pair<std::string, uint64_t>>& add) {
+std::string EditToc(const std::string& toc, uint64_t coalesced, const std::vector<std::pair<std::string, uint64_t>>& add,
+                    const std::vector<std::pair<std::string, uint64_t>>& sizes = {}) {
   const std::string eol = toc.find("\r\n") != std::string::npos ? "\r\n" : "\n";
   std::vector<std::string> lines = Split(toc, eol);
   while (!lines.empty() && lines.back().empty()) lines.pop_back();
@@ -658,6 +751,7 @@ std::string EditToc(const std::string& toc, uint64_t coalesced, const std::vecto
     return found;
   };
   set_size("..\\Config\\Coalesced.ini", coalesced);
+  for (const auto& [path, size] : sizes) set_size(path, size);
   for (const auto& [name, size] : add) {
     if (!set_size("..\\Asset\\" + name, size)) lines.push_back(std::to_string(size) + " 0 0 ..\\Asset\\" + name + " 0");
   }
@@ -879,7 +973,27 @@ void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::pat
     REXLOG_WARN("[costumes] the game's Coalesced.ini or TOC could not be read or edited: no costumes");
     return;
   }
-  const std::string toc_out = EditToc(toc, coalesced_out.size(), files);
+  // the costume menu's names the disc lacks (EditLocalization), in each language's file
+  std::vector<std::pair<fs::path, std::string>> localized;
+  std::vector<std::pair<std::string, uint64_t>> sizes;
+  for (const char* lang : {"eng", "fra", "ger", "int", "ita", "por", "spa"}) {
+    const std::string file = std::string("Coalesced.") + lang;
+    std::string data, edited;
+    int added = 0;
+    if (!ReadAll(OnDisk(game_root, "Localization/" + file), data) || !EditLocalization(data, ready, edited, added) ||
+        !added) {
+      continue;
+    }
+    sizes.emplace_back("..\\Localization\\" + file, edited.size());
+    localized.emplace_back(folder / "Localization" / file, std::move(edited));
+  }
+  const std::string toc_out = EditToc(toc, coalesced_out.size(), files, sizes);
+  for (const auto& [path, data] : localized) {
+    std::string now;
+    if ((!ReadAll(path, now) || now != data) && !WriteNew(path, data)) {
+      REXLOG_WARN("[costumes] {} could not be written: the costume menu keeps the disc's names", rex::path_to_utf8(path));
+    }
+  }
   std::string have;
   for (const auto& [path, data] : {std::pair<fs::path, const std::string*>{folder / "Config" / "Coalesced.ini", &coalesced_out},
                                    {folder / "Xbox360TOC.txt", &toc_out}}) {

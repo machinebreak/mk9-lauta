@@ -41,6 +41,7 @@ struct FighterFrame {
 bool ReadFighter(uint8_t* base, int player, FighterFrame* out);
 // mk9-lauta (2026-11-18): a fighter's position, its actor's location (+0xDC, +0xE0, +0xE4: x, y, z). False with no
 // fighter (or it cannot be read).
+void DumpPlayers(uint8_t* base);  // diagnostic (MK9_TEST_TAG_DUMP)
 bool Position(uint8_t* base, int player, float out[3]);
 // mk9-lauta (2026-11-23): a fighter put somewhere else (Practice's reset in a corner): its actor's location written.
 // Game thread, at a frame's boundary. False with no fighter.

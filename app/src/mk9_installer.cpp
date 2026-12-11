@@ -620,7 +620,11 @@ Window* g_window = nullptr;
 
 int Scale(int value) { return MulDiv(value, int(g_window->dpi), 96); }
 
-void SetText(HWND control, const std::string& text) { SetWindowTextW(control, Wide(text).c_str()); }
+void SetText(HWND control, const std::string& text) {
+  SetWindowTextW(control, Wide(text).c_str());
+  // (issue #24: screen readers announce the new text, the progress line's above all)
+  NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, control, OBJID_CLIENT, CHILDID_SELF);
+}
 
 void Start(bool image, const fs::path& path) {
   Window& w = *g_window;
@@ -635,6 +639,7 @@ void Start(bool image, const fs::path& path) {
   EnableWindow(w.iso, FALSE);
   EnableWindow(w.folder, FALSE);
   SetText(w.quit, T("Cancelar"));
+  SetFocus(w.quit);
   ShowWindow(w.bar, SW_SHOW);
   SendMessageW(w.bar, PBM_SETPOS, 0, 0);
   REXLOG_INFO("[installer] from {}", Utf8(path.wstring()));
@@ -739,6 +744,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
           EnableWindow(w.iso, TRUE);
           EnableWindow(w.folder, TRUE);
           SetText(w.quit, T("Salir"));
+          SetFocus(w.iso);
         }
       }
       return 0;
@@ -812,15 +818,17 @@ void RunWindow() {
                   "del disco, o la carpeta donde ya la tenés extraída (la que tiene default.xex). Se revisa que sea la "
                   "versión correcta y se prepara una sola vez: desde la ISO se copian ~7 GB al lado del juego."),
                 0, 24, 60, 572, 92, 0);
-  w.iso = make(L"BUTTON", T("Elegir la ISO..."), BS_PUSHBUTTON, 24, 164, 200, 36, kIdIso);
-  w.folder = make(L"BUTTON", T("Elegir una carpeta..."), BS_PUSHBUTTON, 236, 164, 200, 36, kIdFolder);
-  w.quit = make(L"BUTTON", T("Salir"), BS_PUSHBUTTON, 476, 164, 120, 36, kIdQuit);
+  w.iso = make(L"BUTTON", T("Elegir la ISO..."), BS_PUSHBUTTON | WS_TABSTOP, 24, 164, 200, 36, kIdIso);
+  w.folder = make(L"BUTTON", T("Elegir una carpeta..."), BS_PUSHBUTTON | WS_TABSTOP, 236, 164, 200, 36, kIdFolder);
+  w.quit = make(L"BUTTON", T("Salir"), BS_PUSHBUTTON | WS_TABSTOP, 476, 164, 120, 36, kIdQuit);
   w.bar = make(PROGRESS_CLASSW, "", 0, 24, 222, 572, 22, 0);
   SendMessageW(w.bar, PBM_SETRANGE32, 0, 1000);
   ShowWindow(w.bar, SW_HIDE);
   w.status = make(L"STATIC", "", SS_LEFT, 24, 252, 572, 60, 0);
   ShowWindow(w.hwnd, SW_SHOW);
   SetForegroundWindow(w.hwnd);
+  // mk9-lauta (2026-12-11, issue #24): the keyboard reaches the buttons (Tab, Enter, Space; a screen reader names them)
+  SetFocus(w.iso);
   SetTimer(w.hwnd, kTimer, 100, nullptr);
   MSG msg;
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
