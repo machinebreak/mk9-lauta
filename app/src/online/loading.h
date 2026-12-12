@@ -23,5 +23,9 @@ bool Enabled();
 // At a frame's start (the gamepad read's hook, game thread): finishes every pending load. ctx: the hook's context
 // (put back as it was).
 void FlushPending(PPCContext& ctx, uint8_t* base);
+// ULinkerLoad::Preload's guard (r3 the linker's FArchive part, r4 the object): true when the object names a linker that
+// is gone (logged, the object let go of; the call skipped). DeadLinkers: how many so far.
+bool DeadLinker(uint8_t* base, uint32_t archive, uint32_t object);
+uint64_t DeadLinkers();
 
 }  // namespace mk9::loading

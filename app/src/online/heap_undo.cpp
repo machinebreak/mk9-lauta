@@ -160,7 +160,7 @@ bool Observe(uint32_t op, uint32_t address, uint32_t size, uint32_t extra) {
     // it again (an invalid handle, or, its number given to an object made since, another object's: a wait on the wrong
     // event). Held like a free: the handle stays open until no rollback can come back to its frame.
     case kHandleClose: {
-      // extra: the object's type (XObject::Type: 2 event, 3 file, 4 IO completion, 7 mutant, 9 semaphore, 13 timer...)
+      // extra: the object's type (XObject::Type: 2 event, 3 file, 4 IO completion, 6 mutant, 8 semaphore, 13 timer...)
       static const bool hold = REXCVAR_GET(mk9_net_hold_closes);
       ++g_stats.closes;
       if (g_stats.closes <= 40) {

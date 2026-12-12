@@ -69,6 +69,10 @@
 #include "online/fight_state.h"
 #include "online/netplay.h"
 
+namespace mk9::online {
+uint64_t CurrentFrame();  // mk9_capture.cpp
+}
+
 REXCVAR_DEFINE_BOOL(mk9_select_preview, false, "MK9",
                     "Character select: each side's fighter in 3D (in the costume being chosen, in its stance; when "
                     "picked, taunting its rival: a Story line in the game's language, its intro or its taunt) instead "
@@ -1765,6 +1769,25 @@ REX_HOOK_RAW(sub_826DD740) {
       call.Call(kFlushAsyncLoading, {});
     }
     held = ours ? HoldTheRest(base) : HoldThePreviews(base);
+  }
+  // mk9-lauta (2026-12-12): an online session's too. How far a load gets inside a frame is the machine's (the game's
+  // own UObject::ProcessAsyncLoading, a few milliseconds a frame; FlushPending ends it at the next frame's start), so a
+  // collection that runs while one is pending takes a different half of the package on each machine: the objects left
+  // pointing to a linker it destroyed are loaded later on that machine alone (King of the Hill, 2026-12-12: "Call to
+  // invalid or unregistered function" in ULinkerLoad::Preload, sub_827070D8, a package's load after a rotation). The
+  // collection runs at the same frame on every machine (lockstep), so finishing the loads first there is the same on
+  // all of them, and what UE3 asks for (sub_82700150 does it before its own collections).
+  if (mk9::netplay::Active() || mk9::netplay::SessionGame()) {
+    const uint32_t pending = L32(base, kAsyncPackagesNum);
+    static uint32_t logged_online = 0;
+    if (logged_online++ < 64) {
+      REXLOG_INFO("[loading] a garbage collection at frame {} (from {:08X}){}", mk9::online::CurrentFrame(),
+                  uint32_t(ctx.lr), pending ? fmt::format(": {} package(s) loading, finished first", pending) : "");
+    }
+    if (pending && pending < 100000) {
+      Caller call(ctx, base);
+      call.Call(kFlushAsyncLoading, {});
+    }
   }
   static uint32_t logged = 0;
   if (g_was_select && !mk9::netplay::Active() && !mk9::netplay::SessionGame() && logged++ < 64)

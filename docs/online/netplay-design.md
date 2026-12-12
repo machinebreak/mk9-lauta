@@ -1371,12 +1371,26 @@ cerraba sin nada en el log. Ahora cada mensaje se lee dentro de un try/catch (`[
 el otro dejó de responder (se le cerró o se le congeló el juego, o se le cortó internet), que es lo que suele ser.
 
 **Rey de la colina (3 máquinas, el jugador automático).** Tres sesiones de 10 minutos con rotaciones: dos limpias y
-una con un cierre en la máquina que había perdido y pasado a la fila, 1,5 s después de la rotación, en una carga de
-paquete (`loading::FlushPending` -> la carga de objetos de UE3, `sub_827070D8`): "[FATAL] Call to invalid or
+una con un cierre en la máquina que había ganado y seguía de rey (la 1 del log: las máquinas se cuentan desde 1),
+1,5 s después de la rotación, en una carga de paquete (`loading::FlushPending` -> la carga de objetos de UE3, `sub_827070D8`): "[FATAL] Call to invalid or
 unregistered function at guest address 0x430157E0", un objeto liberado cuyo primer campo ya apunta al heap. Las otras
 dos máquinas hicieron la misma carga en el mismo cuadro sin problema: estado propio de esa máquina, sin causa
 encontrada todavía (no se repitió; las cargas "condenadas" de un cuadro corrido dos veces pasaron en otras sesiones sin
-nada). Los handles que las peleas cierran son mutex y semáforos (tipos 6 y 8 de `XObject::Type`), no archivos:
+nada). Lo que se cambió por ese cierre (sin poder reproducirlo en 6 sesiones más, 25 rotaciones):
+- `ULinkerLoad::Preload` (`sub_827070D8`) revisa que el linker al que manda un objeto siga vivo (sus dos vtables en la
+  imagen). Si no lo está, lo dice en el log ("which is gone", con el nombre, la clase y el paquete del objeto) y suelta
+  el objeto como lo deja `DetachExport` (sin linker, sin carga pendiente), así la carga sigue en vez de cerrar el juego.
+- La recolección de basura (`UObject::CollectGarbage`, `sub_826DD740`) termina primero las cargas pendientes también en
+  las sesiones online, como ya hacía fuera de línea desde la 1.4.4. El juego recolecta con paquetes recién pedidos en
+  cada comienzo de pelea (`ui_i_pause_menu`, `ui_i_wallet`) y al volver a la selección (`snd_ui_shell`,
+  `SND_VO_Announcer_Shell`, `snd_mus_ui`). Cuánto avanzó una carga dentro de un cuadro depende de la PC (el
+  `ProcessAsyncLoading` del propio juego, unos milisegundos por cuadro), así que una recolección ahí se podía llevar
+  una mitad distinta del paquete en cada máquina. La recolección cae en el mismo cuadro en todas, y terminar las
+  cargas ahí da lo mismo en todas (34 recolecciones, 7 con cargas, en una sesión de 10 minutos de rey de la colina,
+  limpia).
+- Una llamada a una función inválida deja los registros del juego en el log ("invalid call: r1 ... r3 ...").
+
+Los handles que las peleas cierran son mutex y semáforos (tipos 6 y 8 de `XObject::Type`), no archivos:
 retenerlos no deja lecturas pendientes. `mk9_net_hold_virtual` y `mk9_net_hold_closes` (prendidos) apagan cada
 retención para comparar.
 
