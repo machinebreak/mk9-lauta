@@ -327,6 +327,10 @@ constexpr double kDelayHysteresisMs = 10.0;
 constexpr int kRollBackRestMs = 250;  // a rollback's boundary: how long the other threads get to come to rest
 constexpr int kLoadDrainMs = 2000;    // a lockstep load's boundary: how long the thread pools' work gets
 constexpr int kLoadParkMs = 300;      // ... and the other threads to come to rest
+// mk9-lauta (2026-12-12): a path that died in a session's middle (RevivePaths): started over after this long without
+// a word, again after the next interval, at most kMaxRevives times in one silence (all before the 20 s timeout)
+constexpr uint64_t kReviveAfterUs = 4'000'000, kReviveEveryUs = 5'000'000;
+constexpr int kMaxRevives = 3;
 constexpr uint64_t kSilentLeaveUs = 10'000'000;  // leaving after this long without a word: the silent one is gone  // AdjustFightDelay: a step taken once the round trip is this far past it
 constexpr uint32_t kAsyncPackagesNum = 0x834162A4 + 4;  // GObjAsyncPackages.Num (loading.h)
 
@@ -393,6 +397,8 @@ struct Peer {
   double peer_phase = 0;             // ... and its own measure, from its packets (the other way round)
   uint64_t phase_samples = 0;
   uint64_t last_heard_us = 0, last_sent_us = 0, last_ping_us = 0;
+  uint64_t revived_us = 0;           // the last time its path was started over in a silence (RevivePaths)
+  int revives = 0;                   // ... and how many times in this silence
   double rtt_ms = 0;
   double rtt_samples[8] = {};        // the last pongs' round trips (their floor sets the lockstep delay)
   int rtt_count = 0;
@@ -1750,6 +1756,36 @@ uint64_t OldestSentUs() {
   return oldest == UINT64_MAX ? 0 : oldest;
 }
 
+// mk9-lauta (2026-12-12): a machine silent for kReviveAfterUs while this one waits for it: its path started over, as
+// the handshake does with a path up that carries nothing. A path can die with both games running: a router that
+// remaps the port, Wi-Fi that comes back with another address, an ISP's outage of a few seconds that took the NAT's
+// mapping with it. libjuice keeps the nominated pair until its consent runs out (30 s, "Lost connectivity") and never
+// takes another, so the session waited out its 20 s and ended in a QUITALITY ("se traba en plena partida y luego dice
+// quitality") on a path that would never carry anything again. The offering side (the guest, ice_link.h) starts the
+// ICE exchange over through the room's relay, still up; the other side follows its new offer; the inputs this side
+// resends every 4 ms go out on the new path once it is up. A side that cannot start over (it answered) waits for the
+// other's offer. A direct UDP link (tests, a LAN) has nothing to redo.
+void RevivePaths() {
+  const uint64_t now = NowUs();
+  ForPeers([&](int m, Peer& peer) {
+    if (!peer.link || !peer.last_heard_us) return;
+    if (peer.last_heard_us > peer.revived_us) peer.revives = 0;  // heard since: a new silence
+    if (now - peer.last_heard_us < kReviveAfterUs || now - peer.revived_us < kReviveEveryUs ||
+        peer.revives >= kMaxRevives) {
+      return;
+    }
+    peer.revived_us = now;
+    ++peer.revives;
+    if (peer.link->Restart()) {
+      REXLOG_WARN("[net] nothing from player {} for {:.1f} s: its path started over ({} of {})", m + 1,
+                  (now - peer.last_heard_us) / 1e6, peer.revives, kMaxRevives);
+    } else if (peer.revives == 1) {
+      REXLOG_WARN("[net] nothing from player {} for {:.1f} s: waiting for its side to start the path over", m + 1,
+                  (now - peer.last_heard_us) / 1e6);
+    }
+  });
+}
+
 // Waits until done() (receiving, resending this side's inputs every 4 ms) or a machine goes quiet for the timeout.
 template <typename Done>
 void WaitFor(Done done) {
@@ -1762,6 +1798,7 @@ void WaitFor(Done done) {
     TakeEndRequest();
     if (g.ended) break;
     if (NowUs() - OldestSentUs() > 4000) SendInputs();
+    RevivePaths();
     if (const int quiet = Quietest(); quiet >= 0 && NowUs() - g.peers[quiet].last_heard_us > TimeoutUs()) {
       REXLOG_ERROR("[net] no word from player {} for {} s", quiet + 1, TimeoutUs() / 1000000);
       EndSession(EndReason::kPeerLost, false);

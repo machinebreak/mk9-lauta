@@ -1393,6 +1393,19 @@ nada). Lo que se cambió por ese cierre (sin poder reproducirlo en 6 sesiones m�
   binario publicado de la 1.4.6, con una recolección con 3 cargas pendientes en el cuadro 4182 que sólo la 1.4.7
   terminó antes, jugó 9.879 cuadros con los mismos hashes en los dos lados.
 
+**Un camino que se muere en plena sesión (2026-12-12).** libjuice mantiene el par nominado hasta que se le vence el
+consentimiento (30 s sin respuesta, "Lost connectivity") y nunca toma otro: si el camino moría con los dos juegos
+andando (un router que cambia el puerto, el Wi-Fi que vuelve con otra dirección, un corte de unos segundos que se llevó
+el mapeo del NAT), la sesión esperaba sus 20 s y terminaba en QUITALITY. El rearmado del saludo (un camino arriba que
+no trae nada) sólo corría antes de la sesión. Ahora `RevivePaths` (en `WaitFor`, mientras se espera a una máquina):
+después de 4 s sin nada de ella, el lado que ofrece (el invitado) arranca el intercambio ICE de nuevo por el relay de la
+sala, otra vez a los 5 s, hasta 3 veces antes del límite de 20 s; el otro lado sigue la oferta nueva, como en el
+saludo. `mk9_test_ice_path_dies_s=N` (pruebas) mata el primer camino de esa máquina N segundos después de conectarse:
+todo lo que manda y recibe se pierde y no vuelve solo. Probado por sala con el jugador automático: con el camino del
+invitado muerto en plena pelea, a los 4,0 s el invitado lo rearmó, conectado 25 ms después, y la sesión siguió a la
+segunda pelea sin diferencias de sincronización; lo mismo con el del anfitrión (lo rearma el invitado). Con el juego
+del invitado cerrado de verdad nada cambia: el anfitrión espera sus 20 s, QUITALITY ganada y de vuelta a la sala.
+
 Los handles que las peleas cierran son mutex y semáforos (tipos 6 y 8 de `XObject::Type`), no archivos:
 retenerlos no deja lecturas pendientes. `mk9_net_hold_virtual` y `mk9_net_hold_closes` (prendidos) apagan cada
 retención para comparar.

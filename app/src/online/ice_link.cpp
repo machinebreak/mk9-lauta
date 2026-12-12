@@ -18,6 +18,10 @@
 #include "online/lobby.h"
 
 REXCVAR_DEFINE_BOOL(mk9_ice_relay_only, false, "MK9 Online", "Tests: the players' path only through the TURN relay");
+REXCVAR_DEFINE_INT32(mk9_test_ice_path_dies_s, 0, "MK9 Online",
+                     "Tests: this many seconds after this machine's first ICE path is up, that path drops every "
+                     "datagram both ways and never recovers, as a path that died (a router that remapped its port); "
+                     "the session has to start it over. 0: off");
 
 namespace mk9::net {
 
@@ -81,6 +85,21 @@ struct IceLink::Impl {
 
   std::atomic<int> state{JUICE_STATE_DISCONNECTED};
   std::atomic<bool> failed{false};
+  std::atomic<uint64_t> up_since_us{0};  // the agent's path up since (tests: mk9_test_ice_path_dies_s)
+  std::atomic<bool> dead{false};         // tests: this agent's path drops everything
+
+  // tests (mk9_test_ice_path_dies_s): the first path of this machine dies that long after it came up
+  bool Dead() {
+    if (dead.load()) return true;
+    static const int after_s = REXCVAR_GET(mk9_test_ice_path_dies_s);
+    static std::atomic<bool> killed{false};
+    const uint64_t up = up_since_us.load();
+    if (after_s <= 0 || !up || killed.load() || NowUs() - up < uint64_t(after_s) * 1000000ull) return false;
+    if (killed.exchange(true)) return false;
+    dead = true;
+    REXLOG_WARN("[ice] room {} ({}): (test) the path dies now, {} s after it came up", room, Who(remote_id), after_s);
+    return true;
+  }
 
   // Relays data with the exchange's number and this side's id to the other side.
   void SendSig(json data) {
@@ -128,6 +147,8 @@ struct IceLink::Impl {
       inbox.clear();
     }
     state = JUICE_STATE_DISCONNECTED;
+    up_since_us = 0;
+    dead = false;
     juice_config_t config{};
     config.concurrency_mode = JUICE_CONCURRENCY_MODE_POLL;
     config.stun_server_host = stun_host.empty() ? nullptr : stun_host.c_str();
@@ -137,6 +158,9 @@ struct IceLink::Impl {
     config.cb_state_changed = [](juice_agent_t*, juice_state_t s, void* user) {
       auto* self = static_cast<Impl*>(user);
       self->state = int(s);
+      if ((s == JUICE_STATE_CONNECTED || s == JUICE_STATE_COMPLETED) && !self->up_since_us.load()) {
+        self->up_since_us = NowUs();
+      }
       REXLOG_INFO("[ice] room {} ({}): {}", self->room, Who(self->remote_id), juice_state_to_string(s));
       if (s == JUICE_STATE_FAILED) self->failed = true;
       self->readable.notify_all();
@@ -152,6 +176,7 @@ struct IceLink::Impl {
     };
     config.cb_recv = [](juice_agent_t*, const char* data, size_t size, void* user) {
       auto* self = static_cast<Impl*>(user);
+      if (self->Dead()) return;  // tests: a path that died
       {
         std::lock_guard<std::mutex> lock(self->inbox_mutex);
         if (self->inbox.size() < 4096) {
@@ -450,6 +475,7 @@ bool IceLink::Relayed() const {
 
 bool IceLink::Send(const void* data, size_t size) {
   if (!HasPeer()) return false;
+  if (impl_->Dead()) return true;  // tests: sent into a path that died (nothing arrives)
   std::lock_guard<std::mutex> lock(impl_->mutex);
   return impl_->agent && juice_send(impl_->agent, static_cast<const char*>(data), size) == JUICE_ERR_SUCCESS;
 }
