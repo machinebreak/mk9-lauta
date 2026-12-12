@@ -269,11 +269,13 @@ de los botones** se fija uno; se aplica al volver a abrir el juego.
   con los botones de fábrica (así las dos PC juegan igual) aunque los hayas cambiado en OPCIONES > MANDO; lo que elijas
   acá vale en todas tus peleas online, y tu rival no se entera.
 - **Online / Retraso de entrada en las peleas**: **Automático** (recomendado) o de 0 a 7 cuadros. Cada jugador elige
-  el suyo. En Automático es 1 cuadro con ping bajo y el juego lo sube solo con el ping: un cuadro más cada 60 ms
-  (2 cuadros desde 80 ms, 3 desde 140 ms, 4 desde 200 ms, hasta 7 desde 380 ms), para que la pelea se corrija pocos
-  cuadros cuando llegan los botones del otro y los personajes no "salten". Lo sigue ajustando toda la pelea si el
-  ping cambia de verdad (no por un pico). Desde la 1.4.7 sube antes que en las versiones anteriores, que dejaban 1
-  cuadro hasta 150 ms. Con un número fijo tus golpes salen siempre con ese retraso.
+  el suyo. En Automático son 2 cuadros con ping bajo y el juego lo sube solo con el ping: un cuadro más cada 60 ms
+  (3 desde 140 ms, 4 desde 200 ms, hasta 7 desde 380 ms), para que la pelea se corrija pocos cuadros cuando llegan
+  los botones del otro y los personajes no "salten". Lo sigue ajustando toda la pelea si el ping cambia de verdad (no
+  por un pico). Desde la 1.4.7: con ping bajo eran 1 cuadro, y la pelea se corregía casi cada vez que el otro tocaba
+  un botón (golpes y bloqueos que "saltaban"); con 2 casi no se corrige. Además sube antes que en las versiones
+  anteriores, que dejaban 1 cuadro hasta 150 ms. Con un número fijo (también 1) tus golpes salen siempre con ese
+  retraso.
 - **Acerca de**: tu versión, buscar una versión nueva, abrir la carpeta de logs y reportar un problema.
 - **Apóyame**: cómo apoyar el proyecto. Con una donación ayudás a mantener el servidor del online activo y las
   actualizaciones constantes: por **Ko-fi**, desde cualquier país. Si no podés donar, también ayudás siguiendo a

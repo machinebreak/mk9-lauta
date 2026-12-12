@@ -250,7 +250,7 @@ const std::vector<Option>& OnlineOptions() {
        {{"-1", "Automático (recomendado)"}, {"0", "Ninguno"}, {"1", "1 cuadro"}, {"2", "2 cuadros"},
         {"3", "3 cuadros"}, {"4", "4 cuadros"}, {"5", "5 cuadros"}, {"6", "6 cuadros"}, {"7", "7 cuadros"}},
        "Cuadros que espera cada golpe tuyo antes de verse. Con menos retraso tus golpes salen antes pero el rollback "
-       "corrige más (los personajes \"saltan\"); con más, al revés. Automático: 1 cuadro con ping bajo y más con ping "
+       "corrige más (los personajes \"saltan\"); con más, al revés. Automático: 2 cuadros con ping bajo y más con ping "
        "alto, ajustándose durante toda la pelea. Cada jugador elige el suyo."},
       {"mk9_online_badge", "Cartel de la conexión en las peleas",
        {{"full", "Completo (rival, señal, ping y retraso)"}, {"bars", "Sólo la señal"}, {"off", "Oculto"}},

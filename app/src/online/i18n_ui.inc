@@ -444,13 +444,13 @@
       {"6 cuadros", {"6 frames", "6 quadros"}},
       {"7 cuadros", {"7 frames", "7 quadros"}},
       {"Cuadros que espera cada golpe tuyo antes de verse. Con menos retraso tus golpes salen antes pero el rollback "
-       "corrige más (los personajes \"saltan\"); con más, al revés. Automático: 1 cuadro con ping bajo y más con ping "
+       "corrige más (los personajes \"saltan\"); con más, al revés. Automático: 2 cuadros con ping bajo y más con ping "
        "alto, ajustándose durante toda la pelea. Cada jugador elige el suyo.",
        {"Frames each of your hits waits before it shows. With less delay your hits come out sooner but rollback "
-        "corrects more (the characters \"jump\"); with more, the other way around. Automatic: 1 frame with low ping and "
+        "corrects more (the characters \"jump\"); with more, the other way around. Automatic: 2 frames with low ping and "
         "more with high ping, adjusting through the whole fight. Each player chooses their own.",
         "Quadros que cada golpe seu espera antes de aparecer. Com menos atraso seus golpes saem antes, mas o rollback "
-        "corrige mais (os personagens \"pulam\"); com mais, o contrário. Automático: 1 quadro com ping baixo e mais "
+        "corrige mais (os personagens \"pulam\"); com mais, o contrário. Automático: 2 quadros com ping baixo e mais "
         "com ping alto, ajustando-se durante toda a luta. Cada jogador escolhe o seu."}},
       {"Cartel de la conexión en las peleas", {"Connection banner in fights", "Painel da conexão nas lutas"}},
       {"Completo (rival, señal, ping y retraso)", {"Full (opponent, signal, ping and delay)", "Completo (rival, sinal, ping e atraso)"}},

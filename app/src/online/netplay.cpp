@@ -257,9 +257,9 @@ REXCVAR_DEFINE_BOOL(mk9_watch_catch_up_fights, true, "MK9 Online",
                     "parted from the match ~430 frames in: a stage's script read FMOD's position of a sound, now made "
                     "of frames, virtual_time.h)");
 REXCVAR_DEFINE_BOOL(mk9_net_auto_delay, true, "MK9 Online",
-                    "A fight's input delay follows the round trip all fight long (1 frame, one more every 60 ms of "
-                    "round trip from 80 ms on, up to 7) so rollbacks stay 2-3 frames deep: steadier characters "
-                    "with 80-400 ms of ping");
+                    "A fight's input delay follows the round trip all fight long (2 frames, one more every 60 ms of "
+                    "round trip from 140 ms on, up to 7) so rollbacks stay 2-3 frames deep: steadier characters "
+                    "with any ping");
 REXCVAR_DEFINE_BOOL(mk9_net_deep_rollbacks, false, "MK9 Online",
                     "Tests: the automatic fight delay of 1.4.6 and before (rollbacks about 5 frames deep: 1 frame of "
                     "delay up to 150 ms) instead of one frame more every 60 ms of round trip (2-3 frames deep)");
@@ -2510,16 +2510,24 @@ void AdjustDelayForRoundTrip() {
 // 5 (one_way + 1 - 5: 1 frame up to 150 ms) the players saw the fighters jump ("glitches/teleporting" at ~100 ms,
 // "significantly more" above: rollbacks of 3-5 frames twice a second with 150 ms, pair tests with a busy random
 // player), for 1-2 frames of input delay less.
+// mk9-lauta (2026-12-12): 2 frames at the least ("same region: a lot more input bugs and hitbox bugs/weird hit/block
+// animations from rollback"): with 1 the other side's inputs came a frame late almost every time they changed. Two pair
+// tests with the same network (15 ms each way, 5 of jitter; a busy random player): 1 frame, 802 rollbacks in 3100
+// frames of a fight (827 wrong predictions); 2 frames, none in 5900 (no frame predicted at all). NetherRealm's own
+// rollback (MKX, Injustice 2, MK11) keeps 3. A player who wants 1 sets it in F2 > Online.
+constexpr int kAutoDelayMin = 2;
+
 // margin_ms: the round trip taken that much higher (a lowering's check) or lower (a raise's, with a negative margin).
 int FightDelay(double margin_ms = 0.0) {
   if (g.rollback_delay >= 0) return g.rollback_delay;  // the player's own, fixed (F2 > Online)
   const double rtt = RoundTripTypical();
-  if (!REXCVAR_GET(mk9_net_auto_delay) || rtt <= 0) return 1;
+  if (!REXCVAR_GET(mk9_net_auto_delay)) return 1;  // (tests: the fixed delay before the automatic one)
+  if (rtt <= 0) return kAutoDelayMin;
   if (REXCVAR_GET(mk9_net_deep_rollbacks)) {  // tests: the 1.4.6 choice
     const int one_way = int(std::ceil(rtt / 2.0 / (1000.0 / 60.0)));
     return std::clamp(one_way + 1 - kTargetRollbackDepth, 1, 7);
   }
-  return std::clamp(1 + int(std::floor((rtt + margin_ms - 20.0) / 60.0)), 1, 7);
+  return std::clamp(1 + int(std::floor((rtt + margin_ms - 20.0) / 60.0)), kAutoDelayMin, 7);
 }
 
 // mk9-lauta (2026-11-10): every 2 s of a fight with rollback, its delay for the round trip of now: up at once, down a
