@@ -1370,6 +1370,16 @@ cerraba sin nada en el log. Ahora cada mensaje se lee dentro de un try/catch (`[
 (un nombre guardado con otra codificación). El fin de sesión por silencio ya no dice "se cortó la conexión": dice que
 el otro dejó de responder (se le cerró o se le congeló el juego, o se le cortó internet), que es lo que suele ser.
 
+**Rey de la colina (3 máquinas, el jugador automático).** Tres sesiones de 10 minutos con rotaciones: dos limpias y
+una con un cierre en la máquina que había perdido y pasado a la fila, 1,5 s después de la rotación, en una carga de
+paquete (`loading::FlushPending` -> la carga de objetos de UE3, `sub_827070D8`): "[FATAL] Call to invalid or
+unregistered function at guest address 0x430157E0", un objeto liberado cuyo primer campo ya apunta al heap. Las otras
+dos máquinas hicieron la misma carga en el mismo cuadro sin problema: estado propio de esa máquina, sin causa
+encontrada todavía (no se repitió; las cargas "condenadas" de un cuadro corrido dos veces pasaron en otras sesiones sin
+nada). Los handles que las peleas cierran son mutex y semáforos (tipos 6 y 8 de `XObject::Type`), no archivos:
+retenerlos no deja lecturas pendientes. `mk9_net_hold_virtual` y `mk9_net_hold_closes` (prendidos) apagan cada
+retención para comparar.
+
 **Salir cuando el otro desapareció.** El juego del otro cerrado a mitad de pelea (prueba: el proceso del invitado
 matado por sala): este espera 20 s ("Sin noticias de..." desde los 10), cuenta la QUITALITY para el que se quedó y
 vuelve a la sala, sin cierres ni volcados. Pero el botón "Salir de la sesión ahora" de ese cartel contaba como que se

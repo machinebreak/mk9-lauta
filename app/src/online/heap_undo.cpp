@@ -6,6 +6,7 @@
 #include <deque>
 #include <mutex>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
@@ -17,6 +18,13 @@ namespace rex::memory {
 using GuestHeapObserver = bool (*)(uint32_t op, uint32_t address, uint32_t size, uint32_t extra);
 void SetGuestHeapObserver(GuestHeapObserver observer) noexcept;
 }  // namespace rex::memory
+
+REXCVAR_DEFINE_BOOL(mk9_net_hold_virtual, true, "MK9 Online",
+                    "A fight with rollback: virtual memory released in a frame is held until no rollback can undo it, and "
+                    "allocated in a frame a rollback undoes is released (false: as before 1.4.7, only logged)");
+REXCVAR_DEFINE_BOOL(mk9_net_hold_closes, true, "MK9 Online",
+                    "A fight with rollback: a handle closed in a frame is held open until no rollback can undo it "
+                    "(false: closed at once, as before 1.4.7)");
 
 namespace mk9::heap_undo {
 namespace {
@@ -117,6 +125,7 @@ bool Observe(uint32_t op, uint32_t address, uint32_t size, uint32_t extra) {
     // sub_82A4F710, reproduced in a pair test); an allocation undone stayed taken, and the next one went elsewhere on
     // that machine alone. Now the same as the physical ones: the free held, the allocation undone by a rollback.
     case kVirtualAlloc: {
+      if (!REXCVAR_GET(mk9_net_hold_virtual)) return false;
       g_records.push_back({frame, op, address, size, extra});
       const uint64_t n = ++g_stats.virtual_ops;
       if (n <= 5) {
@@ -130,7 +139,7 @@ bool Observe(uint32_t op, uint32_t address, uint32_t size, uint32_t extra) {
       // a decommit (the reservation kept) goes through as before: held, a commit of the same pages soon after would
       // find them still committed (not zeroed) and the late decommit would take them from under it. None in the
       // fights seen: their frees are releases (0x8000).
-      if (extra == kDecommit) {
+      if (extra == kDecommit || !REXCVAR_GET(mk9_net_hold_virtual)) {
         if (++g_stats.virtual_ops <= 5) {
           REXLOG_INFO("[heap] a fight's frame {} decommitted virtual memory at {:08X} ({} bytes): done now", frame,
                       address, size);
@@ -151,12 +160,16 @@ bool Observe(uint32_t op, uint32_t address, uint32_t size, uint32_t extra) {
     // it again (an invalid handle, or, its number given to an object made since, another object's: a wait on the wrong
     // event). Held like a free: the handle stays open until no rollback can come back to its frame.
     case kHandleClose: {
-      g_records.push_back({frame, op, address, 0, 0});
-      ++g_stats.frees_held;
-      if (++g_stats.closes <= 5) {
-        REXLOG_INFO("[heap] a fight's frame {} closed handle {:08X}: held until no rollback can undo the frame", frame,
-                    address);
+      // extra: the object's type (XObject::Type: 2 event, 3 file, 4 IO completion, 7 mutant, 9 semaphore, 13 timer...)
+      static const bool hold = REXCVAR_GET(mk9_net_hold_closes);
+      ++g_stats.closes;
+      if (g_stats.closes <= 40) {
+        REXLOG_INFO("[heap] a fight's frame {} closed handle {:08X} (object type {}){}", frame, address, extra,
+                    hold ? ": held until no rollback can undo the frame" : "");
       }
+      if (!hold) return false;
+      g_records.push_back({frame, op, address, 0, extra});
+      ++g_stats.frees_held;
       return true;  // held
     }
     default:

@@ -227,7 +227,11 @@ u32 NtClose_entry(u32 handle) {
   REXKRNL_IMPORT_TRACE("NtClose", "handle={:#x}", (uint32_t)handle);
   // mk9-lauta (2026-12-11): held (app: heap_undo, a fight's rollback): the handle stays open until no rollback can
   // bring back the frame that closed it (a restored game would use a handle closed, or given to another object since)
-  if (handle && memory::NotifyGuestHeap(7, handle, 0, 0)) return X_STATUS_SUCCESS;
+  if (handle) {
+    uint32_t type = 0;  // the object's type (XObject::Type), for the app to decide
+    if (auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(handle)) type = uint32_t(object->type());
+    if (memory::NotifyGuestHeap(7, handle, 0, type)) return X_STATUS_SUCCESS;
+  }
   auto result = REX_KERNEL_OBJECTS()->ReleaseHandle(handle);
   REXKRNL_IMPORT_RESULT("NtClose", "{:#x}", result);
   return result;
