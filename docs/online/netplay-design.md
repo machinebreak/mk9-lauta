@@ -1376,7 +1376,8 @@ una con un cierre en la máquina que había ganado y seguía de rey (la 1 del lo
 unregistered function at guest address 0x430157E0", un objeto liberado cuyo primer campo ya apunta al heap. Las otras
 dos máquinas hicieron la misma carga en el mismo cuadro sin problema: estado propio de esa máquina, sin causa
 encontrada todavía (no se repitió; las cargas "condenadas" de un cuadro corrido dos veces pasaron en otras sesiones sin
-nada). Lo que se cambió por ese cierre (sin poder reproducirlo en 6 sesiones más, 25 rotaciones):
+nada). Lo que se cambió por ese cierre (sin reproducirlo en 12 sesiones más de 10 minutos, 44 rotaciones, las últimas 4 con
+la 1.4.7 final; y una sesión 1 contra 1 por sala de 25 minutos con 150 ms y 2% de pérdida, 89.425 cuadros iguales):
 - `ULinkerLoad::Preload` (`sub_827070D8`) revisa que el linker al que manda un objeto siga vivo (sus dos vtables en la
   imagen). Si no lo está, lo dice en el log ("which is gone", con el nombre, la clase y el paquete del objeto) y suelta
   el objeto como lo deja `DetachExport` (sin linker, sin carga pendiente), así la carga sigue en vez de cerrar el juego.
