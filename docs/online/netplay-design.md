@@ -1389,6 +1389,9 @@ nada). Lo que se cambió por ese cierre (sin poder reproducirlo en 6 sesiones m�
   cargas ahí da lo mismo en todas (34 recolecciones, 7 con cargas, en una sesión de 10 minutos de rey de la colina,
   limpia).
 - Una llamada a una función inválida deja los registros del juego en el log ("invalid call: r1 ... r3 ...").
+- Contra la 1.4.6 (que no termina las cargas antes de recolectar) sigue sincronizada: una sesión 1.4.7 contra el
+  binario publicado de la 1.4.6, con una recolección con 3 cargas pendientes en el cuadro 4182 que sólo la 1.4.7
+  terminó antes, jugó 9.879 cuadros con los mismos hashes en los dos lados.
 
 Los handles que las peleas cierran son mutex y semáforos (tipos 6 y 8 de `XObject::Type`), no archivos:
 retenerlos no deja lecturas pendientes. `mk9_net_hold_virtual` y `mk9_net_hold_closes` (prendidos) apagan cada
