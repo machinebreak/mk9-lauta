@@ -1340,7 +1340,9 @@ simulada, 40 ± 10 ms, 1 % de pérdida, el jugador automático): antes se cerrab
 arreglo, 25 minutos, 7 peleas, 89 mil cuadros iguales en los dos juegos, ningún cierre. Con los handles retenidos
 también (60 ± 15 ms, 2 % de pérdida, otras semillas): 25 minutos, 8 peleas, 89 mil cuadros iguales, ningún cierre;
 en esa sesión las peleas cerraron unos 360 handles, hicieron 16-22 operaciones de memoria virtual y los rollbacks
-dejaron sin efecto 109-149 liberaciones retenidas: cada una, antes, un cierre o un congelamiento posible. (Ojo con las pruebas: el SDK
+dejaron sin efecto 109-149 liberaciones retenidas: cada una, antes, un cierre o un congelamiento posible. Y por el
+camino de verdad (`room_test.ps1` con un lobby local: la sala, los dos juegos relanzados, ICE; 50 ± 15 ms y 1 %):
+25 minutos, 7 peleas, 89 mil cuadros iguales, ningún cierre ni cuelgue (unos 320 handles cerrados retenidos). (Ojo con las pruebas: el SDK
 es `rexruntimerd.dll`; una carpeta de prueba con el exe nuevo y la DLL vieja ignora la retención y heap_undo después
 suelta dos veces: cierres que no son del juego.)
 
