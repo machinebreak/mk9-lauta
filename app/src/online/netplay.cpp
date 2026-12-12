@@ -326,7 +326,8 @@ constexpr int kTargetRollbackDepth = 5;  // (1.4.6's automatic delay: mk9_net_de
 constexpr double kDelayHysteresisMs = 10.0;
 constexpr int kRollBackRestMs = 250;  // a rollback's boundary: how long the other threads get to come to rest
 constexpr int kLoadDrainMs = 2000;    // a lockstep load's boundary: how long the thread pools' work gets
-constexpr int kLoadParkMs = 300;      // ... and the other threads to come to rest  // AdjustFightDelay: a step taken once the round trip is this far past it
+constexpr int kLoadParkMs = 300;      // ... and the other threads to come to rest
+constexpr uint64_t kSilentLeaveUs = 10'000'000;  // leaving after this long without a word: the silent one is gone  // AdjustFightDelay: a step taken once the round trip is this far past it
 constexpr uint32_t kAsyncPackagesNum = 0x834162A4 + 4;  // GObjAsyncPackages.Num (loading.h)
 
 using Clock = std::chrono::steady_clock;
@@ -1386,11 +1387,24 @@ void EndSession(EndReason why, bool goodbye) {
 }
 
 // The online screens' requests (Leave, PeerLeft), taken on the game thread.
+int Quietest();
+
 void TakeEndRequest() {
   switch (g_end_request.exchange(0, std::memory_order_acq_rel)) {
-    case 1:
-      EndSession(EndReason::kLeft, true);
+    case 1: {
+      // mk9-lauta (2026-12-11): leaving while another machine has been silent for kSilentLeaveS (the session-end
+      // window's "Sin noticias de..."): the silent one is gone (its game closed or froze), not this player. As a
+      // leave, the quitality went against the one who stayed and waited ("Salir de la sesión ahora").
+      const int quiet = Quietest();
+      if (quiet >= 0 && g.peers[quiet].last_heard_us && NowUs() - g.peers[quiet].last_heard_us > kSilentLeaveUs) {
+        REXLOG_INFO("[net] this player leaves after {} s without a word from player {}: the other one is gone",
+                    (NowUs() - g.peers[quiet].last_heard_us) / 1000000, quiet + 1);
+        EndSession(EndReason::kPeerLost, true);
+      } else {
+        EndSession(EndReason::kLeft, true);
+      }
       break;
+    }
     case 2:
       EndSession(EndReason::kPeerLeft, false);
       break;

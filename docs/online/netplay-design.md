@@ -1370,6 +1370,12 @@ cerraba sin nada en el log. Ahora cada mensaje se lee dentro de un try/catch (`[
 (un nombre guardado con otra codificación). El fin de sesión por silencio ya no dice "se cortó la conexión": dice que
 el otro dejó de responder (se le cerró o se le congeló el juego, o se le cortó internet), que es lo que suele ser.
 
+**Salir cuando el otro desapareció.** El juego del otro cerrado a mitad de pelea (prueba: el proceso del invitado
+matado por sala): este espera 20 s ("Sin noticias de..." desde los 10), cuenta la QUITALITY para el que se quedó y
+vuelve a la sala, sin cierres ni volcados. Pero el botón "Salir de la sesión ahora" de ese cartel contaba como que se
+iba este jugador (QUITALITY en contra del que esperaba). Ahora salir con otra máquina callada hace 10 s es lo mismo que
+el silencio (`kPeerLost`): la pelea, para el que se queda.
+
 **Herramientas.** `mk9_test_chaos=<semilla>` (o `MK9_TEST_CHAOS`): el mando 1 juega solo desde la primera pelea
 (caminar, golpes, cadenas, especiales y potenciados, bloqueos, saltos, agarres, X-Rays; en el FINISH HIM movimientos
 al azar; en la selección mueve el cursor y elige luchador, traje y escenario; al final revancha u otro luchador):
