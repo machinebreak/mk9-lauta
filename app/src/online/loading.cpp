@@ -36,6 +36,7 @@ constexpr uint32_t kAsyncPackagesNum = 0x834162A4 + 4;  // GObjAsyncPackages.Num
 
 uint64_t g_flushes = 0, g_packages = 0;
 double g_ms = 0, g_longest_ms = 0;
+thread_local int g_flush_depth = 0;  // UObject::FlushAsyncLoading under way on this thread (InFlush)
 
 uint32_t Load32(const uint8_t* base, uint32_t addr) {
   const uint8_t* p = base + addr;
@@ -137,6 +138,8 @@ bool DeadLinker(uint8_t* base, uint32_t archive, uint32_t object) {
 
 uint64_t DeadLinkers() { return g_dead_linkers; }
 
+bool InFlush() { return g_flush_depth > 0; }
+
 bool Enabled() { return REXCVAR_GET(mk9_flush_loads); }
 
 // A package's name as LoadPackageAsync gets it: an FString (TCHAR* data, num with the terminator, max), one byte a
@@ -160,7 +163,9 @@ void FlushPending(PPCContext& ctx, uint8_t* base) {
   if (pending == 0 || pending > 100000) return;
   const auto start = std::chrono::steady_clock::now();
   const PPCContext saved = ctx;
+  ++g_flush_depth;
   __imp__sub_8272EC30(ctx, base);
+  --g_flush_depth;
   ctx = saved;
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   ++g_flushes;
@@ -176,6 +181,14 @@ void FlushPending(PPCContext& ctx, uint8_t* base) {
 // UObject::LoadPackageAsync (r3 the package's name, an FString; r4 the completion callback, r5 its data, r6 a GUID
 // or null): in a fight with rollback a load means the fight is decided, and the rest of the epoch goes on in lockstep
 // (netplay.h, AboutToLoad); a frame that will be run again leaves the load to its corrected run.
+// UObject::FlushAsyncLoading, whoever calls it (the game, FlushPending, a collection's flush): counted, so a collection
+// started from inside a load (a package's completion callback) does not flush again from inside it (InFlush).
+REX_HOOK_RAW(sub_8272EC30) {
+  ++mk9::loading::g_flush_depth;
+  __imp__sub_8272EC30(ctx, base);
+  --mk9::loading::g_flush_depth;
+}
+
 extern "C" REX_FUNC(__imp__sub_827070D8);
 REX_HOOK_RAW(sub_827070D8) {
   if (mk9::loading::DeadLinker(base, ctx.r3.u32, ctx.r4.u32)) return;

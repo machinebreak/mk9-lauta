@@ -67,6 +67,7 @@
 
 #include "mk9_guest_call.h"
 #include "online/fight_state.h"
+#include "online/loading.h"
 #include "online/netplay.h"
 
 namespace mk9::online {
@@ -1784,7 +1785,8 @@ REX_HOOK_RAW(sub_826DD740) {
       REXLOG_INFO("[loading] a garbage collection at frame {} (from {:08X}){}", mk9::online::CurrentFrame(),
                   uint32_t(ctx.lr), pending ? fmt::format(": {} package(s) loading, finished first", pending) : "");
     }
-    if (pending && pending < 100000) {
+    // (not from inside a flush: a package's completion callback that collects would run the loader inside itself)
+    if (pending && pending < 100000 && !mk9::loading::InFlush()) {
       Caller call(ctx, base);
       call.Call(kFlushAsyncLoading, {});
     }

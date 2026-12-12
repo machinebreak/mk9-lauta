@@ -27,5 +27,7 @@ void FlushPending(PPCContext& ctx, uint8_t* base);
 // is gone (logged, the object let go of; the call skipped). DeadLinkers: how many so far.
 bool DeadLinker(uint8_t* base, uint32_t archive, uint32_t object);
 uint64_t DeadLinkers();
+// UObject::FlushAsyncLoading is under way on this thread (the game's own, FlushPending's or a collection's).
+bool InFlush();
 
 }  // namespace mk9::loading
