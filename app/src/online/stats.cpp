@@ -42,12 +42,16 @@ void LoadLocked() {
     const json j = json::parse(line, nullptr, false);
     if (!j.is_object()) continue;
     Match m;
-    m.at = j.value("at", int64_t(0));
-    m.rival = j.value("rival", "");
-    m.rival_country = j.value("cc", "");
-    m.mine = j.value("mine", "");
-    m.theirs = j.value("theirs", "");
-    m.result = j.value("result", 0);
+    try {  // (mk9-lauta, 2026-12-11: a line with a field of another type is left out, not the game)
+      m.at = j.value("at", int64_t(0));
+      m.rival = j.value("rival", "");
+      m.rival_country = j.value("cc", "");
+      m.mine = j.value("mine", "");
+      m.theirs = j.value("theirs", "");
+      m.result = j.value("result", 0);
+    } catch (const std::exception&) {
+      continue;
+    }
     g_matches.push_back(std::move(m));
   }
 }
@@ -61,7 +65,7 @@ void Add(const Match& match) {
   std::ofstream out(File(), std::ios::binary | std::ios::app);
   out << json{{"at", match.at},           {"rival", match.rival}, {"cc", match.rival_country},
               {"mine", match.mine},       {"theirs", match.theirs}, {"result", match.result}}
-             .dump()
+             .dump(-1, ' ', false, json::error_handler_t::replace)
       << "\n";
   REXLOG_INFO("[stats] {} vs {} ({} vs {}): {}", match.result > 0 ? "won" : match.result < 0 ? "lost" : "no result",
               match.rival, match.mine, match.theirs, match.result);

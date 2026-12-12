@@ -25,6 +25,10 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 
+namespace rex::memory {
+bool NotifyGuestHeap(uint32_t op, uint32_t address, uint32_t size, uint32_t extra) noexcept;  // xmemory.cpp
+}  // namespace rex::memory
+
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 
@@ -221,6 +225,9 @@ u32 NtDuplicateObject_entry(u32 handle, mapped_u32 new_handle_ptr, u32 options) 
 
 u32 NtClose_entry(u32 handle) {
   REXKRNL_IMPORT_TRACE("NtClose", "handle={:#x}", (uint32_t)handle);
+  // mk9-lauta (2026-12-11): held (app: heap_undo, a fight's rollback): the handle stays open until no rollback can
+  // bring back the frame that closed it (a restored game would use a handle closed, or given to another object since)
+  if (handle && memory::NotifyGuestHeap(7, handle, 0, 0)) return X_STATUS_SUCCESS;
   auto result = REX_KERNEL_OBJECTS()->ReleaseHandle(handle);
   REXKRNL_IMPORT_RESULT("NtClose", "{:#x}", result);
   return result;

@@ -1148,7 +1148,16 @@ void Pump() {
       }
       continue;
     }
-    if (event.room == g.s.code && event.data.is_object()) OnMessageLocked(event.data);
+    if (event.room == g.s.code && event.data.is_object()) {
+      // mk9-lauta (2026-12-11): a field of another type than this release's (another player's game, another release)
+      // makes json's value() and get() throw: that message goes, not the game
+      try {
+        OnMessageLocked(event.data);
+      } catch (const std::exception& e) {
+        static int told = 0;
+        if (told++ < 10) REXLOG_WARN("[room] a message from the room could not be read ({}): left out", e.what());
+      }
+    }
   }
   bool launch = false;
   std::string code, me, title, my_id;

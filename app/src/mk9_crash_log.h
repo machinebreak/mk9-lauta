@@ -1,6 +1,8 @@
 // mk9-lauta (2026-11-13): the crash log's part that waits for the runtime (mk9_crash_log.cpp).
 #pragma once
 
+#include <string>
+
 namespace mk9::crash_log {
 
 // Once the runtime is set up (Mk9App::OnPostSetup). Linux: the last handler in the SDK's fault chain (after its guest
@@ -8,5 +10,11 @@ namespace mk9::crash_log {
 // (logs/crash_<date>.txt) and ends the process, as Windows' minidump filter does, instead of faulting again forever.
 // Windows: nothing (its handlers are in place before main).
 void AfterRuntime();
+
+#if defined(_WIN32)
+// mk9-lauta (2026-12-11): logs\hang_<date>.dmp, a minidump of every thread while the game goes on (a hang's evidence,
+// mk9_hang_watch.cpp). False when it could not be written; path: where (UTF-8).
+bool WriteHangDump(std::string* path);
+#endif
 
 }  // namespace mk9::crash_log

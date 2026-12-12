@@ -1,6 +1,7 @@
 // MK9 online: the sounds of the frames a rollback runs again (sound_replay.h).
 
 #include "online/sound_replay.h"
+#include "online/sound_sync.h"
 
 #include <algorithm>
 #include <map>
@@ -20,6 +21,9 @@ REXCVAR_DEFINE_BOOL(mk9_music_confirm, true, "MK9 Online",
 REXCVAR_DEFINE_BOOL(mk9_sound_replay, true, "MK9 Online",
                     "Frames a rollback runs again keep the sounds their first run started instead of starting them "
                     "again (sound_replay.h)");
+REXCVAR_DEFINE_BOOL(mk9_test_event_live, false, "MK9 Online",
+                    "Tests: every event FMOD started is checked with sound_sync.h's EventLive (the lookup made before "
+                    "a forced stop): one it calls gone is logged");
 
 extern "C" REX_FUNC(__imp__sub_82607310);  // a sound's next event instance from its pool (the sound's virtual)
 extern "C" REX_FUNC(__imp__sub_82E46DE8);  // FMOD::Event::start()
@@ -78,8 +82,11 @@ void Finish(PPCContext& ctx, uint8_t* base) {
       ++s;
       continue;
     }
-    CallGuest(ctx, base, __imp__sub_82E46F78, s->event, 0, 0);
-    CallGuest(ctx, base, __imp__sub_82E46E28, s->event, 0, 0);
+    // mk9-lauta (2026-12-11): only an instance FMOD still has (sound_sync.h EventLive)
+    if (mk9::sound_sync::EventLive(base, s->event)) {
+      CallGuest(ctx, base, __imp__sub_82E46F78, s->event, 0, 0);
+      CallGuest(ctx, base, __imp__sub_82E46E28, s->event, 0, 0);
+    }
     ++g.stats.stopped;
     s = r.starts.erase(s);
   }
@@ -141,11 +148,29 @@ REX_HOOK_RAW(sub_82607310) {
   pops.push_back({sound, order, ctx.r3.u32, true});
 }
 
+// mk9-lauta (2026-12-11, tests): mk9_test_event_live: every event FMOD started (FMOD_OK) checked with sound_sync.h's
+// EventLive, the lookup this file and sound_sync.cpp make before handing FMOD an event: a live one it calls gone is
+// logged (the first 20) and the count goes to the log every 1000 starts.
+void CheckEventLive(uint8_t* base, uint32_t event, uint32_t result) {
+  static const bool check = REXCVAR_GET(mk9_test_event_live);
+  if (!check || result != 0) return;
+  static uint64_t checked = 0, wrong = 0;
+  ++checked;
+  if (!mk9::sound_sync::EventLive(base, event) && ++wrong <= 20) {
+    REXLOG_WARN("[sound] mk9_test_event_live: FMOD started {:08X} and EventLive calls it gone", event);
+  }
+  if (checked % 1000 == 0) {
+    REXLOG_INFO("[sound] mk9_test_event_live: {} events FMOD started checked, {} called gone", checked, wrong);
+  }
+}
+
 // FMOD::Event::start (r3 the event): in a frame run again, an instance the frame's first run started is playing already.
 REX_HOOK_RAW(sub_82E46DE8) {
   mk9::virtual_time::SoundStarted(ctx.r3.u32);  // its position made of frames from here (virtual_time.h)
   if (!mk9::sound_replay::Mine()) {
+    const uint32_t started = ctx.r3.u32;
     __imp__sub_82E46DE8(ctx, base);
+    CheckEventLive(base, started, ctx.r3.u32);
     return;
   }
   const uint32_t event = ctx.r3.u32;
@@ -163,6 +188,7 @@ REX_HOOK_RAW(sub_82E46DE8) {
     ++g.stats.starts_live;
   }
   __imp__sub_82E46DE8(ctx, base);
+  CheckEventLive(base, event, ctx.r3.u32);
   starts.push_back({event, true});
 }
 

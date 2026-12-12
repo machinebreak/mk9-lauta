@@ -1271,3 +1271,113 @@ del torneo arcade dejaba el juego congelado: un error fatal de UE3 ("Empty class
 `+168` y su `+172`, por `StaticDuplicateObject`, cuya clase es el `+48` de la fuente) y para esos trajes no hay
 plantilla (0). Ahora una plantilla vacía no se copia y la escalera sigue (`mk9_cleanup_guard.cpp`). Los errores
 fatales del juego quedan en el log (`[game] fatal error: ...`).
+
+### Congelamientos, QUITALITY y el sonido (2026-12-11, después de la 1.4.6)
+
+Reportes: "en media partida se queda trabado y sale el mensaje de quitality", cierres en la tercera y cuarta pelea,
+"the two games stopped matching" con 147 ms (issue #28), "sound stopped work and crash after awhile" (un log que se
+corta sin ninguna línea de error), y con ~100 ms "a lot of glitches/teleporting".
+
+**Qué es el congelamiento.** El juego manda sus paquetes desde el hilo del juego. Si el otro juego se cuelga o se
+cierra, deja de mandar: este se queda esperando sus entradas (la pantalla quieta) y a los 20 s lo da por perdido y
+cuenta la QUITALITY. La causa está siempre en el otro juego (un cierre o un cuelgue), o en la red.
+
+**Un cierre dentro de FMOD.** La grabación larga de un jugador (15 peleas), reproducida en esta PC con un perfil
+limpio, se cerró en la carga de la primera pelea: `dump_unwind.py` (abajo) dio la pila exacta,
+`sound_sync::WatchDeliver` -> `FMOD::Event::setCallback` (`sub_82E46F78`) -> la búsqueda del handle del evento
+(`sub_82E46B68`), que leyó `0x0FACE1A7`. Un fin de sonido que sólo dio el FMOD del otro (el "made" de
+sound_sync.h) se fuerza acá con `setCallback(event, 0)` y `stop(event)`, y ese evento FMOD ya lo había liberado: su
+búsqueda confía en sus tablas y lee memoria liberada. Las peleas tienen el mismo camino (`FrameStart`, unos 200 fines
+forzados cada 10 minutos de prueba) y `sound_replay` frena igual los sonidos de las corridas corregidas. Ahora
+`sound_sync::EventLive` hace la misma búsqueda que FMOD con lecturas protegidas y punteros dentro de su arena
+(los dos tipos de handle: bit alto apagado, `[0x834B6760]` +60/+68 -> `+168` -> la instancia y su `[+172]+16` contra
+los bits 0-10; bit alto, el anillo de proyectos en `+124`, cada uno con su número en `+120`, `[[+56]+16]` y el control
+de 12 bits), y un evento que FMOD ya no tiene no se le pasa: el juego recibe igual su fin. Comprobado contra FMOD
+(`mk9_test_event_live`: cada evento que FMOD arrancó con éxito se valida; 2000 de 2000 vivos) y la grabación ya no se
+cierra ("a forced end's event 00580801 is gone from FMOD"). La línea de estado dice cuántos fines forzados frenaron
+su sonido y cuántos ya no estaban.
+
+**El rollback con hilos andando.** Cada frontera de cuadro de la pelea frena los demás hilos (`quiesce::Settle`) antes
+de guardar o volver atrás la memoria; si alguno no llega al reposo en 8 ms la frontera seguía igual, y la vuelta atrás
+reescribía la memoria debajo de un hilo andando (lo que leen como liberado los cierres de `sub_82921598` y de la
+limpieza diferida). En las pruebas pasa decenas de veces al empezar cada pelea (los primeros 120 cuadros, antes del
+rollback); en una PC más lenta, en cualquier momento. Ahora una vuelta atrás vuelve a frenar los hilos hasta 250 ms
+antes de tocar la memoria (`SettleBeforeRollBack`), y la línea de estado cuenta las que llegaron tarde al reposo y
+las que no llegaron. Si un hilo sigue ocupado una vuelta atrás tras otra, el tiempo se achica a la mitad cada vez
+(hasta 16 ms) y vuelve a 250 ms con el primer reposo: un hilo ocupado toda la pelea no convierte cada rollback en una
+pausa.
+
+**La carga de cada pelea.** En cada carga, el `GThreadPool` tenía sus dos hilos ocupados y dos trabajos más en cola
+pasados los 50 ms que una frontera le da (dos veces por carga, en las dos máquinas): la frontera seguía y ese trabajo
+terminaba cuando terminaba. Con dos PCs de distinta velocidad una llega a tiempo y la otra no, y el trabajo cae en
+cuadros distintos: la grabación de un jugador, reproducida acá, se separó justo ahí (la pantalla VS, "the thread pools
+still busy after 50 ms", "3 thread(s) not at rest"). Una frontera de carga en lockstep (y la que empieza la línea de
+tiempo de la pelea) ahora le da hasta 2 s al trabajo de los pools y 300 ms a los hilos para llegar al reposo
+(`Settle(ctx, base, drain_ms, park_budget_ms)`); el log dice cuánto tardó cuando pasó de 50 ms. En una carga no se
+nota: es la pantalla VS.
+
+**La memoria virtual en el rollback: el árbol roto del hilo de render (`sub_82A4F710`), reproducido.** Una prueba
+con una PC lenta simulada (el invitado con 4 de los 16 hilos) cerró el host a los 90 s de pelea: el hilo de render de
+UE3, al soltar una pose de los huesos (`sub_82972F60` -> `sub_825AFD70` -> ... -> `sub_82A4FE30`), recorrió el árbol
+rojo-negro del asignador y leyó `0x3A7FFFB0`. El mismo cierre que mandaban los jugadores. Justo antes, en el log: en
+el cuadro 5043 tres hilos pidieron, soltaron y volvieron a pedir 1 MB de memoria virtual en `42F30000`
+(`NtAllocateVirtualMemory` / `NtFreeVirtualMemory`), hubo rollbacks a 5044 y 5048, y el hilo de render soltó
+`42F30000` en el 5053. heap_undo sólo anotaba las operaciones virtuales ("the timeline keeps the pages' bytes, not the
+heap's allocation"): una liberación en un cuadro que el rollback deshizo dejaba al juego restaurado con un bloque que
+el sistema ya había soltado y volvía a entregar (dos dueños de la misma memoria), y una reserva deshecha quedaba
+tomada (la siguiente caía en otra dirección sólo en esa máquina). Ahora son como las físicas: la liberación queda
+retenida hasta que ningún rollback puede volver a su cuadro (`NtFreeVirtualMemory` del SDK respeta la retención y
+contesta como si se hubiera hecho), y una reserva de un cuadro deshecho se suelta (la región entera, o sólo las
+páginas que comprometió en una reserva anterior). La restauración de la línea de tiempo vuelve a leer qué páginas
+están comprometidas antes de escribir (`RefreshCommitted`): no escribe en las que heap_undo acaba de soltar. Lo
+mismo con los handles: un `NtClose` de un cuadro que un rollback deshace cerraba el handle para siempre, y el juego
+restaurado lo volvía a usar (un handle inválido o, con su número dado a un objeto hecho después, el de otro objeto:
+una espera sobre el evento equivocado, un congelamiento). Ahora el SDK avisa el cierre (operación 7) y heap_undo lo
+retiene como a una liberación. Una liberación virtual retenida que el juego quiere hacer como decommit (conservar la
+reserva) no se retiene: no se vio ninguna en las peleas (todas son releases, 0x8000) y retenerla dejaría un commit
+posterior de las mismas páginas sin poner en cero. Verificado con la misma prueba que lo reprodujo (PC lenta
+simulada, 40 ± 10 ms, 1 % de pérdida, el jugador automático): antes se cerraba en la primera pelea (a los 90 s); con el
+arreglo, 25 minutos, 7 peleas, 89 mil cuadros iguales en los dos juegos, ningún cierre. Con los handles retenidos
+también (60 ± 15 ms, 2 % de pérdida, otras semillas): 25 minutos, 8 peleas, 89 mil cuadros iguales, ningún cierre;
+en esa sesión las peleas cerraron unos 360 handles, hicieron 16-22 operaciones de memoria virtual y los rollbacks
+dejaron sin efecto 109-149 liberaciones retenidas: cada una, antes, un cierre o un congelamiento posible. (Ojo con las pruebas: el SDK
+es `rexruntimerd.dll`; una carpeta de prueba con el exe nuevo y la DLL vieja ignora la retención y heap_undo después
+suelta dos veces: cierres que no son del juego.)
+
+**El retraso automático.** Hasta la 1.4.6 apuntaba a rollbacks de ~5 cuadros: 1 cuadro de retraso hasta 150 ms. Con
+el jugador automático (abajo) a 150 ms: rollbacks de 3,1 cuadros de promedio, 5 los más hondos, unos 2 por segundo:
+los "saltos". Ahora un cuadro más cada 60 ms de ida y vuelta desde los 80 ms (80 -> 2, 140 -> 3, 200 -> 4 ... 7), con
+10 ms de histéresis para cambiar (sin ella, con 131-147 ms, el retraso iba y venía 2 <-> 3 cada pocos segundos):
+1,3 cuadros de promedio y 4 los más hondos con 130-150 ms. `mk9_net_deep_rollbacks` vuelve al de la 1.4.6 (pruebas).
+Cada jugador elige el suyo, así que juega igual contra una 1.4.6.
+
+**Los cierres que no dejaban nada.** Una excepción de C++ sin atrapar, `abort()`, un parámetro inválido del runtime
+de C o una llamada virtual pura terminan el proceso por `__fastfail`, que no pasa por ningún manejador: el juego
+desaparecía con el log cortado. Ahora cada uno deja `[crash] ...` en el log (con el tipo y el texto de la excepción;
+también las que llegan al filtro final como `E06D7363`) y un minidump; en Linux el texto de la excepción antes del
+abort. Las salidas del SDK (`XamShowDirtyDiscErrorUI`, `HalReturnToFirmware`) escriben el log antes de `exit`.
+Y un juego que deja de mostrar cuadros 20 s sin estar esperando a otra máquina (`netplay::WaitingForPeer`) escribe
+`logs/hang_<fecha>.dmp` con la pila de cada hilo (`mk9_hang_minidump_s`, prendido): los congelamientos que manden los
+jugadores traen con qué estaba el juego.
+
+**Los mensajes de afuera.** Los mensajes del lobby, de la sala (los de los otros jugadores), de ICE y de los perfiles
+se leen con `value()` y `get()` de nlohmann::json, que tiran una excepción si un campo viene de otro tipo (otra
+versión, un cliente roto, GitHub con `"body": null` en el actualizador): fuera del hilo que la tiró, el juego se
+cerraba sin nada en el log. Ahora cada mensaje se lee dentro de un try/catch (`[lobby]`, `[room]`, `[ice]`,
+`[profiles] a message could not be read`) y se descarta, y los `dump()` reemplazan el UTF-8 inválido en vez de tirar
+(un nombre guardado con otra codificación). El fin de sesión por silencio ya no dice "se cortó la conexión": dice que
+el otro dejó de responder (se le cerró o se le congeló el juego, o se le cortó internet), que es lo que suele ser.
+
+**Herramientas.** `mk9_test_chaos=<semilla>` (o `MK9_TEST_CHAOS`): el mando 1 juega solo desde la primera pelea
+(caminar, golpes, cadenas, especiales y potenciados, bloqueos, saltos, agarres, X-Rays; en el FINISH HIM movimientos
+al azar; en la selección mueve el cursor y elige luchador, traje y escenario; al final revancha u otro luchador):
+sesiones largas sin un guion que se salga del camino. `mk9_net_blackouts="s:ms,..."`: la red muerta un rato a mitad
+de sesión (un Wi-Fi que se corta). `tools/online/dump_unwind.py <dmp> <mk9.exe>`: la pila real de un minidump
+(los datos de unwind de `.pdata`, no un barrido de la pila), simbolizada con el PDB. `session_report.py` lee los
+registros nuevos de las grabaciones (`C`, `N`, `K`, `G`).
+
+Pruebas (dos juegos en esta PC, Kratos y los trajes de la Vita, el jugador automático en los dos): 10 min a 60 ± 10
+ms y 1 % de pérdida, 36 mil cuadros iguales; 30 min a 50 ± 15 ms y 2 %, 8 peleas, 107 mil cuadros iguales; 30 min a
+75 ± 20 ms y 2 % con cortes de la red de 1,5, 3, 6 y 12 s (`mk9_net_blackouts`), 6 peleas, 83 mil cuadros iguales,
+cada corte una espera y la pelea sigue sola, sin volcados de cuelgue (la espera al otro no cuenta); ningún cierre ni
+cuelgue, y 11 mil eventos de FMOD validados contra FMOD (`mk9_test_event_live`) sin un solo error.

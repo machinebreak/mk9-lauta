@@ -44,6 +44,7 @@
 
 #include "mk9_controls.h"
 #include "online/fight_state.h"
+#include "online/netplay.h"
 #include "online/snapshot.h"
 
 extern std::atomic<uint64_t> g_mk9_game_frames;  // src/mk9_frame_counter.cpp
@@ -56,6 +57,9 @@ REXCVAR_DEFINE_BOOL(mk9_input_script_frames, false, "MK9",
                     "instead of wall-clock seconds: with vblank_per_swap two runs press at the same frames");
 REXCVAR_DEFINE_STRING(mk9_input_script_file, "", "MK9",
                       "File with scripted gamepad events, one per line (same format as mk9_input_script)");
+REXCVAR_DEFINE_INT32(mk9_test_chaos, 0, "MK9",
+                     "Tests: a seed: player 1's pad plays by itself once the first fight is in play (fights, the Finish "
+                     "Him, the select screen, rematches; MK9_TEST_CHAOS too); 0 = off");
 
 namespace mk9::script_input {
 namespace {
@@ -246,6 +250,229 @@ void Tremble(int pad, int n, int16_t& lx, int16_t& ly, int16_t& rx, int16_t& ry,
   }
 }
 
+// mk9-lauta (2026-12-11, tests): MK9_TEST_CHAOS=<seed>: player 1's scripted pad plays by itself once the first fight
+// is in play (the script drives the menus up to it). In a fight, a busy random player (walks, attacks, strings,
+// specials and enhanced ones, blocks, jumps, throws, dashes, X-Rays); in the Finish Him random motions (a fatality now
+// and then); at the select screen the cursor moved and fighters, costumes and stages picked; at the end of a match a
+// rematch or the select screen. Long online soak tests (crashes, hangs, desyncs) that never go off a script's path.
+namespace chaos {
+
+uint32_t Seed() {
+  static const uint32_t seed = [] {
+    const char* v = std::getenv("MK9_TEST_CHAOS");
+    return v ? uint32_t(std::strtoul(v, nullptr, 10)) : uint32_t(std::max(0, REXCVAR_GET(mk9_test_chaos)));
+  }();
+  return seed;
+}
+
+std::atomic<uint8_t*> g_base{nullptr};  // the guest memory (OnFrame)
+
+struct Pad {
+  uint16_t buttons = 0;
+  uint8_t lt = 0, rt = 0;
+};
+
+constexpr uint16_t kUp = rex::input::X_INPUT_GAMEPAD_DPAD_UP, kDown = rex::input::X_INPUT_GAMEPAD_DPAD_DOWN,
+                   kLeft = rex::input::X_INPUT_GAMEPAD_DPAD_LEFT, kRight = rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT,
+                   kA = rex::input::X_INPUT_GAMEPAD_A, kB = rex::input::X_INPUT_GAMEPAD_B,
+                   kX = rex::input::X_INPUT_GAMEPAD_X, kY = rex::input::X_INPUT_GAMEPAD_Y,
+                   kStart = rex::input::X_INPUT_GAMEPAD_START, kRB = rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+
+class Player {
+ public:
+  explicit Player(uint32_t seed) : s_(seed * 2654435761u + 0x9E3779B9u) {}
+
+  // The pad for the presented frame `frame` (stepped once a frame, whoever reads it).
+  Pad Step(uint64_t frame) {
+    if (frame == last_frame_) return now_;
+    last_frame_ = frame;
+    uint8_t* base = g_base.load(std::memory_order_relaxed);
+    const int state = base ? mk9::fight_state::State(base) : -1;
+    if (state == mk9::fight_state::kStatePlay && !started_) {
+      started_ = true;
+      REXLOG_INFO("[chaos] the first fight is in play: the pad plays by itself from here (seed {})", Seed());
+    }
+    if (!started_) return now_ = {};
+    if (state != state_) {  // a new screen: what was planned for the last one goes
+      state_ = state;
+      state_frames_ = 0;
+      plan_.clear();
+      at_ = 0;
+      left_ = 0;
+      if (state == mk9::fight_state::kStatePlay) axis_known_ = false;
+    }
+    ++state_frames_;
+    if (state == mk9::fight_state::kStatePlay && base) Face(base);
+    while (left_ <= 0) {
+      if (at_ >= plan_.size()) {
+        plan_.clear();
+        at_ = 0;
+        Plan(state);
+      }
+      left_ = plan_[at_].first;
+      now_ = plan_[at_].second;
+      ++at_;
+    }
+    --left_;
+    return now_;
+  }
+
+ private:
+  uint32_t Next() {
+    s_ ^= s_ << 13;
+    s_ ^= s_ >> 17;
+    s_ ^= s_ << 5;
+    return s_;
+  }
+  int Range(int lo, int hi) { return lo + int(Next() % uint32_t(hi - lo + 1)); }
+  bool Chance(int percent) { return int(Next() % 100) < percent; }
+  uint16_t Button() {
+    static const uint16_t kButtons[] = {kX, kY, kA, kB};
+    return kButtons[Next() % 4];
+  }
+  void Add(int frames, uint16_t buttons, uint8_t lt = 0, uint8_t rt = 0) { plan_.push_back({frames, {buttons, lt, rt}}); }
+  void Idle(int lo, int hi) { Add(Range(lo, hi), 0); }
+
+  // Forward and back on the screen for this machine's fighter: towards the other one along the fight's axis (actor
+  // +0xE0), its sign on the screen taken at the fight's start (player 1 begins on the left).
+  void Face(uint8_t* base) {
+    float me[3], them[3];
+    const int player = mk9::netplay::Active() ? mk9::netplay::LocalPlayer() : 0;
+    if (!mk9::fight_state::Position(base, player, me) || !mk9::fight_state::Position(base, 1 - player, them)) return;
+    if (!axis_known_) {
+      const float left = player == 0 ? me[1] : them[1], right = player == 0 ? them[1] : me[1];
+      right_is_plus_ = right > left;
+      axis_known_ = true;
+    }
+    const bool them_plus = them[1] > me[1];
+    forward_ = them_plus == right_is_plus_ ? kRight : kLeft;
+    back_ = forward_ == kRight ? kLeft : kRight;
+  }
+
+  // A motion (a special's): its directions, 3 frames each.
+  void Motion() {
+    const uint16_t f = forward_, b = back_;
+    const std::vector<std::vector<uint16_t>> kMotions = {
+        {b, f}, {f, b}, {kDown, f}, {kDown, b}, {f, f}, {b, b}, {kDown, kUp}, {kDown, kDown},
+        {f, kDown, b}, {b, kDown, f}, {kDown, uint16_t(kDown | f), f}, {kDown, uint16_t(kDown | b), b}};
+    for (uint16_t d : kMotions[Next() % kMotions.size()]) Add(3, d);
+  }
+
+  void Plan(int state) {
+    switch (state) {
+      case mk9::fight_state::kStatePlay: {
+        const int r = Range(0, 99);
+        if (r < 22) {  // walk (in, mostly: the fights end by KO, not by time)
+          Add(Range(8, 30), Chance(82) ? forward_ : back_);
+        } else if (r < 46) {  // an attack, a direction with it now and then
+          const int d = Range(0, 99);
+          const uint16_t dir = d < 50 ? 0 : d < 70 ? kDown : d < 85 ? forward_ : back_;
+          Add(Range(3, 6), uint16_t(dir | Button()));
+          Idle(4, 14);
+        } else if (r < 60) {  // a special
+          Motion();
+          Add(4, Button());
+          Idle(6, 20);
+        } else if (r < 64) {  // block (low now and then)
+          Add(Range(10, 30), Chance(30) ? kDown : 0, 0, 255);
+        } else if (r < 70) {  // a jump, an attack in the air
+          const int d = Range(0, 2);
+          Add(6, uint16_t(kUp | (d == 1 ? forward_ : d == 2 ? back_ : 0)));
+          Idle(6, 14);
+          Add(4, Button());
+          Idle(10, 25);
+        } else if (r < 74) {  // a throw
+          Add(4, uint16_t(kRB | (Chance(50) ? forward_ : 0)));
+          Idle(8, 20);
+        } else if (r < 78) {  // an X-Ray (with a full bar)
+          Add(6, 0, 255, 255);
+          Idle(10, 30);
+        } else if (r < 82) {  // an enhanced special
+          Motion();
+          Add(4, Button(), 0, 255);
+          Idle(6, 20);
+        } else if (r < 86) {  // a dash
+          const uint16_t d = Chance(70) ? forward_ : back_;
+          Add(3, d);
+          Add(3, 0);
+          Add(3, d);
+          Idle(4, 12);
+        } else if (r < 92) {  // a string
+          for (int i = Range(2, 4); i > 0; --i) {
+            Add(4, Button());
+            Add(Range(5, 9), 0);
+          }
+        } else {
+          Idle(5, 25);
+        }
+        break;
+      }
+      case mk9::fight_state::kStateFinish:  // FINISH HIM: motions and a button (a fatality now and then)
+        if (state_frames_ > 480) {  // the winner's pose and CONTINUE?: a rematch, or a new fighter
+          Idle(20, 60);
+          if (Chance(40)) {
+            Add(3, kDown);
+            Idle(8, 14);
+          }
+          Add(3, kA);
+          Idle(40, 80);
+        } else if (Chance(65)) {
+          static const uint16_t kDirs[] = {kUp, kDown, kLeft, kRight};
+          for (int i = Range(3, 5); i > 0; --i) {
+            Add(4, kDirs[Next() % 4]);
+            Add(2, 0);
+          }
+          Add(4, Chance(15) ? kRB : Button());
+          Idle(10, 30);
+        } else {
+          Add(Range(5, 25), Chance(50) ? forward_ : back_);
+        }
+        break;
+      case mk9::fight_state::kStateSelect: {  // the cursor moved, a fighter (a costume, a stage) picked
+        Idle(10, 30);
+        const int r = Range(0, 99);
+        static const uint16_t kDirs[] = {kUp, kDown, kLeft, kRight};
+        if (r < 55) {
+          Add(3, kDirs[Next() % 4]);
+        } else if (r < 90) {
+          Add(3, kA);
+        } else if (r < 95) {
+          Add(3, kStart);  // the costume menu
+        } else {
+          Add(3, kY);  // the stage
+        }
+        break;
+      }
+      case 9:  // CONTINUE?: a rematch, or the select screen
+        Idle(30, 90);
+        if (Chance(35)) {
+          Add(3, kDown);
+          Idle(8, 14);
+        }
+        Add(3, kA);
+        Idle(30, 60);
+        break;
+      default:  // loads, the VS screen and the rest: A now and then
+        Idle(40, 90);
+        Add(3, kA);
+        break;
+    }
+  }
+
+  uint32_t s_;
+  std::vector<std::pair<int, Pad>> plan_;
+  size_t at_ = 0;
+  int left_ = 0;
+  uint64_t last_frame_ = ~0ull;
+  Pad now_;
+  bool started_ = false;
+  int state_ = -1, state_frames_ = 0;
+  bool axis_known_ = false, right_is_plus_ = true;
+  uint16_t forward_ = kRight, back_ = kLeft;
+};
+
+}  // namespace chaos
+
 class ScriptInputDriver final : public rex::input::InputDriver {
  public:
   explicit ScriptInputDriver(std::vector<Event> events)
@@ -310,6 +537,13 @@ class ScriptInputDriver final : public rex::input::InputDriver {
         logged_[i] = 2;
         REXLOG_INFO("[script] {:.2f} s: release {}{}", now, e.pad ? fmt::format("P{}:", e.pad + 1) : "", e.text);
       }
+    }
+    // mk9-lauta (2026-12-11, tests): MK9_TEST_CHAOS: player 1's pad plays by itself once the first fight came
+    if (pad == 0 && chaos::Seed()) {
+      const chaos::Pad c = chaos_.Step(g_mk9_game_frames.load(std::memory_order_relaxed));
+      buttons |= c.buttons;
+      lt = std::max(lt, c.lt);
+      rt = std::max(rt, c.rt);
     }
     // mk9-lauta (2026-11-22, tests): MK9_TEST_STICK_NOISE=<n>: the scripted sticks and triggers tremble like a real
     // pad's: a stick at rest a little off centre and moving now and then, a tilted one short of the edge and moving by
@@ -377,6 +611,7 @@ class ScriptInputDriver final : public rex::input::InputDriver {
   };
   PadState last_[kScriptPads];
   bool used_[kScriptPads] = {};
+  chaos::Player chaos_{chaos::Seed()};
 };
 
 std::vector<Event> LoadScript() {
@@ -397,6 +632,7 @@ std::vector<Event> LoadScript() {
 void NotePackage(const std::string& name) { Reach(name); }
 
 void OnFrame(uint8_t* base) {
+  if (chaos::Seed()) chaos::g_base.store(base, std::memory_order_relaxed);
   if (!g_has_anchors.load(std::memory_order_relaxed)) return;
   if (mk9::fight_state::State(base) == mk9::fight_state::kStatePlay) Reach("fight");
 }
@@ -408,12 +644,12 @@ std::unique_ptr<rex::system::IInputSystem> CreateInputSystem(bool tool_mode) {
   input->SetDeviceAssignment(mk9::controls::CreateAssignment());
   if (!tool_mode) {
     auto events = LoadScript();
-    if (!events.empty()) {
+    if (!events.empty() || chaos::Seed()) {
       int pads = 1;
       for (const Event& e : events) pads = std::max(pads, e.pad + 1);
       REXLOG_INFO("[script] scripted gamepad on player 1{}: {} events, last at {:.1f} s",
                   pads > 1 ? fmt::format(" (and pads 2-{} on the next players)", pads) : std::string(), events.size(),
-                  events.back().start_s);
+                  events.empty() ? 0.0 : events.back().start_s);
       input->AddDriver(std::make_unique<ScriptInputDriver>(std::move(events)));
     }
   }

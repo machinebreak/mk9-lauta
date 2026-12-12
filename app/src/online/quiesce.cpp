@@ -140,9 +140,11 @@ std::string Describe(const std::vector<rex::system::park::ThreadView>& threads) 
 }
 
 // The pools' work and the scene query batches finished (the threads still running).
-void Drain(PPCContext& ctx, uint8_t* base) {
+void Drain(PPCContext& ctx, uint8_t* base, int drain_ms = 0) {
   const auto start = Clock::now();
-  const double allowed = std::max(1, REXCVAR_GET(mk9_settle_drain_ms));
+  // (once this boundary's drain ran out of time, its next tries only look: no second wait of the same length)
+  const double allowed =
+      g_drain_failed ? 0.0 : drain_ms > 0 ? drain_ms : std::max(1, REXCVAR_GET(mk9_settle_drain_ms));
   bool waited = false;
   for (;;) {
     std::string why;
@@ -162,6 +164,10 @@ void Drain(PPCContext& ctx, uint8_t* base) {
     std::this_thread::sleep_for(std::chrono::microseconds(50));
   }
   if (waited) ++g_stats.pool_waits;
+  if (drain_ms > 0 && !g_drain_failed && MsSince(start) > 50.0) {
+    static int told = 0;
+    if (told++ < 20) REXLOG_INFO("[settle] a load's boundary: the thread pools done after {:.0f} ms", MsSince(start));
+  }
   std::vector<uint32_t> pending;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -193,7 +199,7 @@ void Observe(const uint8_t* base, uint64_t game_frame) {
   }
 }
 
-bool Settle(PPCContext& ctx, uint8_t* base) {
+bool Settle(PPCContext& ctx, uint8_t* base, int drain_ms, int park_budget_ms) {
   namespace park = rex::system::park;
   const auto start = Clock::now();
   snapshot::FlushRendering(ctx, base);
@@ -201,9 +207,9 @@ bool Settle(PPCContext& ctx, uint8_t* base) {
   const auto park_for = std::chrono::microseconds(std::max(100, REXCVAR_GET(mk9_settle_park_us)));
   g_parked = false;
   g_drain_failed = false;
-  for (int attempt = 0; attempt < 4; ++attempt) {
+  for (int attempt = 0; attempt < 4 || (park_budget_ms > 0 && MsSince(start) < park_budget_ms); ++attempt) {
     const auto drain_start = Clock::now();
-    Drain(ctx, base);
+    Drain(ctx, base, drain_ms);
     const uint64_t objects = snapshot::RefreshKernelObjectHoles();  // takes the global lock: before the park
     g_stats.ms_drain += MsSince(drain_start);
     std::vector<park::ThreadView> busy;
@@ -211,6 +217,7 @@ bool Settle(PPCContext& ctx, uint8_t* base) {
     const bool parked = park::Begin(park_for, &busy);
     g_stats.ms_park += MsSince(park_start);
     if (!parked) {
+      if (park_budget_ms > 0 && MsSince(start) < park_budget_ms) continue;  // a load's boundary: more tries
       ++g_stats.unparked;
       if (g_stats.unparked <= 10 || g_stats.unparked % 600 == 0) {
         REXLOG_WARN("[settle] {} thread(s) not at rest at their idle place after {} us (boundary {}, unparked {} "
@@ -242,6 +249,37 @@ bool Settle(PPCContext& ctx, uint8_t* base) {
   }
   return g_parked;
 }
+
+bool SettleBeforeRollBack(PPCContext& ctx, uint8_t* base, int budget_ms) {
+  if (g_parked) return true;
+  // the time given shrinks while threads stay busy rollback after rollback (a thread busy all fight long would make
+  // every rollback a 250 ms stop), and comes back with the first boundary at rest
+  static double patience_ms = -1;
+  if (patience_ms < 0) patience_ms = double(budget_ms);
+  const auto start = Clock::now();
+  int tries = 0;
+  while (tries == 0 || MsSince(start) < patience_ms) {
+    ++tries;
+    if (Settle(ctx, base)) {
+      ++g_stats.late_parks;
+      if (g_stats.late_parks <= 10) {
+        REXLOG_INFO("[settle] a rollback's boundary at rest after {} more tries ({:.1f} ms)", tries, MsSince(start));
+      }
+      patience_ms = double(budget_ms);
+      return true;
+    }
+  }
+  ++g_stats.rollbacks_unparked;
+  if (g_stats.rollbacks_unparked <= 20 || g_stats.rollbacks_unparked % 100 == 0) {
+    REXLOG_WARN("[settle] a rollback's boundary not at rest after {:.0f} ms ({} tries): the memory goes back with a "
+                "thread running ({} so far)",
+                MsSince(start), tries, g_stats.rollbacks_unparked);
+  }
+  patience_ms = std::max(16.0, patience_ms / 2);
+  return false;
+}
+
+bool Parked() { return g_parked; }
 
 // mk9-lauta (2026-11-13): only the thread pools' work and the scene query batches finished (Settle's drain), no render
 // flush and no park: what a lockstep frame needs to see work in the background end at the same frame on every machine.

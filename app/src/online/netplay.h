@@ -37,6 +37,9 @@ enum ReadyFlag : uint8_t {
 
 // A session is configured (mk9_net_host / mk9_net_join).
 bool Active();
+// mk9-lauta (2026-12-11): the game thread waits for another machine now (its inputs, a barrier, the handshake): a
+// stall that is the network's or the other game's, not this game's (the hang watch, mk9_hang_watch.h). Any thread.
+bool WaitingForPeer();
 // mk9-lauta (2026-11-10): this game is a session's (a player's or a spectator's), from its first frame to its last,
 // whether the session has started, runs or ended.
 bool SessionGame();

@@ -495,6 +495,9 @@ void Timeline::Advance(uint8_t* base, uint64_t frame) {
 
 bool Timeline::RollBack(uint8_t* base, uint64_t frame) {
   if (frame > frame_ || undo_.empty() || undo_.front().frame > frame) return false;
+  // mk9-lauta (2026-12-11): the committed pages of now: heap_undo (just before) may have released the blocks of the
+  // frames undone, whose pages must not be written back
+  RefreshCommitted();
   // the kernel's objects keep their bytes of now: saved here, put back after (the list from before the park: looking
   // the objects up takes the kernel's global lock, which a parked thread may hold)
   if (!KernelObjectHolesCurrent()) {

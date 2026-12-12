@@ -95,6 +95,11 @@ void PassedFrameStart(PPCContext& ctx, uint8_t* base, int64_t frame, bool again,
 // The end of a fight with rollback: nothing kept any more.
 void PassedEnd();
 
+// mk9-lauta (2026-12-11): FMOD's lookup of an event instance's handle (sub_82E46B68) would find a live instance there,
+// read from its tables with guarded reads: a handle whose event FMOD freed since faults inside FMOD (a forced end
+// closed a replay). Any thread; base the guest memory.
+bool EventLive(uint8_t* base, uint32_t handle);
+
 struct Stats {
   uint64_t numbered = 0;    // sources the game handed to FMOD in a session (numbered)
   uint64_t deferred = 0;    // callbacks kept for both machines' word
@@ -108,6 +113,8 @@ struct Stats {
   uint64_t regiven = 0;     // fights with rollback: callbacks given again in frames run again (PassedFrameStart)
   uint64_t alone = 0;       // fight epochs: callbacks only one machine said (given anyway on both)
   uint64_t made = 0;        // ... of them, the ones this machine gave itself (its FMOD had not)
+  uint64_t forced_stopped = 0;  // mk9-lauta (2026-12-11): ends given here whose sound FMOD stopped (its event live)
+  uint64_t forced_gone = 0;     // ... whose event FMOD no longer had (EventLive: not handed to FMOD)
 };
 Stats GetStats();
 

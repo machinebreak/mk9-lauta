@@ -3,8 +3,10 @@
 #include "online/sound_sync.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -20,9 +22,23 @@
 #include <rex/logging.h>
 #include <rex/ppc.h>
 #include <rex/system/guest_park.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include "online/host_stack.h"
 #include "online/netplay.h"
+#include "online/sound_memory.h"
+
+namespace rex::memory {
+void BeginQuietGuestFaults() noexcept;
+void EndQuietGuestFaults() noexcept;
+}  // namespace rex::memory
 
 REXCVAR_DEFINE_BOOL(mk9_sound_sync, true, "MK9 Online",
                     "In a session the sounds' callbacks (a sync point, an end) reach the game at the same frame on both "
@@ -64,6 +80,132 @@ constexpr uint32_t kSourceEvent = 0x108;
 uint32_t Load32(const uint8_t* base, uint32_t address) {
   const uint8_t* p = base + address;
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
+// --- mk9-lauta (2026-12-11): FMOD's event handles checked before this file calls FMOD with one ---
+//
+// FMOD Ex finds an event's instance from its handle (sub_82E46B68, the first step of every FMOD::Event call) through
+// its own tables and trusts them: with the top bit clear, the event system [0x834B6760] has at +60 a count and at +68
+// a table; bits 18-30 index it (an event), whose +168 is a list (+0 its count, +4 its instances); bits 11-17 pick the
+// instance (or, equal to the count, the event itself), whose [+172]+16 has to be bits 0-10. A forced end (an end only
+// the other machine's FMOD gave: setCallback and stop, below) went to a handle whose event FMOD had freed since: the
+// table led to freed memory (0x0FACE1A7) and the game closed (a replay of a player's session at a fight's load,
+// WatchDeliver). Read here with guarded reads, a handle FMOD's lookup would not find, or would fault on, is not
+// handed to FMOD; the game still gets its callback.
+constexpr uint32_t kEventSystem = 0x834B6760;
+
+uint8_t* GuestRaw(uint8_t* base, uint32_t a) { return base + a + (a >= 0xE0000000u ? 0x1000u : 0u); }
+
+#if defined(_WIN32)
+bool SafeLoad32(uint8_t* base, uint32_t a, uint32_t* out) {
+  if (a & 3) return false;
+  __try {
+    uint32_t v;
+    std::memcpy(&v, GuestRaw(base, a), 4);
+    *out = _byteswap_ulong(v);
+  } __except (GetExceptionCode() == 0xC0000005ul ? 1 : 0) {
+    return false;
+  }
+  return true;
+}
+#else
+bool SafeLoad32(uint8_t* base, uint32_t a, uint32_t* out) {
+  if (a & 3) return false;
+  auto* memory = rex::system::kernel_memory();
+  auto* heap = memory ? memory->LookupHeap(a) : nullptr;
+  if (!heap || heap->QueryRangeAccess(a, a + 3) == rex::memory::PageAccess::kNoAccess) return false;
+  *out = Load32(base, a);
+  return true;
+}
+#endif
+
+struct QuietFaults {
+  QuietFaults() { rex::memory::BeginQuietGuestFaults(); }
+  ~QuietFaults() { rex::memory::EndQuietGuestFaults(); }
+};
+
+// FMOD would find a live instance for `handle`: both kinds, the event system's (top bit clear: the menus' sounds,
+// 00580801) and a project's (top bit set: the fights', 8C002001). Checked against FMOD with mk9_test_event_live
+// (sound_replay.cpp): 11000 events FMOD started, none called gone.
+bool EventLiveImpl(uint8_t* base, uint32_t handle) {
+  if (!handle) return false;
+  // FMOD's objects in its own memory (sound_memory.h: an arena of its own when apart): a pointer elsewhere is garbage
+  static const bool apart = mk9::sound::Apart();
+  const auto in_fmod = [](uint32_t a) { return !apart || (a >= 0x7B000000u && a < 0x7F000000u); };
+  QuietFaults quiet;
+  if (handle & 0x80000000u) {
+    // a project's event (the fights' sounds: 8C002001): bits 24-30 the project, found in the event system's ring of
+    // projects (+124, each one's +120 its number; sub_82E4F640, which needs +148 set), bits 12-23 the event in the
+    // project's table ([[+56] +16]; sub_82E571F8, which does not check the index), whose [+172]+16 has to be bits 0-11
+    const uint32_t number = (handle >> 24) & 0x7F, index = (handle >> 12) & 0xFFF, check = handle & 0xFFF;
+    uint32_t system = 0, ready = 0, node = 0;
+    if (!SafeLoad32(base, kEventSystem, &system) || !system || !in_fmod(system) ||
+        !SafeLoad32(base, system + 148, &ready) || !ready || !SafeLoad32(base, system + 124, &node)) {
+      return false;
+    }
+    const uint32_t head = system + 124;
+    uint32_t project = 0;
+    for (int i = 0; i < 256 && node != head; ++i) {
+      uint32_t at = 0;
+      if (!node || !in_fmod(node) || !SafeLoad32(base, node - 4 + 120, &at)) return false;
+      if (at == number) {
+        project = node - 4;
+        break;
+      }
+      if (!SafeLoad32(base, node, &node)) return false;
+    }
+    uint32_t events = 0, table = 0, event = 0, info = 0, serial = 0;
+    if (!project || !SafeLoad32(base, project + 56, &events) || !events || !in_fmod(events) ||
+        !SafeLoad32(base, events + 16, &table) || !table || !in_fmod(table) ||
+        !SafeLoad32(base, table + 4 * index, &event) || !event || !in_fmod(event) ||
+        !SafeLoad32(base, event + 172, &info)) {
+      return false;
+    }
+    if (info && (!in_fmod(info) || !SafeLoad32(base, info + 16, &serial))) return false;
+    return (info ? serial : 0) == check;
+  }
+  const uint32_t index = (handle >> 18) & 0x1FFF, pick = (handle >> 11) & 0x7F, check = handle & 0x7FF;
+  uint32_t system = 0, count = 0, table = 0, event = 0, list = 0, n = 0;
+  if (!SafeLoad32(base, kEventSystem, &system) || !system || !in_fmod(system) ||
+      !SafeLoad32(base, system + 60, &count) || index >= count || !SafeLoad32(base, system + 68, &table) || !table ||
+      !in_fmod(table) || !SafeLoad32(base, table + 4 * index, &event) || !event || !in_fmod(event) ||
+      !SafeLoad32(base, event + 168, &list) || !in_fmod(list) || !SafeLoad32(base, list, &n)) {
+    return false;
+  }
+  if (pick == n) return true;  // the event itself
+  uint32_t instances = 0, instance = 0, info = 0, serial = 0;
+  if (pick > n || !SafeLoad32(base, list + 4, &instances) || !instances || !in_fmod(instances) ||
+      !SafeLoad32(base, instances + 4 * pick, &instance) || !instance || !in_fmod(instance) ||
+      !SafeLoad32(base, instance + 172, &info)) {
+    return false;
+  }
+  if (info && (!in_fmod(info) || !SafeLoad32(base, info + 16, &serial))) return false;
+  return (info ? serial : 0) == check;
+}
+
+std::atomic<uint64_t> g_gone{0};  // forced ends whose event FMOD no longer had (not handed to FMOD)
+std::atomic<uint64_t> g_stopped{0};  // forced ends handed to FMOD (its event live)
+
+// A forced end: the event's callback taken off and the event stopped at once, when FMOD still has it.
+void StopForEnd(PPCContext& ctx, uint8_t* base, uint32_t event, const char* where) {
+  if (!EventLiveImpl(base, event)) {
+    if (g_gone.fetch_add(1) < 20) {
+      REXLOG_WARN("[sound] {}: a forced end's event {:08X} is gone from FMOD: not handed to it (the game still gets "
+                  "its end)",
+                  where, event);
+    }
+    return;
+  }
+  g_stopped.fetch_add(1, std::memory_order_relaxed);
+  rex::CallFrame off(ctx);
+  off.ctx.r3.u64 = event;
+  off.ctx.r4.u64 = 0;
+  off.ctx.r5.u64 = 0;
+  __imp__sub_82E46F78(off, base);
+  rex::CallFrame halt(ctx);
+  halt.ctx.r3.u64 = event;
+  halt.ctx.r4.u64 = 1;  // immediate
+  __imp__sub_82E46E28(halt, base);
 }
 
 struct Callback {
@@ -602,15 +744,7 @@ void WatchDeliver(PPCContext& ctx, uint8_t* base, const uint32_t* words, int mac
     if (!have) continue;
     if (make && cb.type == 4) {
       // the end: the sound stopped first, its callback taken off (FMOD's own would come for whatever plays it next)
-      rex::CallFrame off(ctx);
-      off.ctx.r3.u64 = cb.event;
-      off.ctx.r4.u64 = 0;
-      off.ctx.r5.u64 = 0;
-      __imp__sub_82E46F78(off, base);
-      rex::CallFrame halt(ctx);
-      halt.ctx.r3.u64 = cb.event;
-      halt.ctx.r4.u64 = 1;  // immediate
-      __imp__sub_82E46E28(halt, base);
+      StopForEnd(ctx, base, cb.event, "a spectator");
     }
     Call(ctx, base, cb);
     LogCallback(cb.event, cb.type, cb.source, make ? 'm' : 'd', key);
@@ -749,17 +883,7 @@ void FrameStart(PPCContext& ctx, uint8_t* base, int64_t frame, int64_t final_upt
     Call(ctx, base, give[i]);
     LogCallback(give[i].event, give[i].type, give[i].source, 'd', keys[i]);
   }
-  for (uint32_t event : stop) {
-    rex::CallFrame off(ctx);
-    off.ctx.r3.u64 = event;
-    off.ctx.r4.u64 = 0;
-    off.ctx.r5.u64 = 0;
-    __imp__sub_82E46F78(off, base);
-    rex::CallFrame halt(ctx);
-    halt.ctx.r3.u64 = event;
-    halt.ctx.r4.u64 = 1;  // immediate
-    __imp__sub_82E46E28(halt, base);
-  }
+  for (uint32_t event : stop) StopForEnd(ctx, base, event, "a fight");
   for (size_t i = 0; i < made.size(); ++i) {
     Call(ctx, base, made[i]);
     LogCallback(made[i].event, made[i].type, made[i].source, 'm', made_keys[i]);
@@ -809,10 +933,14 @@ void PassedEnd() {
   g_passed.clear();
 }
 
+bool EventLive(uint8_t* base, uint32_t handle) { return EventLiveImpl(base, handle); }
+
 Stats GetStats() {
   std::lock_guard lock(g_mutex);
   Stats s = g_stats;
   s.waiting = g_waiting.size() + g_kept.size();
+  s.forced_stopped = g_stopped.load(std::memory_order_relaxed);
+  s.forced_gone = g_gone.load(std::memory_order_relaxed);
   return s;
 }
 

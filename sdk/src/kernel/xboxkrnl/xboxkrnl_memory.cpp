@@ -278,7 +278,17 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
   if (heap->heap_type() != memory::HeapType::kGuestVirtual) {
     return X_STATUS_INVALID_PARAMETER;
   }
-  memory::NotifyGuestHeap(6, base_addr_value, region_size_value, free_type);
+  // mk9-lauta (2026-12-11): held (app: heap_undo, a fight's rollback): the pages stay the game's until no rollback can
+  // bring back the frame that freed them; the caller hears of the free as it would of a done one
+  if (memory::NotifyGuestHeap(6, base_addr_value, region_size_value, free_type)) {
+    if (free_type != X_MEM_DECOMMIT && !region_size_value) {
+      uint32_t whole = 0;
+      if (heap->QuerySize(base_addr_value, &whole)) region_size_value = whole;
+    }
+    *base_addr_ptr = base_addr_value;
+    *region_size_ptr = rex::round_up(region_size_value, heap->page_size());
+    return X_STATUS_SUCCESS;
+  }
   bool result = false;
   if (free_type == X_MEM_DECOMMIT) {
     // If zero, we may need to query size (free whole region).

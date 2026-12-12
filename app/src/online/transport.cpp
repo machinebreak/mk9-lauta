@@ -21,6 +21,9 @@ REXCVAR_DEFINE_INT32(mk9_net_mute_ms, 0, "MK9 Online",
 REXCVAR_DEFINE_STRING(mk9_net_lag_steps, "", "MK9 Online",
                       "Tests: the one-way lag changes during the session: \"s:ms,s:ms\" (from s seconds after the "
                       "link is made, ms instead of mk9_net_lag_ms), as a connection whose round trip grows mid-fight");
+REXCVAR_DEFINE_STRING(mk9_net_blackouts, "", "MK9 Online",
+                      "Tests: the path goes dead now and then: \"s:ms,s:ms\" (from s seconds after the link is made, "
+                      "every datagram sent is lost for ms), as a Wi-Fi that drops out for a moment mid-fight");
 REXCVAR_DEFINE_INT32(mk9_net_late_path_ms, 0, "MK9 Online",
                      "Tests: for this long after the session's link is made there is no path to send on (sends "
                      "dropped) while datagrams still come in, as an ICE link before its pair is chosen");
@@ -37,7 +40,8 @@ uint64_t NowUs() {
 }  // namespace
 
 LaggedTransport::LaggedTransport(std::unique_ptr<Transport> inner, int lag_ms, int jitter_ms, int loss_pct,
-                                 int late_path_ms, int mute_ms, std::vector<std::pair<int, int>> lag_steps)
+                                 int late_path_ms, int mute_ms, std::vector<std::pair<int, int>> lag_steps,
+                                 std::vector<std::pair<int, int>> blackouts)
     : inner_(std::move(inner)),
       lag_ms_(std::max(0, lag_ms)),
       jitter_ms_(std::max(0, jitter_ms)),
@@ -45,7 +49,8 @@ LaggedTransport::LaggedTransport(std::unique_ptr<Transport> inner, int lag_ms, i
       path_from_us_(NowUs() + uint64_t(std::max(0, late_path_ms)) * 1000),
       mute_until_us_(NowUs() + uint64_t(std::max(0, mute_ms)) * 1000),
       made_us_(NowUs()),
-      lag_steps_(std::move(lag_steps)) {}
+      lag_steps_(std::move(lag_steps)),
+      blackouts_(std::move(blackouts)) {}
 
 bool LaggedTransport::HasPeer() const { return NowUs() >= path_from_us_ && inner_->HasPeer(); }
 
@@ -67,6 +72,10 @@ bool LaggedTransport::Send(const void* data, size_t size) {
   if (NowUs() < path_from_us_) return false;  // no path yet (mk9_net_late_path_ms)
   if (NowUs() < mute_until_us_) return true;  // lost on a path that seems up (mk9_net_mute_ms)
   if (loss_pct_ && int(rng_() % 100) < loss_pct_) return true;  // lost on the way
+  for (const auto& [at_s, ms] : blackouts_) {  // mk9_net_blackouts: the path dead for a while
+    const uint64_t from = made_us_ + uint64_t(at_s) * 1000000;
+    if (NowUs() >= from && NowUs() < from + uint64_t(ms) * 1000) return true;
+  }
   int lag = lag_ms_;
   for (const auto& [at_s, ms] : lag_steps_) {
     if (NowUs() >= made_us_ + uint64_t(at_s) * 1000000) lag = ms;
@@ -101,18 +110,27 @@ std::unique_ptr<Transport> WithTestConditions(std::unique_ptr<Transport> transpo
   const int lag = REXCVAR_GET(mk9_net_lag_ms), jitter = REXCVAR_GET(mk9_net_jitter_ms),
             loss = REXCVAR_GET(mk9_net_loss_pct), late = REXCVAR_GET(mk9_net_late_path_ms),
             mute = REXCVAR_GET(mk9_net_mute_ms);
-  std::vector<std::pair<int, int>> steps;
+  const auto pairs = [](const std::string& text) {
+    std::vector<std::pair<int, int>> out;
+    for (size_t at = 0; at < text.size();) {
+      const size_t end = std::min(text.find(',', at), text.size());
+      int s = 0, ms = 0;
+      if (std::sscanf(text.substr(at, end - at).c_str(), "%d:%d", &s, &ms) == 2) out.emplace_back(s, ms);
+      at = end + 1;
+    }
+    return out;
+  };
   const std::string& text = REXCVAR_GET(mk9_net_lag_steps);
-  for (size_t at = 0; at < text.size();) {
-    const size_t end = std::min(text.find(',', at), text.size());
-    int s = 0, ms = 0;
-    if (std::sscanf(text.substr(at, end - at).c_str(), "%d:%d", &s, &ms) == 2) steps.emplace_back(s, ms);
-    at = end + 1;
+  const std::string& dark = REXCVAR_GET(mk9_net_blackouts);
+  std::vector<std::pair<int, int>> steps = pairs(text), blackouts = pairs(dark);
+  if (lag <= 0 && jitter <= 0 && loss <= 0 && late <= 0 && mute <= 0 && steps.empty() && blackouts.empty()) {
+    return transport;
   }
-  if (lag <= 0 && jitter <= 0 && loss <= 0 && late <= 0 && mute <= 0 && steps.empty()) return transport;
-  REXLOG_WARN("[net] emulated network conditions: +{} ms one way, jitter {} ms, loss {}%, no path for {} ms{} (tests)",
-              lag, jitter, loss, late, text.empty() ? "" : ", lag steps " + text);
-  return std::make_unique<LaggedTransport>(std::move(transport), lag, jitter, loss, late, mute, std::move(steps));
+  REXLOG_WARN("[net] emulated network conditions: +{} ms one way, jitter {} ms, loss {}%, no path for {} ms{}{} (tests)",
+              lag, jitter, loss, late, text.empty() ? "" : ", lag steps " + text,
+              dark.empty() ? "" : ", blackouts " + dark);
+  return std::make_unique<LaggedTransport>(std::move(transport), lag, jitter, loss, late, mute, std::move(steps),
+                                           std::move(blackouts));
 }
 
 }  // namespace mk9::net

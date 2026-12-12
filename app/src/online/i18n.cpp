@@ -269,6 +269,10 @@ const std::unordered_map<std::string_view, Text>& Table() {
       {"Saliste de la sesión.", {"You left the session.", "Você saiu da sessão."}},
       {"{} se fue de la sesión.", {"{} left the session.", "{} saiu da sessão."}},
       {"Se cortó la conexión con {}.", {"The connection with {} was lost.", "A conexão com {} caiu."}},
+      // mk9-lauta (2026-12-11): what the silence usually is
+      {"{} dejó de responder: se le cerró o se le congeló el juego, o se le cortó internet.",
+       {"{} stopped answering: their game closed or froze, or their internet dropped.",
+        "{} parou de responder: o jogo fechou ou travou, ou a internet caiu."}},
       {"¡QUITALITY! {} dejó la pelea: cuenta como ganada para vos.",
        {"QUITALITY! {} left the fight: it counts as a win for you.",
         "QUITALITY! {} saiu da luta: conta como vitória para você."}},

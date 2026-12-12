@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <thread>
 
 #include <rex/cvar.h>
@@ -19,7 +20,9 @@
 #include <rex/logging/api.h>
 #include <rex/platform.h>
 
+#include "mk9_crash_log.h"
 #include "mk9_hang_watch.h"
+#include "online/netplay.h"
 #include "profiler/sa2_cpu_profile_pc.h"
 
 REXCVAR_DEFINE_INT32(mk9_hang_dump_s, 20, "MK9",
@@ -31,6 +34,11 @@ REXCVAR_DEFINE_INT32(mk9_hang_dump_s, 20, "MK9",
 REXCVAR_DEFINE_INT32(mk9_hang_stacks_s, 0, "MK9",
                      "Windows: when no frame is presented for this many seconds, write every thread's stack to "
                      "logs/pilas_<pid>_N.txt (once a stall, at most twice; tests). 0 = off")
+    .range(0, 3600);
+REXCVAR_DEFINE_INT32(mk9_hang_minidump_s, 20, "MK9",
+                     "Windows: when no frame is presented for this many seconds and the game is not waiting for "
+                     "another player, a minidump of every thread goes to logs/hang_<date>.dmp (once a stall, at most "
+                     "twice a run): what a frozen game was doing. 0 = off")
     .range(0, 3600);
 
 extern std::atomic<uint64_t> g_mk9_game_frames;  // src/mk9_frame_counter.cpp
@@ -44,6 +52,39 @@ namespace mk9::hang_watch {
 
 void Start() {
 #if defined(_WIN32)
+  // mk9-lauta (2026-12-11): the players' freezes ("se queda trabado"): a game that stops presenting with nothing in its
+  // log. A stall while the session waits for another machine is the network's or the other game's (netplay.h
+  // WaitingForPeer): not this game's hang.
+  if (const int32_t limit_s = REXCVAR_GET(mk9_hang_minidump_s); limit_s > 0) {
+    new std::thread([limit_s] {
+      using clock = std::chrono::steady_clock;
+      uint64_t last_frames = g_mk9_game_frames.load(std::memory_order_relaxed);
+      auto last_change = clock::now();
+      int dumps = 0;
+      bool reported = false;
+      while (dumps < 2) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        const uint64_t frames = g_mk9_game_frames.load(std::memory_order_relaxed);
+        const auto now = clock::now();
+        if (frames != last_frames || frames == 0 || mk9::netplay::WaitingForPeer()) {
+          last_frames = frames;
+          last_change = now;
+          reported = false;
+          continue;
+        }
+        const auto stalled_s = std::chrono::duration_cast<std::chrono::seconds>(now - last_change).count();
+        if (reported || stalled_s < limit_s) continue;
+        reported = true;
+        ++dumps;
+        std::string path;
+        const bool written = mk9::crash_log::WriteHangDump(&path);
+        REXLOG_ERROR("[hang] no frame presented for {} s (frame {}), not waiting for another player: every thread's "
+                     "stack in {}",
+                     stalled_s, frames, written ? path : std::string("(the minidump could not be written)"));
+        rex::FlushLogging();
+      }
+    });
+  }
   if (const int32_t limit_s = REXCVAR_GET(mk9_hang_stacks_s); limit_s > 0) {
     // Never joined: it lives as long as the process.
     new std::thread([limit_s] {

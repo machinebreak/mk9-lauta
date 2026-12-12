@@ -10,6 +10,7 @@
  */
 
 #include <rex/logging.h>
+#include <rex/logging/api.h>
 #include <rex/runtime.h>
 #include <rex/string.h>
 #include <rex/system/flags.h>
@@ -539,6 +540,8 @@ void XamShowDirtyDiscErrorUI_entry(u32 user_index) {
   }
   // This is death, and should never return.
   // TODO(benvanik): cleaner exit.
+  // mk9-lauta (2026-12-11): the log written first (its writer thread does not outlive exit)
+  rex::FlushLogging();
   exit(1);
 }
 

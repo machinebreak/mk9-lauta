@@ -1827,7 +1827,9 @@ class OnlineWindow : public renut::gpu::overlay::Dialog {
     } else switch (info.end_reason) {
       case netplay::EndReason::kLeft: why = T("Saliste de la sesión."); break;
       case netplay::EndReason::kPeerLeft: why = Tf("{} se fue de la sesión.", Other(room)); break;
-      case netplay::EndReason::kPeerLost: why = Tf("Se cortó la conexión con {}.", Other(room)); break;
+      case netplay::EndReason::kPeerLost:
+        why = Tf("{} dejó de responder: se le cerró o se le congeló el juego, o se le cortó internet.", Other(room));
+        break;
       case netplay::EndReason::kDesync: why = T("Las dos partidas dejaron de coincidir (se desincronizaron)."); break;
       case netplay::EndReason::kFailed: why = Tf("No se pudo conectar con {}.", Other(room)); break;
       case netplay::EndReason::kOtherVersion:

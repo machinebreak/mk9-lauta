@@ -34,7 +34,16 @@ void Observe(const uint8_t* base, uint64_t game_frame);
 // The boundary at rest (game thread; ctx: the hook's, put back as it was): the render thread flushed, the pools' work
 // and the scene query batches finished, the other threads parked. False when some thread stayed busy past the time
 // allowed (logged): the boundary goes on unparked. Release ends it either way.
-bool Settle(PPCContext& ctx, uint8_t* base);
+// mk9-lauta (2026-12-11): drain_ms (0: mk9_settle_drain_ms) the time the pools' work gets; park_budget_ms (0: four
+// tries) how long the park is tried again while some thread stays busy. A lockstep load's boundary gives both more
+// (SettleLoad): its work, past 50 ms on one machine and not on the other, came out at different frames on the two.
+bool Settle(PPCContext& ctx, uint8_t* base, int drain_ms = 0, int park_budget_ms = 0);
+// mk9-lauta (2026-12-11): the boundary at rest before the memory is put back (a rollback): Settle again until every
+// thread is parked or budget_ms went by (true: at rest, now or already). A rollback that put the memory back under a
+// running thread (a boundary that went on unparked) left it reading what was freed or rewritten under it.
+bool SettleBeforeRollBack(PPCContext& ctx, uint8_t* base, int budget_ms);
+// The boundary is at rest now (Settle or SettleBeforeRollBack parked every thread).
+bool Parked();
 void Release();
 // mk9-lauta (2026-11-13): only Settle's drain (the pools' work and the scene query batches finished): no render flush,
 // no park. Game thread; ctx as Settle's.
@@ -42,6 +51,8 @@ void DrainPools(PPCContext& ctx, uint8_t* base);
 
 struct Stats {
   uint64_t settles = 0, unparked = 0, collected = 0, pool_waits = 0;
+  uint64_t late_parks = 0;          // rollbacks whose boundary came to rest only on SettleBeforeRollBack's tries
+  uint64_t rollbacks_unparked = 0;  // ... that never did: the memory put back with a thread running
   uint64_t queries_seen = 0;  // scene query objects that ran a batch (the game makes new ones as it goes)
   double ms_total = 0, ms_max = 0;
   double ms_flush = 0, ms_drain = 0, ms_park = 0;  // the parts: the render thread, the pools and queries, the park

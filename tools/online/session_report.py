@@ -45,6 +45,27 @@ def read(path):
             epochs[-1][3][frame] = (mine, theirs, hash_)
         elif tag == ord('M'):
             pos += 4  # the fight's mode ended at that frame (0.3.0 and later)
+        elif tag == ord('C'):
+            pos += 1 + data[pos]  # the game's content (Kratos, the PS Vita costumes; 2026-11-21)
+        elif tag == ord('N'):
+            pos += 1 + data[pos]  # a session of more than two machines: its players at each (2026-11-17)
+        elif tag == ord('K'):
+            pos += 12  # King of the Hill's seats (2026-11-17)
+        elif tag == ord('G'):
+            # two players at a machine: 30-byte pads (the second pad's 12 bytes after each one's 18)
+            if pos + 4 + 2 * (PAD.size + 12) + 8 > len(data):
+                break
+            (frame,) = struct.unpack_from('<I', data, pos)
+            pos += 4
+            mine = PAD.unpack_from(data, pos)
+            pos += PAD.size + 12
+            theirs = PAD.unpack_from(data, pos)
+            pos += PAD.size + 12
+            (hash_,) = struct.unpack_from('<Q', data, pos)
+            pos += 8
+            if not epochs:
+                epochs.append((0, 0, 0, {}))
+            epochs[-1][3][frame] = (mine, theirs, hash_)
         else:
             break
     return info, epochs

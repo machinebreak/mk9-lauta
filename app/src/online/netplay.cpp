@@ -257,9 +257,12 @@ REXCVAR_DEFINE_BOOL(mk9_watch_catch_up_fights, true, "MK9 Online",
                     "parted from the match ~430 frames in: a stage's script read FMOD's position of a sound, now made "
                     "of frames, virtual_time.h)");
 REXCVAR_DEFINE_BOOL(mk9_net_auto_delay, true, "MK9 Online",
-                    "A fight's input delay follows the round trip all fight long (from the host's "
-                    "mk9_net_rollback_delay up to 7 frames) so rollbacks stay about 5 frames deep: steadier characters "
-                    "with 150-400 ms of ping");
+                    "A fight's input delay follows the round trip all fight long (1 frame, one more every 60 ms of "
+                    "round trip from 80 ms on, up to 7) so rollbacks stay 2-3 frames deep: steadier characters "
+                    "with 80-400 ms of ping");
+REXCVAR_DEFINE_BOOL(mk9_net_deep_rollbacks, false, "MK9 Online",
+                    "Tests: the automatic fight delay of 1.4.6 and before (rollbacks about 5 frames deep: 1 frame of "
+                    "delay up to 150 ms) instead of one frame more every 60 ms of round trip (2-3 frames deep)");
 REXCVAR_DEFINE_BOOL(mk9_net_record, false, "MK9 Online",
                     "Replays: each session's final frames (both players' inputs and the sync hash) go to "
                     "logs/session_<date>_<player>.mk9net (F1 > Replays plays them; the two players' files say where "
@@ -319,7 +322,11 @@ constexpr int64_t kMaxPrediction = 10;  // frames run on predictions at most (th
 // mk9-lauta (2026-11-10): the fight's own input delay grows with the round trip so a rollback goes back about this
 // many frames at most (the 0.1.0 testers, Argentina-Venezuela over TURN, 140-220 ms: rollbacks of 5-7 frames with
 // delay 1, the characters jumping)
-constexpr int kTargetRollbackDepth = 5;
+constexpr int kTargetRollbackDepth = 5;  // (1.4.6's automatic delay: mk9_net_deep_rollbacks)
+constexpr double kDelayHysteresisMs = 10.0;
+constexpr int kRollBackRestMs = 250;  // a rollback's boundary: how long the other threads get to come to rest
+constexpr int kLoadDrainMs = 2000;    // a lockstep load's boundary: how long the thread pools' work gets
+constexpr int kLoadParkMs = 300;      // ... and the other threads to come to rest  // AdjustFightDelay: a step taken once the round trip is this far past it
 constexpr uint32_t kAsyncPackagesNum = 0x834162A4 + 4;  // GObjAsyncPackages.Num (loading.h)
 
 using Clock = std::chrono::steady_clock;
@@ -2358,7 +2365,8 @@ void LogStats() {
       const quiesce::Stats q = quiesce::Totals();
       rb = fmt::format("; rollback{}: {} rollbacks ({} frames run again, deepest {}), {} frames predicted, {} wrong; "
                        "keeping a frame {:.2f} ms, a rollback's restore {:.2f} ms; at rest {:.2f} ms a boundary "
-                       "(render {:.2f}, pools and queries {:.2f}, park {:.2f}; longest {:.1f}, {} unparked, {} query "
+                       "(render {:.2f}, pools and queries {:.2f}, park {:.2f}; longest {:.1f}, {} unparked, {} rollbacks at rest "
+                       "late, {} not at rest, {} query "
                        "batches collected of {} query objects, {} pool waits); advantage {:.1f}, {} sleeps; phase {:+.1f} ms ahead "
                        "(here {:+.1f}, there {:+.1f}), the grid moved back {:.1f} ms in {} steps; {} frames "
                        "run again and {} live with no snapshot; the delay changed {} times; {} of {} inputs made steadied",
@@ -2368,7 +2376,8 @@ void LogStats() {
                        q.settles ? q.ms_total / double(q.settles) : 0.0,
                        q.settles ? q.ms_flush / double(q.settles) : 0.0,
                        q.settles ? q.ms_drain / double(q.settles) : 0.0,
-                       q.settles ? q.ms_park / double(q.settles) : 0.0, q.ms_max, q.unparked, q.collected,
+                       q.settles ? q.ms_park / double(q.settles) : 0.0, q.ms_max, q.unparked, q.late_parks,
+                       q.rollbacks_unparked, q.collected,
                        q.queries_seen, q.pool_waits, advantage, g.syncs_slept, (phase - peer_phase) / 2.0, phase,
                        peer_phase, g.phase_shifted_ms, g.phase_shifts, g.light_boundaries, g.light_live,
                        g.delay_changes, g_steadied, g_steady_made);
@@ -2390,10 +2399,12 @@ void LogStats() {
     const sound_sync::Stats callbacks = sound_sync::GetStats();
     rb += fmt::format("; sound callbacks: {} sources numbered, {} kept for both, {} given, {} dropped, {} waiting, "
                       "{} through at once ({} given again in frames run again), {} given at an epoch's change, {} said "
-                      "in a fight ({} by one machine only, {} of them given here by itself), {} rollbacks for them",
+                      "in a fight ({} by one machine only, {} of them given here by itself: {} sounds stopped, {} "
+                      "gone from FMOD), {} rollbacks for them",
                       callbacks.numbered, callbacks.deferred, callbacks.delivered, callbacks.dropped,
                       callbacks.waiting, callbacks.passed, callbacks.regiven, callbacks.flushed, callbacks.announced,
-                      callbacks.alone, callbacks.made, callbacks.rollbacks);
+                      callbacks.alone, callbacks.made, callbacks.forced_stopped, callbacks.forced_gone,
+                      callbacks.rollbacks);
     REXLOG_INFO("[net] epoch {} frame {} (game {}), rtt {:.1f} ms, delay {}, waited {:.1f} ms in total ({} stalls, "
                 "longest {:.1f} ms), peer inputs to {}; sent {}, received {}; {} frames' sync checked{}{}",
                 g.epoch, g.frame, g.start_game_frame + g.frame, rtt_ms, g.delay, g.wait_ms_window, g.stalls_window,
@@ -2476,16 +2487,25 @@ void AdjustDelayForRoundTrip() {
 }
 
 // The input delay of a fight with rollback, once its intro is over: the player's own (mk9_net_rollback_delay 0-7), or,
-// automatic (-1, the default), 1 raised with a long round trip so a wrong prediction goes back about
-// kTargetRollbackDepth frames:
-// 150 ms -> 1, 180 ms -> 2, 220 ms -> 3, 260 ms -> 4, 300 ms -> 6, 7 at most (340 ms and more: with 4, 340 ms went back
-// 9-10 frames, frames of 50-120 ms). Each side picks its own (its inputs carry their frames).
-int FightDelay() {
+// automatic (-1, the default), 1 raised with a long round trip. Until 1.4.6 so a wrong prediction went back about
+// kTargetRollbackDepth frames: 150 ms -> 1, 180 ms -> 2, 220 ms -> 3, 260 ms -> 4, 300 ms -> 6, 7 at most (340 ms and
+// more: with 4, 340 ms went back 9-10 frames, frames of 50-120 ms). Each side picks its own (its inputs carry their
+// frames).
+// mk9-lauta (2026-12-11): one frame more for every 60 ms of round trip from 80 ms on (80 ms -> 2, 140 -> 3, 200 -> 4,
+// 260 -> 5, 320 -> 6, 380 -> 7), so a wrong prediction goes back 2-3 frames, about 4 at the most. With the depth of
+// 5 (one_way + 1 - 5: 1 frame up to 150 ms) the players saw the fighters jump ("glitches/teleporting" at ~100 ms,
+// "significantly more" above: rollbacks of 3-5 frames twice a second with 150 ms, pair tests with a busy random
+// player), for 1-2 frames of input delay less.
+// margin_ms: the round trip taken that much higher (a lowering's check) or lower (a raise's, with a negative margin).
+int FightDelay(double margin_ms = 0.0) {
   if (g.rollback_delay >= 0) return g.rollback_delay;  // the player's own, fixed (F2 > Online)
   const double rtt = RoundTripTypical();
   if (!REXCVAR_GET(mk9_net_auto_delay) || rtt <= 0) return 1;
-  const int one_way = int(std::ceil(rtt / 2.0 / (1000.0 / 60.0)));
-  return std::clamp(one_way + 1 - kTargetRollbackDepth, 1, 7);
+  if (REXCVAR_GET(mk9_net_deep_rollbacks)) {  // tests: the 1.4.6 choice
+    const int one_way = int(std::ceil(rtt / 2.0 / (1000.0 / 60.0)));
+    return std::clamp(one_way + 1 - kTargetRollbackDepth, 1, 7);
+  }
+  return std::clamp(1 + int(std::floor((rtt + margin_ms - 20.0) / 60.0)), 1, 7);
 }
 
 // mk9-lauta (2026-11-10): every 2 s of a fight with rollback, its delay for the round trip of now: up at once, down a
@@ -2499,7 +2519,11 @@ void AdjustFightDelay() {
     return;
   }
   g.delay_check_at = g.latest + 120;
-  const int wanted = FightDelay();
+  // mk9-lauta (2026-12-11): 10 ms of hysteresis each way: a round trip that hovered around a step (131-147 ms with
+  // the step at 140) changed the delay 2 <-> 3 every few seconds (a combo's timing a frame off now and then); now it
+  // changes once the round trip is clearly past the step
+  int wanted = FightDelay(-kDelayHysteresisMs);
+  if (wanted <= g.delay) wanted = std::min(g.delay, FightDelay(kDelayHysteresisMs));
   if (wanted < g.delay && ++g.lower_votes < 3) return;
   if (wanted >= g.delay) g.lower_votes = 0;
   if (wanted == g.delay) return;
@@ -2534,7 +2558,10 @@ void SettleForLuck(PPCContext& ctx, uint8_t* base) {
   // mk9-lauta (2026-11-17): a fight's load, in any mode (VERSUS's VS screen too, King of the Hill's): at rest
   static const bool settle_loading = REXCVAR_GET(mk9_net_settle_loading);
   if (settle_loading && g.game_state.load(std::memory_order_relaxed) == fight_state::kStateLoadingFight) {
-    quiesce::Settle(ctx, base);
+    // mk9-lauta (2026-12-11): with time for it: GThreadPool's work at a load's start took past the 50 ms of a fight's
+    // boundary twice in every load (both threads busy, two more queued); a slower machine came out of it a frame later
+    // than the other (a replay of a player's session parted there, at the VS screen)
+    quiesce::Settle(ctx, base, kLoadDrainMs, kLoadParkMs);
     quiesce::Release();
     return;
   }
@@ -2788,6 +2815,11 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     // back (the 4 KB pages under 0x40000000): read while the restore rewrote them, they drew stretched particles in
     // green and cyan and, once, a whole frame overexposed (the "green lights" left after the drain's gate, recorded at
     // ~200 ms). The rest has the guest's render thread flushed already: what is queued ends with that Swap.
+    // mk9-lauta (2026-12-11): every other thread at rest first: a boundary whose threads did not come to rest in time
+    // went on (Settle's 8 ms), and its rollback put the memory back under a running thread (the start of each fight
+    // had dozens of such boundaries in the pair tests; a slower PC has them anywhere). Before the renderer's drain:
+    // the guest render thread's flush in it queues the renderer's work too.
+    quiesce::SettleBeforeRollBack(ctx, base, kRollBackRestMs);
     renut::gpu::render_thread::Drain();
     heap_undo::RollBack(to);  // the allocations of the frames undone go, the frees held for them are forgotten
     if (!g.timeline.RollBack(base, uint64_t(to))) {
@@ -2846,8 +2878,10 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     {
       const heap_undo::Stats h = heap_undo::Totals();
       REXLOG_INFO("[heap] the fight's heap so far: {} allocations, {} frees held, {} undone, {} forgotten, {} done "
-                  "late, {} made in a boundary's stretch after the threads went on",
-                  h.allocations, h.frees_held, h.undone, h.forgotten, h.freed_late, h.in_window);
+                  "late, {} made in a boundary's stretch after the threads went on; {} virtual memory operations, {} "
+                  "handles closed",
+                  h.allocations, h.frees_held, h.undone, h.forgotten, h.freed_late, h.in_window, h.virtual_ops,
+                  h.closes);
     }
     heap_undo::End();
     sound_replay::OnFrame(ctx, base, 0, false);
@@ -3391,6 +3425,8 @@ int LocalPlayer() {
   return HasLinks() && !g.watching ? KothSide(g.player) : -1;
 }
 
+bool WaitingForPeer() { return g_waiting_since_us.load(std::memory_order_relaxed) != 0; }
+
 bool Active() {
   if (!g.configured) Configure();
   // a host waits for its guests; a room's guest waits for the paths too; a spectator has no path. (mk9-lauta,
@@ -3460,9 +3496,11 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
     return;
   }
   if (!g.started) {
-    // the handshake can wait seconds for the peer's path (ICE): not a hang for the watchdog
+    // the handshake can wait seconds for the peer's path (ICE): not a hang for the watchdogs
     g_frame_started_us = 0;
+    g_waiting_since_us.store(NowUs(), std::memory_order_relaxed);
     const bool shook = Handshake();
+    g_waiting_since_us.store(0, std::memory_order_relaxed);
     g_frame_started_us = NowUs();
     if (!shook) {
       g.failed = true;
@@ -3492,7 +3530,8 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
     if (!WaitAtBarrier()) return;
     StartEpoch(game_frame, g.epoch + 1, g.rollback_wanted);
     if (g.rollback) {
-      quiesce::Settle(ctx, base);
+      // mk9-lauta (2026-12-11): the fight's timeline starts from memory at rest: time for it, as a load's boundary
+      quiesce::Settle(ctx, base, kLoadDrainMs, kLoadParkMs);
       g.timeline.Start(base, 0, int(kMaxPrediction) + 2, false);
       heap_undo::Begin();  // the game's allocations and frees in the rollback too (heap_undo.h)
       quiesce::Release();

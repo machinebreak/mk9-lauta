@@ -18,6 +18,7 @@
 #include <rex/types.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xtypes.h>
+#include <rex/logging/api.h>
 
 namespace rex::kernel::xboxkrnl {
 
@@ -31,6 +32,7 @@ void HalReturnToFirmware_entry(u32 routine) {
   // TODO(benvank): diediedie much more gracefully
   // Not sure how to blast back up the stack in LLVM without exceptions, though.
   REXKRNL_ERROR("Game requested shutdown via HalReturnToFirmware");
+  rex::FlushLogging();  // mk9-lauta (2026-12-11): the log written first (its writer does not outlive exit)
   exit(0);
 }
 

@@ -290,20 +290,26 @@ void Route() {
     lobby::Event event;
     while (lobby::PollIce(&event)) {
       if (!event.data.is_object()) continue;
-      const std::string from = event.data.value("from", "");
-      const std::string kind = event.data.value("ice", "");
-      std::lock_guard<std::mutex> lock(g_links_mutex);
-      IceLink::Impl* target = nullptr;
-      // a link whose other side sent it first; then a session of two's host waiting for its guest's offer
-      for (IceLink::Impl* link : g_links) {
-        if (link->room == event.room && !link->learn_remote && link->Takes(from, kind)) target = link;
-      }
-      if (!target) {
+      // mk9-lauta (2026-12-11): a field of another type makes json's value() throw: that message goes, not the game
+      try {
+        const std::string from = event.data.value("from", "");
+        const std::string kind = event.data.value("ice", "");
+        std::lock_guard<std::mutex> lock(g_links_mutex);
+        IceLink::Impl* target = nullptr;
+        // a link whose other side sent it first; then a session of two's host waiting for its guest's offer
         for (IceLink::Impl* link : g_links) {
-          if (link->room == event.room && link->learn_remote && link->Takes(from, kind)) target = link;
+          if (link->room == event.room && !link->learn_remote && link->Takes(from, kind)) target = link;
         }
+        if (!target) {
+          for (IceLink::Impl* link : g_links) {
+            if (link->room == event.room && link->learn_remote && link->Takes(from, kind)) target = link;
+          }
+        }
+        if (target) target->OnSig(event.data);
+      } catch (const std::exception& e) {
+        static int told = 0;
+        if (told++ < 10) REXLOG_WARN("[ice] a relayed message could not be read ({}): left out", e.what());
       }
-      if (target) target->OnSig(event.data);
     }
     {
       std::lock_guard<std::mutex> lock(g_links_mutex);

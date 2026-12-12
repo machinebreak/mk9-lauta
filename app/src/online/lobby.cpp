@@ -386,7 +386,7 @@ class Client {
 
   // mutex_ held: a message for the sending thread.
   void PushLocked(const json& message) {
-    outbox_.push_back(message.dump());
+    outbox_.push_back(message.dump(-1, ' ', false, json::error_handler_t::replace));
     if (outbox_.size() > 64) outbox_.pop_front();
   }
 
@@ -401,7 +401,7 @@ class Client {
       std::lock_guard<std::mutex> lock(mutex_);
       if (!running_) return;
       // what was asked while offline goes once the link is up; a hello is said at each connection anyway
-      outbox_.push_back(message.dump());
+      outbox_.push_back(message.dump(-1, ' ', false, json::error_handler_t::replace));
       if (outbox_.size() > 64) outbox_.pop_front();
     }
     send_cv_.notify_one();
@@ -580,7 +580,7 @@ class Client {
     std::filesystem::create_directories(IceFile().parent_path(), ec);
     const json kept = {{"at", int64_t(std::time(nullptr))}, {"servers", servers}};
     if (std::FILE* f = _wfopen(IceFile().c_str(), L"wb")) {
-      const std::string text = kept.dump();
+      const std::string text = kept.dump(-1, ' ', false, json::error_handler_t::replace);
       std::fwrite(text.data(), 1, text.size(), f);
       std::fclose(f);
     }
@@ -627,7 +627,7 @@ class Client {
     std::filesystem::create_directories(IceFile().parent_path(), ec);
     const json kept = {{"at", int64_t(std::time(nullptr))}, {"servers", servers}};
     if (std::FILE* f = platform::OpenFile(IceFile(), "wb")) {
-      const std::string text = kept.dump();
+      const std::string text = kept.dump(-1, ' ', false, json::error_handler_t::replace);
       std::fwrite(text.data(), 1, text.size(), f);
       std::fclose(f);
     }
@@ -930,7 +930,7 @@ class Client {
     return socket_ != nullptr;
   }
 
-  void SendNow(const json& message) { SendText(message.dump()); }
+  void SendNow(const json& message) { SendText(message.dump(-1, ' ', false, json::error_handler_t::replace)); }
 
   void SendText(const std::string& text) {
     std::lock_guard<std::mutex> lock(socket_mutex_);  // one send at a time; receiving goes on meanwhile
@@ -944,7 +944,7 @@ class Client {
     return socket_ != nullptr;
   }
 
-  void SendNow(const json& message) { SendText(message.dump()); }
+  void SendNow(const json& message) { SendText(message.dump(-1, ' ', false, json::error_handler_t::replace)); }
 
   void SendText(const std::string& text) {
     std::shared_ptr<net::WebSocket> socket;
@@ -1022,7 +1022,18 @@ class Client {
     return line;
   }
 
+  // mk9-lauta (2026-12-11): a field of another type than this release's makes json's value() and get() throw: that
+  // message goes, not the game (an exception out of the lobby's thread ended the process with nothing in its log)
   void OnMessage(const std::string& text) {
+    try {
+      OnMessageJson(text);
+    } catch (const std::exception& e) {
+      static int told = 0;
+      if (told++ < 10) REXLOG_WARN("[lobby] a message could not be read ({}): left out", e.what());
+    }
+  }
+
+  void OnMessageJson(const std::string& text) {
     json m = json::parse(text, nullptr, false);
     if (!m.is_object()) return;
     const std::string t = Str(m, "t");

@@ -44,6 +44,7 @@ void SetWindow(bool open);
 struct Stats {
   uint64_t allocations = 0, frees_held = 0, undone = 0, forgotten = 0, freed_late = 0, virtual_ops = 0;
   uint64_t in_window = 0;  // operations made in that stretch
+  uint64_t closes = 0;     // mk9-lauta (2026-12-11): handles closed in a fight (held as the frees)
 };
 Stats Totals();
 

@@ -479,17 +479,26 @@ void Check() {
     SetStatus(Phase::kFailed, mk9::i18n::T("GitHub no dio la última versión."));
     return;
   }
-  const std::string tag = release.value("tag_name", "");
+  // mk9-lauta (2026-12-11): a field of another type (GitHub gives null for a release with no notes) makes json's
+  // value() throw: the check fails, not the game
+  const auto text = [](const json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+  };
+  const std::string tag = text(release, "tag_name");
   std::string zip_url, sig_url, zip_name;
   uint64_t zip_size = 0;
-  for (const json& asset : release.value("assets", json::array())) {
-    const std::string name = asset.value("name", "");
-    const std::string url = asset.value("browser_download_url", "");
+  const auto assets = release.find("assets");
+  for (const json& asset : assets != release.end() && assets->is_array() ? *assets : json::array()) {
+    if (!asset.is_object()) continue;
+    const std::string name = text(asset, "name");
+    const std::string url = text(asset, "browser_download_url");
     const std::string_view n = name;
     if (n.size() > kPackageSuffix.size() && n.substr(n.size() - kPackageSuffix.size()) == kPackageSuffix) {
       zip_url = url;
       zip_name = name;
-      zip_size = asset.value("size", uint64_t(0));
+      const auto size = asset.find("size");
+      zip_size = size != asset.end() && size->is_number_unsigned() ? size->get<uint64_t>() : 0;
     } else if (n.size() > kPackageSuffix.size() + 4 && n.substr(n.size() - 4) == ".sig" &&
                n.substr(n.size() - 4 - kPackageSuffix.size(), kPackageSuffix.size()) == kPackageSuffix) {
       sig_url = url;
@@ -500,8 +509,8 @@ void Check() {
   {
     std::lock_guard lock(g.mutex);
     g.status.latest = latest;
-    g.status.page = release.value("html_url", "");
-    g.status.notes = release.value("body", "");
+    g.status.page = text(release, "html_url");
+    g.status.notes = text(release, "body");
     g.zip_url = zip_url;
     g.sig_url = sig_url;
     g.zip_name = zip_name;

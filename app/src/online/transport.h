@@ -47,7 +47,8 @@ class Transport {
 class LaggedTransport : public Transport {
  public:
   LaggedTransport(std::unique_ptr<Transport> inner, int lag_ms, int jitter_ms, int loss_pct, int late_path_ms = 0,
-                  int mute_ms = 0, std::vector<std::pair<int, int>> lag_steps = {});
+                  int mute_ms = 0, std::vector<std::pair<int, int>> lag_steps = {},
+                  std::vector<std::pair<int, int>> blackouts = {});
   // late_path_ms (tests): for that long no path to send on (HasPeer false, sends dropped) while datagrams still come
   // in, as an ICE link before its pair is chosen
   bool HasPeer() const override;
@@ -71,6 +72,7 @@ class LaggedTransport : public Transport {
   uint64_t mute_until_us_ = 0;  // tests: sends dropped (the path still up) until then
   uint64_t made_us_ = 0;
   std::vector<std::pair<int, int>> lag_steps_;  // tests: (seconds after the link is made, the one-way lag from then)
+  std::vector<std::pair<int, int>> blackouts_;  // tests: (seconds after the link is made, ms with every datagram lost)
   std::deque<Held> held_;
   uint64_t last_due_us_ = 0;
   std::mt19937 rng_{12345};

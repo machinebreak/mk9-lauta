@@ -262,15 +262,21 @@ void Pump() {
   lobby::Event event;
   while (lobby::PollProfile(&event)) {
     if (!event.data.is_object()) continue;
-    const std::string kind = Str(event.data, "pf", 8);
-    if (kind == "ask") {
-      Answer(event.data);
-    } else if (kind == "av?") {
-      SendPicture(event.data);
-    } else if (kind == "card") {
-      TakeCard(event.data);
-    } else if (kind == "av") {
-      TakePicture(event.data);
+    // mk9-lauta (2026-12-11): a field of another type makes json throw: that message goes, not the game
+    try {
+      const std::string kind = Str(event.data, "pf", 8);
+      if (kind == "ask") {
+        Answer(event.data);
+      } else if (kind == "av?") {
+        SendPicture(event.data);
+      } else if (kind == "card") {
+        TakeCard(event.data);
+      } else if (kind == "av") {
+        TakePicture(event.data);
+      }
+    } catch (const std::exception& e) {
+      static int told = 0;
+      if (told++ < 10) REXLOG_WARN("[profiles] a message could not be read ({}): left out", e.what());
     }
   }
   const auto now = Clock::now();

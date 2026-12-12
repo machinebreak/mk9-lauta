@@ -11,9 +11,14 @@
 
 #include "mk9_crash_log.h"
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <stdexcept>
+#include <string>
+#include <typeinfo>
 
 #include <rex/logging.h>
 #include <rex/logging/api.h>
@@ -50,18 +55,16 @@ LONG CALLBACK LogFatalException(EXCEPTION_POINTERS* info) {
 // Installed before main, first in the chain; it only logs and never handles.
 const PVOID g_handler = AddVectoredExceptionHandler(1, LogFatalException);
 
-// The last chance: an exception no vectored handler or __except took (the SDK's guest memory faults never get here).
-// dbghelp is loaded only then, so a game that never crashes never loads it.
-LONG WINAPI WriteMinidump(EXCEPTION_POINTERS* info) {
-  static volatile LONG once = 0;
-  if (InterlockedExchange(&once, 1) != 0) return EXCEPTION_CONTINUE_SEARCH;
+// logs\crash_<date>.dmp: every thread's stack (info: the exception's, or none for an abort or a terminate). False
+// when it could not be written. narrow: its path in UTF-8.
+bool WriteDump(EXCEPTION_POINTERS* info, char (&narrow)[MAX_PATH * 3], const wchar_t* prefix = L"crash") {
   wchar_t exe[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
   if (wchar_t* slash = wcsrchr(exe, L'\\')) slash[1] = 0;
   SYSTEMTIME t;
   GetLocalTime(&t);
   wchar_t path[MAX_PATH] = {};
-  swprintf_s(path, L"%slogs\\crash_%04u%02u%02u_%02u%02u%02u.dmp", exe, t.wYear, t.wMonth, t.wDay, t.wHour,
+  swprintf_s(path, L"%slogs\\%s_%04u%02u%02u_%02u%02u%02u.dmp", exe, prefix, t.wYear, t.wMonth, t.wDay, t.wHour,
              t.wMinute, t.wSecond);
   bool written = false;
   if (HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll")) {
@@ -74,10 +77,122 @@ LONG WINAPI WriteMinidump(EXCEPTION_POINTERS* info) {
       written = write(GetCurrentProcess(), GetCurrentProcessId(), file,
                       MINIDUMP_TYPE(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
                                     MiniDumpScanMemory),
-                      &exception, nullptr, nullptr) != FALSE;
+                      info ? &exception : nullptr, nullptr, nullptr) != FALSE;
     }
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
   }
+  narrow[0] = 0;
+  WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, sizeof(narrow), nullptr, nullptr);
+  return written;
+}
+
+// mk9-lauta (2026-12-11): the ends no exception handler sees. An uncaught C++ exception (std::terminate), abort(), a
+// CRT function's invalid parameter and a pure virtual call end the process through __fastfail, which runs no handler:
+// the game vanished with nothing in its log (a player's log that just stops). Each now writes what it was (the
+// exception's text), a minidump with every thread's stack, and flushes the log first.
+void FatalEnd(const char* what) {
+  static volatile LONG once = 0;
+  if (InterlockedExchange(&once, 1) != 0) return;
+  char dump[MAX_PATH * 3];
+  const bool written = WriteDump(nullptr, dump);
+  REXLOG_CRITICAL("[crash] {} on thread {}; minidump {}", what, GetCurrentThreadId(), written ? dump : "not written");
+  rex::FlushLogging();
+}
+
+void OnTerminate() {
+  std::string what = "std::terminate";
+  if (std::exception_ptr e = std::current_exception()) {
+    try {
+      std::rethrow_exception(e);
+    } catch (const std::exception& ex) {
+      what = std::string("an uncaught C++ exception (") + typeid(ex).name() + "): " + ex.what();
+    } catch (...) {
+      what = "an uncaught C++ exception of an unknown type";
+    }
+  }
+  FatalEnd(what.c_str());
+  std::abort();
+}
+
+void OnAbort(int) { FatalEnd("abort()"); }
+
+void OnInvalidParameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file, unsigned line,
+                        uintptr_t) {
+  char text[512];
+  std::snprintf(text, sizeof(text), "a C runtime function's invalid parameter (%ls in %ls, %ls:%u)",
+                expression ? expression : L"?", function ? function : L"?", file ? file : L"?", line);
+  FatalEnd(text);
+  std::abort();
+}
+
+void OnPureCall() {
+  FatalEnd("a pure virtual function call");
+  std::abort();
+}
+
+const bool g_fatal_ends = [] {
+  std::set_terminate(OnTerminate);
+  signal(SIGABRT, OnAbort);
+  _set_invalid_parameter_handler(OnInvalidParameter);
+  _set_purecall_handler(OnPureCall);
+  return true;
+}();
+
+// mk9-lauta (2026-12-11): a C++ exception's type and text (MSVC's 0xE06D7363: [1] the object, [2] its ThrowInfo, [3]
+// the image those RVAs count from): the first catchable type is the object's own; a std::exception among them gives
+// what(). Into out ("" when it is not one, or cannot be read).
+struct CxxTypeDescriptor {
+  const void* vftable;
+  void* spare;
+  char name[1];
+};
+struct CxxCatchableType {
+  unsigned properties;
+  int type;
+  int mdisp, pdisp, vdisp;
+  int size;
+  int copy;
+};
+struct CxxThrowInfo {
+  unsigned attributes;
+  int unwind;
+  int forward_compat;
+  int catchable_types;
+};
+
+void CxxExceptionText(const EXCEPTION_RECORD* r, char* out, size_t size) {
+  out[0] = 0;
+  if (r->ExceptionCode != 0xE06D7363 || r->NumberParameters < 4) return;
+  __try {
+    const uintptr_t object = r->ExceptionInformation[1];
+    const auto* info = reinterpret_cast<const CxxThrowInfo*>(r->ExceptionInformation[2]);
+    const uintptr_t image = r->ExceptionInformation[3];
+    if (!object || !info || !image) return;
+    const int* types = reinterpret_cast<const int*>(image + uint32_t(info->catchable_types));
+    const int count = types[0];
+    const char* own = "?";
+    const char* what = nullptr;
+    for (int i = 0; i < count && i < 16; ++i) {
+      const auto* type = reinterpret_cast<const CxxCatchableType*>(image + uint32_t(types[1 + i]));
+      const auto* descriptor = reinterpret_cast<const CxxTypeDescriptor*>(image + uint32_t(type->type));
+      if (i == 0) own = descriptor->name;
+      if (std::strcmp(descriptor->name, ".?AVexception@std@@") == 0) {
+        what = reinterpret_cast<const std::exception*>(object + type->mdisp)->what();
+      }
+    }
+    std::snprintf(out, size, "C++ exception %s%s%s", own, what ? ": " : "", what ? what : "");
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    std::snprintf(out, size, "C++ exception (unreadable)");
+  }
+}
+
+// The last chance: an exception no vectored handler or __except took (the SDK's guest memory faults never get here).
+// dbghelp is loaded only then, so a game that never crashes never loads it.
+LONG WINAPI WriteMinidump(EXCEPTION_POINTERS* info) {
+  static volatile LONG once = 0;
+  if (InterlockedExchange(&once, 1) != 0) return EXCEPTION_CONTINUE_SEARCH;
+  char narrow[MAX_PATH * 3] = {};
+  const bool written = WriteDump(info, narrow);
   const auto pc = reinterpret_cast<uintptr_t>(info->ExceptionRecord->ExceptionAddress);
   HMODULE module = nullptr;
   GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -85,12 +200,12 @@ LONG WINAPI WriteMinidump(EXCEPTION_POINTERS* info) {
   char name[MAX_PATH] = "?";
   if (module) GetModuleFileNameA(module, name, MAX_PATH);
   const char* short_name = std::strrchr(name, '\\');
-  char narrow[MAX_PATH * 3] = {};
-  WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, sizeof(narrow), nullptr, nullptr);
-  REXLOG_CRITICAL("[crash] unhandled exception {:08X} at {:016X} ({}+0x{:X}) on thread {}; minidump {}",
-                  uint32_t(info->ExceptionRecord->ExceptionCode), pc, short_name ? short_name + 1 : name,
-                  module ? pc - reinterpret_cast<uintptr_t>(module) : pc, GetCurrentThreadId(),
-                  written ? narrow : "not written");
+  char cxx[512];
+  CxxExceptionText(info->ExceptionRecord, cxx, sizeof(cxx));
+  REXLOG_CRITICAL("[crash] unhandled exception {:08X}{}{}{} at {:016X} ({}+0x{:X}) on thread {}; minidump {}",
+                  uint32_t(info->ExceptionRecord->ExceptionCode), cxx[0] ? " (" : "", cxx, cxx[0] ? ")" : "", pc,
+                  short_name ? short_name + 1 : name, module ? pc - reinterpret_cast<uintptr_t>(module) : pc,
+                  GetCurrentThreadId(), written ? narrow : "not written");
   rex::FlushLogging();
   return EXCEPTION_CONTINUE_SEARCH;  // then Windows ends the process as before
 }
@@ -98,8 +213,13 @@ const LPTOP_LEVEL_EXCEPTION_FILTER g_last_chance = SetUnhandledExceptionFilter(W
 
 // Tests only: MK9_TEST_CRASH=<seconds> crashes the game on purpose that long after start, on a thread of its own (the
 // minidump and its log line can be checked).
+// MK9_TEST_CRASH_KIND (2026-12-11): "throw" an uncaught C++ exception, "abort" abort(); else the fault.
 DWORD WINAPI CrashLater(LPVOID seconds) {
   Sleep(DWORD(reinterpret_cast<uintptr_t>(seconds)) * 1000);
+  char kind[16] = {};
+  GetEnvironmentVariableA("MK9_TEST_CRASH_KIND", kind, sizeof(kind));
+  if (std::strcmp(kind, "throw") == 0) throw std::runtime_error("MK9_TEST_CRASH_KIND=throw");
+  if (std::strcmp(kind, "abort") == 0) std::abort();
   *static_cast<volatile int*>(nullptr) = 1;
   return 0;
 }
@@ -114,6 +234,18 @@ const bool g_test_crash = [] {
 }();
 
 }  // namespace
+
+namespace mk9::crash_log {
+
+// mk9-lauta (2026-12-11): a hang's minidump (mk9_hang_watch.cpp): every thread's stack, the game going on.
+bool WriteHangDump(std::string* path) {
+  char narrow[MAX_PATH * 3];
+  const bool written = WriteDump(nullptr, narrow, L"hang");
+  if (path) *path = narrow;
+  return written;
+}
+
+}  // namespace mk9::crash_log
 
 #endif
 
@@ -139,8 +271,10 @@ const bool g_test_crash = [] {
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <mutex>
 
 #include <rex/exception_handler.h>
@@ -232,7 +366,26 @@ void LogFatalSignal(int sig, siginfo_t* info, void* context) {
   raise(sig);
 }
 
+// mk9-lauta (2026-12-11): an uncaught C++ exception's text in the log before the abort (whose signal the handler above
+// reports with the stack).
+void OnTerminate() {
+  if (std::exception_ptr e = std::current_exception()) {
+    try {
+      std::rethrow_exception(e);
+    } catch (const std::exception& ex) {
+      REXLOG_CRITICAL("[crash] an uncaught C++ exception: {}", ex.what());
+    } catch (...) {
+      REXLOG_CRITICAL("[crash] an uncaught C++ exception of an unknown type");
+    }
+  } else {
+    REXLOG_CRITICAL("[crash] std::terminate");
+  }
+  rex::FlushLogging();
+  std::abort();
+}
+
 bool Install() {
+  std::set_terminate(OnTerminate);
   for (int sig : {SIGILL, SIGFPE, SIGTRAP, SIGABRT}) {
     struct sigaction sa {};
     sa.sa_sigaction = LogFatalSignal;

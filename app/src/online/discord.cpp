@@ -99,7 +99,7 @@ class Pipe {
     in_.clear();
   }
   bool Write(uint32_t op, const json& body) {
-    const std::string text = body.dump();
+    const std::string text = body.dump(-1, ' ', false, json::error_handler_t::replace);
     std::string frame(8 + text.size(), '\0');
     const uint32_t length = uint32_t(text.size());
     std::memcpy(frame.data(), &op, 4);
@@ -188,7 +188,7 @@ class Pipe {
     in_.clear();
   }
   bool Write(uint32_t op, const json& body) {
-    const std::string text = body.dump();
+    const std::string text = body.dump(-1, ' ', false, json::error_handler_t::replace);
     std::string frame(8 + text.size(), '\0');
     const uint32_t length = uint32_t(text.size());
     std::memcpy(frame.data(), &op, 4);
@@ -285,7 +285,7 @@ void Run(std::string app_id) {
         g_user_id = id;
         g_user_avatar = avatar;
       } else if (Field(body, "evt") == "ERROR") {
-        REXLOG_WARN("[discord] the Discord app said: {}", body.dump().substr(0, 300));
+        REXLOG_WARN("[discord] the Discord app said: {}", body.dump(-1, ' ', false, json::error_handler_t::replace).substr(0, 300));
       }
     });
     if (!alive) continue;

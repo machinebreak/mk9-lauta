@@ -269,10 +269,11 @@ de los botones** se fija uno; se aplica al volver a abrir el juego.
   con los botones de fábrica (así las dos PC juegan igual) aunque los hayas cambiado en OPCIONES > MANDO; lo que elijas
   acá vale en todas tus peleas online, y tu rival no se entera.
 - **Online / Retraso de entrada en las peleas**: **Automático** (recomendado) o de 0 a 7 cuadros. Cada jugador elige
-  el suyo. En Automático es 1 cuadro con ping bajo y el juego lo sube solo con ping alto (unos 2 cuadros con 180 ms, 3
-  con 220 ms, 4 con 260 ms, hasta 7 con más de 340 ms) para que los personajes no "salten" cuando llegan los botones
-  del otro, y lo sigue ajustando toda la pelea si el ping cambia. Con un número fijo tus golpes salen siempre con ese
-  retraso.
+  el suyo. En Automático es 1 cuadro con ping bajo y el juego lo sube solo con el ping: un cuadro más cada 60 ms
+  (2 cuadros desde 80 ms, 3 desde 140 ms, 4 desde 200 ms, hasta 7 desde 380 ms), para que la pelea se corrija pocos
+  cuadros cuando llegan los botones del otro y los personajes no "salten". Lo sigue ajustando toda la pelea si el
+  ping cambia de verdad (no por un pico). Desde la 1.4.7 sube antes que en las versiones anteriores, que dejaban 1
+  cuadro hasta 150 ms. Con un número fijo tus golpes salen siempre con ese retraso.
 - **Acerca de**: tu versión, buscar una versión nueva, abrir la carpeta de logs y reportar un problema.
 - **Apóyame**: cómo apoyar el proyecto. Con una donación ayudás a mantener el servidor del online activo y las
   actualizaciones constantes: por **Ko-fi**, desde cualquier país. Si no podés donar, también ayudás siguiendo a
@@ -375,7 +376,8 @@ carpeta, reemplazando los archivos, y desde ahí se actualiza sola.
 ## Si algo falla
 
 En **F2 > Acerca de > Abrir la carpeta de logs** está todo lo que pasó: mandá el último `mk9_*.log` (y el
-`crash_*.dmp` de la misma hora si el juego se cerró de golpe) en "Reportar un problema". Si en una partida online
+`crash_*.dmp` de la misma hora si el juego se cerró de golpe, o el `hang_*.dmp` si se quedó congelado) en "Reportar
+un problema". Si en una partida online
 los dos vieron cosas distintas, cada uno tiene su `session_<fecha>_p1.mk9net` o `_p2.mk9net` de esa sesión: con los
 dos archivos se ve en qué cuadro se separaron los juegos.
 
