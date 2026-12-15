@@ -119,6 +119,8 @@ ANativeWindow *FindNativeWindow() {
 
 } // namespace
 
+plume::RenderWindow CurrentAndroidWindow() { return FindNativeWindow(); }
+
 bool GetNativeRenderWindow(plume::RenderWindow &out) {
   out = FindNativeWindow();
   if (!out) {

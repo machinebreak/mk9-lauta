@@ -18,4 +18,10 @@ bool GetNativeRenderWindow(plume::RenderWindow &out);
 // The game window's client area, in pixels.
 bool GetRenderWindowPixelSize(uint32_t &width, uint32_t &height);
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-15): the activity's window now, without logging: null while the app is in the background (Android
+// destroys the window then and makes a new one when it comes back; the swapchain must follow it).
+plume::RenderWindow CurrentAndroidWindow();
+#endif
+
 } // namespace renut::gpu

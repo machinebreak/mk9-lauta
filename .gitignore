@@ -50,6 +50,16 @@
 !/sdk/thirdparty/ffmpeg-overlay
 /sdk/thirdparty/ffmpeg-overlay/*
 !/sdk/thirdparty/ffmpeg-overlay/codec_list.c
+# mk9-lauta (2026-12-15, Android): SDL's Android window property cleared when the surface is destroyed
+!/sdk/thirdparty/sdl3
+/sdk/thirdparty/sdl3/*
+!/sdk/thirdparty/sdl3/src
+/sdk/thirdparty/sdl3/src/*
+!/sdk/thirdparty/sdl3/src/core
+/sdk/thirdparty/sdl3/src/core/*
+!/sdk/thirdparty/sdl3/src/core/android
+/sdk/thirdparty/sdl3/src/core/android/*
+!/sdk/thirdparty/sdl3/src/core/android/SDL_android.c
 
 # --- Logs, dumps and run data ----------------------------------------------------
 *.log

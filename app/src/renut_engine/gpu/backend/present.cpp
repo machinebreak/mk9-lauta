@@ -18,6 +18,7 @@
 #include <rex/cvar.h>
 
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/textures.h"
@@ -91,6 +92,35 @@ void RebuildSwapChain(VideoState &s) {
       RGPU_ERROR("Swapchain resize failed");  // 0x0 while minimized is expected
   }
 }
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-15): Android destroys the activity's window when the app goes to the background and makes a new
+// one when it comes back. The swapchain (and its surface) are the old window's: with no window it goes; with a new one
+// a new swapchain is made on it. False: no window now (present nothing).
+bool FollowAndroidWindow(VideoState &s) {
+  const plume::RenderWindow current = CurrentAndroidWindow();
+  if (s.swap_chain && current == s.swap_window)
+    return true;
+  if (s.swap_chain) {
+    if (s.list_open)
+      detail::SubmitAndAdvance(s, nullptr, nullptr);
+    detail::WaitAllSubmitted(s);
+    s.swap_framebuffers.clear();
+    s.swap_chain.reset();  // its VkSurfaceKHR with it (the driver's reference to the old window)
+    RGPU_INFO("Swapchain: the window {} (the app {})", current ? "changed" : "went away",
+              current ? "came back" : "in the background");
+  }
+  s.swap_window = current;
+  if (!current)
+    return false;
+  if (!detail::CreateSwapChainLocked(s) || !s.swap_chain) {
+    s.swap_chain.reset();
+    return false;
+  }
+  RGPU_INFO("Swapchain: made on the new window");
+  return !s.swap_framebuffers.empty() || s.swap_chain->needsResize();
+}
+#endif
 
 // The most of the game's frame trimmed off either axis to fill the output.
 constexpr float kMaxTrim = 0.15f;
@@ -456,6 +486,15 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   PresentImage diag_image;
   if (image && DiagTextureImageLocked(diag_image))
     image = &diag_image;
+#if defined(__ANDROID__)
+  if (!FollowAndroidWindow(s)) {
+    // the app is in the background: no window, nothing to present (the frame ring keeps moving)
+    ServeCaptureLocked(s, image);
+    if (s.list_open)
+      detail::SubmitAndAdvance(s, nullptr, nullptr);
+    return;
+  }
+#endif
   if (!s.swap_chain) {
     // mk9-nx (from usf4-nx): no swapchain while the Thorhax intro holds the output (Video::CreateHostDevice); made at
     // the first present after it. Until then the frame ring moves without a present, as when minimized.
