@@ -722,12 +722,20 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     } else if (st.phase == updater::Phase::kDownloading) {
       ImGui::ProgressBar(float(st.progress), ImVec2(-1, 0));
     } else if (st.phase == updater::Phase::kReady) {
+#if defined(__ANDROID__)
+      if (ImGui::Button(Tid("Instalar ahora").c_str())) updater::InstallAndRestart();
+#else
       if (ImGui::Button(Tid("Reiniciar ahora").c_str())) updater::InstallAndRestart();
+#endif
     }
     ImGui::Separator();
     ImGui::TextWrapped("%s", T("Si algo falla, la carpeta logs tiene lo que pasó: mandá el último mk9_*.log (y el "
                                "crash_*.dmp de la misma hora si el juego se cerró de golpe)."));
+#if defined(__ANDROID__)
+    if (ImGui::Button(Tid("Mandar los logs").c_str())) updater::Open(updater::LogsFolder());
+#else
     if (ImGui::Button(Tid("Abrir la carpeta de logs").c_str())) updater::Open(updater::LogsFolder());
+#endif
     ImGui::SameLine();
     if (ImGui::Button(Tid("Reportar un problema").c_str())) updater::Open("https://github.com/machinebreak/mk9-lauta/issues");
     ImGui::SameLine();

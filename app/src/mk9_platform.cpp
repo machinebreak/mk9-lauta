@@ -186,6 +186,35 @@ std::vector<std::string> OwnArguments() {
   return out;
 }
 
+namespace {
+// MK9Activity's method 'name' with one string (or none).
+bool CallActivity(const char* name, const std::string* text) {
+  Jni jni;
+  if (!jni.type) return false;
+  jmethodID method = jni.env->GetMethodID(jni.type, name, text ? "(Ljava/lang/String;)Z" : "()Z");
+  if (jni.Failed() || !method) return false;
+  jstring arg = nullptr;
+  if (text) {
+    const std::u16string w = rex::string::to_utf16(*text);
+    arg = jni.env->NewString(reinterpret_cast<const jchar*>(w.data()), jsize(w.size()));
+  }
+  const bool ok = (text ? jni.env->CallBooleanMethod(jni.activity, method, arg)
+                        : jni.env->CallBooleanMethod(jni.activity, method)) &&
+                  !jni.Failed();
+  if (arg) jni.env->DeleteLocalRef(arg);
+  return ok;
+}
+}  // namespace
+
+bool InstallPackage(const std::filesystem::path& apk) {
+  const std::string path = apk.string();
+  return CallActivity("installUpdate", &path);
+}
+
+bool ShareLogs() { return CallActivity("shareLogs", nullptr); }
+
+bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
+
 bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {
   Jni jni;
   if (!jni.type) return false;

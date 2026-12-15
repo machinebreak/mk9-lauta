@@ -9,10 +9,28 @@ def versionMatch = cmakeText =~ /set\(MK9_LAUTA_VERSION "([0-9]+)\.([0-9]+)\.([0
 if (!versionMatch.find()) {
     throw new GradleException('MK9_LAUTA_VERSION not found in app/CMakeLists.txt')
 }
-def mk9VersionName = "${versionMatch.group(1)}.${versionMatch.group(2)}.${versionMatch.group(3)}"
-def mk9VersionCode = versionMatch.group(1).toInteger() * 10000 + versionMatch.group(2).toInteger() * 100 +
-        versionMatch.group(3).toInteger()
+// mk9-lauta (2026-12-15): and its Android build (MK9_ANDROID_BUILD: 1-98 betas, 99 the release): versionCode
+// 1040701 is 1.4.7's first beta ("1.4.7-android.1"), 1040799 its release, so every later one installs over it.
+def buildMatch = cmakeText =~ /set\(MK9_ANDROID_BUILD "([0-9]+)"\)/
+if (!buildMatch.find()) {
+    throw new GradleException('MK9_ANDROID_BUILD not found in app/CMakeLists.txt')
+}
+def mk9AndroidBuild = buildMatch.group(1).toInteger()
+def mk9Version = "${versionMatch.group(1)}.${versionMatch.group(2)}.${versionMatch.group(3)}"
+def mk9VersionName = mk9AndroidBuild < 99 ? "${mk9Version}-android.${mk9AndroidBuild}" : mk9Version
+def mk9VersionCode = (versionMatch.group(1).toInteger() * 10000 + versionMatch.group(2).toInteger() * 100 +
+        versionMatch.group(3).toInteger()) * 100 + mk9AndroidBuild
 def mk9Abis = (project.findProperty('mk9.abis') ?: 'arm64-v8a').toString().split(',').collect { it.trim() }
+
+// mk9-lauta (2026-12-15): the release key lives outside the repository (never committed): a properties file with
+// storeFile, storePassword, keyAlias and keyPassword, given by -Pmk9.signing=<file> or found at
+// ~/.mk9-android/signing.properties. Without one the release APK comes out unsigned.
+def signingFile = new File((project.findProperty('mk9.signing') ?: System.getProperty('user.home') +
+        '/.mk9-android/signing.properties').toString())
+def signingProps = new Properties()
+if (signingFile.isFile()) {
+    signingFile.withInputStream { signingProps.load(it) }
+}
 
 android {
     namespace = 'ar.lauta.mk9'
@@ -46,9 +64,26 @@ android {
         }
     }
 
+    signingConfigs {
+        if (signingProps.getProperty('storeFile')) {
+            release {
+                storeFile new File(signingFile.parentFile, signingProps.getProperty('storeFile'))
+                storePassword signingProps.getProperty('storePassword')
+                keyAlias signingProps.getProperty('keyAlias')
+                keyPassword signingProps.getProperty('keyPassword')
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            if (signingProps.getProperty('storeFile')) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

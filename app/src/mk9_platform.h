@@ -50,6 +50,15 @@ inline std::tm LocalTime(std::time_t t) {
 // The program a player starts (Linux: the AppImage's file when the game runs from one, not its mounted inside).
 std::filesystem::path LaunchPath();
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-15): Android's own windows. InstallPackage: the system's installer on a downloaded APK (the
+// player confirms; the first time Android asks to allow installs from MK9). ShareLogs: the "MK9 logs" menu (the newest
+// logs and dumps, to any app). OpenUrl: a page in the browser.
+bool InstallPackage(const std::filesystem::path& apk);
+bool ShareLogs();
+bool OpenUrl(const std::string& url);
+#endif
+
 // mk9-lauta (2026-11-17, issue #12): portable mode. With a portable.txt next to the executable (and no --user_data_root
 // given), the player's data (the profile's saves, the achievements, the shader cache) goes to a user_data folder
 // beside it instead of Documents\mk9 (Linux: ~/.local/share/mk9). The first time, what the usual folder holds is

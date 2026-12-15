@@ -87,8 +87,14 @@ using json = nlohmann::json;
 // the program's executable bit).
 #if defined(_WIN32)
 constexpr std::string_view kPackageSuffix = "-windows-x64.zip";
+#elif defined(__ANDROID__)
+// mk9-lauta (2026-12-15): the APK, installed by Android's own installer (platform::InstallPackage)
+constexpr std::string_view kPackageSuffix = "-android-arm64.apk";
 #else
 constexpr std::string_view kPackageSuffix = "-linux-x64.tar.gz";
+#endif
+#ifndef MK9_ANDROID_BUILD
+#define MK9_ANDROID_BUILD 99
 #endif
 
 // The release key's public half (P-256: X then Y). Releases are signed with its private half, which never leaves the
@@ -164,6 +170,17 @@ uint64_t VersionNumber(std::string v) {
   unsigned a = 0, b = 0, c = 0;
   if (std::sscanf(v.c_str(), "%u.%u.%u", &a, &b, &c) < 1) return 0;
   return uint64_t(a) * 1000000 + uint64_t(b) * 1000 + c;
+}
+
+// mk9-lauta (2026-12-15): a release's place for the Android build: its version, then its Android build (a tag
+// vX.Y.Z-android.N is that version's beta N; a plain vX.Y.Z, 99: after its betas).
+uint64_t ReleaseKey(std::string tag) {
+  uint64_t build = 99;
+  if (const size_t at = tag.find("-android."); at != std::string::npos) {
+    build = std::strtoull(tag.c_str() + at + 9, nullptr, 10);
+    tag.resize(at);
+  }
+  return VersionNumber(tag) * 100 + std::min<uint64_t>(build, 99);
 }
 
 // GET over HTTPS, the body to 'sink' as it comes (false from it stops); total: the Content-Length when there is one.
@@ -468,16 +485,50 @@ std::string StagedVersion() {
 void Check() {
   SetStatus(Phase::kChecking, mk9::i18n::T("Buscando una versión nueva..."));
   std::string body, error;
+#if defined(__ANDROID__)
+  // the Android betas are pre-releases (the PC's /releases/latest never shows them): the newest of the last ones
+  const char* kReleases = "/releases?per_page=30";
+#else
+  const char* kReleases = "/releases/latest";
+#endif
   const std::string api = !REXCVAR_GET(mk9_update_api).empty()
                               ? REXCVAR_GET(mk9_update_api)
-                              : "https://api.github.com/repos/" + REXCVAR_GET(mk9_update_repo) + "/releases/latest";
+                              : "https://api.github.com/repos/" + REXCVAR_GET(mk9_update_repo) + kReleases;
   if (!HttpGet(api, [&](const char* d, size_t n) { body.append(d, n); return body.size() < (4u << 20); }, nullptr,
                &error)) {
     REXLOG_INFO("[update] the check failed: {}", error);
     SetStatus(Phase::kFailed, fmt::format(fmt::runtime(mk9::i18n::T("No se pudo buscar una versión nueva ({}).")), error));
     return;
   }
+#if defined(__ANDROID__)
+  // the newest release with an APK in it
+  json release = json::object();
+  {
+    const json list = json::parse(body, nullptr, false);
+    uint64_t best = 0;
+    for (const json& r : list.is_array() ? list : json::array()) {
+      if (!r.is_object() || !r.contains("tag_name") || !r["tag_name"].is_string()) continue;
+      bool has_apk = false;
+      const auto assets = r.find("assets");
+      for (const json& a : assets != r.end() && assets->is_array() ? *assets : json::array()) {
+        const std::string name = a.is_object() && a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : "";
+        has_apk |= name.size() > kPackageSuffix.size() &&
+                   name.compare(name.size() - kPackageSuffix.size(), kPackageSuffix.size(), kPackageSuffix) == 0;
+      }
+      const uint64_t key = ReleaseKey(r["tag_name"].get<std::string>());
+      if (has_apk && key > best) {
+        best = key;
+        release = r;
+      }
+    }
+    if (!release.contains("tag_name")) {
+      SetStatus(Phase::kUpToDate, mk9::i18n::T("Tenés la última versión."));
+      return;
+    }
+  }
+#else
   const json release = json::parse(body, nullptr, false);
+#endif
   if (!release.is_object() || !release.contains("tag_name")) {
     SetStatus(Phase::kFailed, mk9::i18n::T("GitHub no dio la última versión."));
     return;
@@ -508,7 +559,11 @@ void Check() {
     }
   }
   const std::string latest = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
+#if defined(__ANDROID__)
+  const bool newer = ReleaseKey(latest) > VersionNumber(MK9_LAUTA_VERSION) * 100 + MK9_ANDROID_BUILD;
+#else
   const bool newer = VersionNumber(latest) > VersionNumber(MK9_LAUTA_VERSION);
+#endif
   {
     std::lock_guard lock(g.mutex);
     g.status.latest = latest;
@@ -594,6 +649,15 @@ void DownloadWorker() {
     SetStatus(Phase::kFailed, mk9::i18n::T("La descarga no tiene una firma válida: no se instala."));
     return;
   }
+#if defined(__ANDROID__)
+  // the APK as it came (its signature checked): Android's installer takes it from here (InstallAndRestart)
+  fs::remove(folder / L"update.apk", ec);
+  fs::rename(partial, folder / L"update.apk", ec);
+  std::ofstream(folder / L"ready.txt") << latest << "\n";
+  REXLOG_INFO("[update] v{} downloaded, signature checked: Android's installer is next", latest);
+  SetStatus(Phase::kReady, fmt::format(fmt::runtime(mk9::i18n::T("La v{} está lista: tocá Instalar ahora.")), latest), 1);
+  return;
+#endif
   fs::remove(zip, ec);
   fs::rename(partial, zip, ec);
   SetStatus(Phase::kDownloading, mk9::i18n::T("Preparando los archivos..."), 1);
@@ -630,6 +694,15 @@ void RunWorker(Work work) {
 // The files of an update installed before (kept as .old while the old program ran) go; a staged release this program
 // already is goes too.
 void CleanUp() {
+#if defined(__ANDROID__)
+  // an APK installed already (this version or newer) leaves nothing behind but its download
+  if (const std::string staged = StagedVersion();
+      !staged.empty() && ReleaseKey(staged) <= VersionNumber(MK9_LAUTA_VERSION) * 100 + MK9_ANDROID_BUILD) {
+    std::error_code ec;
+    fs::remove_all(UpdateFolder(), ec);
+  }
+  return;
+#endif
   const fs::path exe = ExeFolder();
   std::error_code ec;
   for (fs::recursive_directory_iterator it(exe, fs::directory_options::skip_permission_denied, ec), end;
@@ -802,6 +875,20 @@ static void StartAgain() {
 }
 
 void InstallAndRestart() {
+#if defined(__ANDROID__)
+  // Android installs its packages itself: its installer on the downloaded APK (the player confirms there)
+  const fs::path apk = UpdateFolder() / L"update.apk";
+  std::error_code exists_ec;
+  if (!fs::exists(apk, exists_ec)) {
+    SetStatus(Phase::kFailed, mk9::i18n::T("No está la actualización bajada."));
+  } else if (!platform::InstallPackage(apk)) {
+    SetStatus(Phase::kFailed, mk9::i18n::T("No se pudo abrir el instalador de Android."));
+  } else {
+    REXLOG_INFO("[update] Android's installer opened on {}", apk.string());
+    SetStatus(Phase::kReady, mk9::i18n::T("Confirmá la instalación en la ventana de Android."), 1);
+  }
+  return;
+#endif
   const fs::path exe_folder = ExeFolder();
   const fs::path staging = UpdateFolder() / L"staging";
   std::error_code ec;
@@ -867,6 +954,15 @@ void Restart() {
 }
 
 void Open(const std::string& what) {
+#if defined(__ANDROID__)
+  // the logs folder: Android's share menu with the newest ones; anything else is a page
+  if (what == LogsFolder()) {
+    platform::ShareLogs();
+  } else {
+    platform::OpenUrl(what);
+  }
+  return;
+#endif
 #if defined(_WIN32)
   ShellExecuteW(nullptr, L"open", Wide(what).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else

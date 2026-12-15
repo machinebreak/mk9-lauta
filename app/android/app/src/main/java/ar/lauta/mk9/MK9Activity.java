@@ -1,7 +1,9 @@
 package ar.lauta.mk9;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -83,6 +85,52 @@ public class MK9Activity extends SDLActivity {
         } catch (RuntimeException e) {
             Log.e(TAG, "the game could not start again", e);
             android.os.Process.killProcess(android.os.Process.myPid());
+        }
+    }
+
+    /**
+     * Android's installer on a downloaded update (called by the game: mk9_updater.cpp, its signature already checked):
+     * the APK is served to it by LogsProvider ("update/"); the player confirms, and Android asks once to allow installs
+     * from MK9.
+     */
+    public boolean installUpdate(String path) {
+        java.io.File apk = new java.io.File(path);
+        if (!apk.isFile()) {
+            return false;
+        }
+        Uri uri = new Uri.Builder().scheme("content").authority(getPackageName() + ".logs").appendPath("update")
+                .appendPath(apk.getName()).build();
+        Intent install = new Intent(Intent.ACTION_VIEW);
+        install.setDataAndType(uri, "application/vnd.android.package-archive");
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(install);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            Log.e(TAG, "no installer for the update", e);
+            return false;
+        }
+    }
+
+    /** The "MK9 logs" menu (LogsActivity) from inside the game (F2 > Acerca de). */
+    public boolean shareLogs() {
+        try {
+            startActivity(new Intent(this, LogsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "no logs menu", e);
+            return false;
+        }
+    }
+
+    /** A page in the browser (the project's, the issues). */
+    public boolean openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "no browser for " + url, e);
+            return false;
         }
     }
 

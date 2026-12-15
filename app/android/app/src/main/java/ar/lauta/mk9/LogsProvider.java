@@ -13,7 +13,9 @@ import java.io.FileNotFoundException;
 
 /**
  * The game's logs, read-only, for the apps the player shares them with (LogsActivity): content://<package>.logs/<name>
- * serves files/logs/<name> of the app's folder on the shared storage. Only plain names in that folder: no paths.
+ * serves files/logs/<name> of the app's folder on the shared storage, and content://<package>.logs/update/<name> the
+ * downloaded update (files/update/<name>) for Android's installer (MK9Activity.installUpdate). Only plain names in
+ * those folders: no paths.
  */
 public class LogsProvider extends ContentProvider {
     static File logsFolder(android.content.Context context) {
@@ -21,12 +23,22 @@ public class LogsProvider extends ContentProvider {
         return new File(base != null ? base : context.getFilesDir(), "logs");
     }
 
+    static File updateFolder(android.content.Context context) {
+        File base = context.getExternalFilesDir(null);
+        return new File(base != null ? base : context.getFilesDir(), "update");
+    }
+
     private File fileFor(Uri uri) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
         if (name == null || name.contains("/") || name.contains("..")) {
             throw new FileNotFoundException("not a log: " + uri);
         }
-        File file = new File(logsFolder(getContext()), name);
+        java.util.List<String> segments = uri.getPathSegments();
+        boolean update = segments.size() == 2 && "update".equals(segments.get(0)) && name.endsWith(".apk");
+        if (segments.size() != 1 && !update) {
+            throw new FileNotFoundException("not a log: " + uri);
+        }
+        File file = new File(update ? updateFolder(getContext()) : logsFolder(getContext()), name);
         if (!file.isFile()) {
             throw new FileNotFoundException("no such log: " + name);
         }
@@ -58,6 +70,9 @@ public class LogsProvider extends ContentProvider {
     @Override
     public String getType(Uri uri) {
         String name = uri.getLastPathSegment();
+        if (name != null && name.endsWith(".apk")) {
+            return "application/vnd.android.package-archive";
+        }
         return name != null && (name.endsWith(".log") || name.endsWith(".txt")) ? "text/plain"
                                                                                 : "application/octet-stream";
     }

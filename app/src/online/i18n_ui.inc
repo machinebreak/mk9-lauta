@@ -811,3 +811,9 @@
         "Para jogar é preciso a sua cópia de Mortal Kombat Komplete Edition de Xbox 360: a imagem .iso do disco, "
         "salva no celular. Verifica-se que é a versão certa e prepara-se uma única vez: copiam-se ~7 GB para a pasta "
         "do jogo (depois você pode apagar a ISO). São necessários uns 8 GB livres."}},
+      // --- Android: the updater and F2 > Acerca de
+      {"Instalar ahora", {"Install now", "Instalar agora"}},
+      {"Mandar los logs", {"Send the logs", "Enviar os logs"}},
+      {"La v{} está lista: tocá Instalar ahora.", {"v{} is ready: tap Install now.", "A v{} está pronta: toque Instalar agora."}},
+      {"No se pudo abrir el instalador de Android.", {"Android's installer could not be opened.", "Não foi possível abrir o instalador do Android."}},
+      {"Confirmá la instalación en la ventana de Android.", {"Confirm the installation in Android's window.", "Confirme a instalação na janela do Android."}},

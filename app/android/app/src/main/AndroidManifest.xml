@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The touch controls' vibration and the controllers' rumble. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The updater: Android's installer on a downloaded, signature-checked APK (the player confirms every time). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- allowNativeHeapPointerTagging: the recompiled code and the SDK keep host pointers in places that do not
          preserve the top byte Android 11+ puts in heap pointers ("Pointer tag was truncated" in other ports). -->
