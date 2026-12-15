@@ -306,8 +306,10 @@ constexpr uint16_t kMagic = 0x394D;  // "M9"
 // profile prompt of player 1's controller's settings saved mid-session (issue #17, mk9_profile_prompt.cpp), where a
 // 1.4.1 machine shows the SDK's popup and answers it at its own time; and a rollback's frames run again draw the HUD
 // (hidden_draw.cpp). 15 from 1.4.3 on: King of the Hill's line skips the machines whose inputs say AFK (kBusyAfk),
-// where a 1.4.2 machine would seat them: the two would seat different machines.
-constexpr uint8_t kVersion = 15;
+// where a 1.4.2 machine would seat them: the two would seat different machines. 16 from 1.4.8 on: the render thread's
+// cleanup batches are emptied before they overflow (mk9_cleanup_guard.cpp mk9_batch_flush): a 1.4.7 machine against a
+// slower one (an Android phone: many deep rollbacks) wrote past them and closed, so the two do not play each other.
+constexpr uint8_t kVersion = 16;
 // The oldest session protocol whose recordings (replays, a spectator's feed) still play back here: 1.4.0's. 13 and 14
 // changed what the machines agree on, not the fights: MovieWaitAgreed keeps 1.4.0's loads. Raise it with a change in
 // how a session plays.

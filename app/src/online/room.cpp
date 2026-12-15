@@ -61,11 +61,11 @@ constexpr size_t kMaxLines = 100;
 constexpr int kMaxMachines = 4;
 // mk9-lauta (2026-11-17): the session protocol of the releases that play rooms of four (netplay.cpp's 12), of the
 // ones that play King of the Hill (15 from 1.4.3 on: its line skips AFK machines), and this release's (said in its
-// hello; 15 from 1.4.3 on). A machine of another release that gets in plays no session with this one: the sessions'
-// HELLO ends it, saying the other's release.
+// hello; 15 from 1.4.3 on, 16 from 1.4.8 on, whose King of the Hill rooms take only machines of 16). A machine of
+// another release that gets in plays no session with this one: the sessions' HELLO ends it, saying the other's release.
 constexpr int kFourProto = 12;
-constexpr int kKothProto = 15;
-constexpr int kProto = 15;
+constexpr int kKothProto = 16;
+constexpr int kProto = 16;
 
 struct Room {
   std::mutex mutex;

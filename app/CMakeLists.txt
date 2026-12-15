@@ -13,7 +13,7 @@ project(mk9 VERSION 1.0.4 LANGUAGES CXX)
 # The release version, shown in the homebrew menu (the NRO's NACP); the installer's manifest names the same.
 set(MK9_VERSION "${PROJECT_VERSION}")
 # mk9-lauta: the PC port's own version (the window's title, the release's zip); MK9_VERSION stays mk9-nx's
-set(MK9_LAUTA_VERSION "1.4.7")
+set(MK9_LAUTA_VERSION "1.4.8")
 # mk9-lauta (2026-12-15): the Android build of that version: 1 to 98 its betas (vX.Y.Z-android.N on GitHub), 99 its
 # release (vX.Y.Z). The APK's versionCode is the version's number times 100 plus it (app/android/app/build.gradle).
 set(MK9_ANDROID_BUILD "1")
