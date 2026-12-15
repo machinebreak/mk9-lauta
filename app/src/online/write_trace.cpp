@@ -10,10 +10,12 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_set>
 
+#include <fmt/format.h>
 #include <rex/logging.h>
 
 #include "online/host_stack.h"
@@ -62,7 +64,111 @@ LONG CALLBACK OnFault(EXCEPTION_POINTERS* info) {
 }
 #endif
 
+// WatchRange's state: the guest range, the host pages that hold it (both views), and per thread the page a write is
+// single-stepped over and the guest word it wrote in the range (0: none).
+uint32_t g_range_lo = 0, g_range_hi = 0;
+uint8_t* g_range_base = nullptr;
+uintptr_t g_range_pages[4] = {};
+int g_range_page_count = 0;
+std::atomic<int> g_range_logged{0};
+std::atomic<int> g_range_writes{0};
+thread_local uintptr_t t_reprotect = 0;
+thread_local uint32_t t_hit = 0;
+thread_local uint64_t t_pc = 0;
+thread_local std::string t_stack;
+
+#if defined(_WIN32)
+LONG CALLBACK OnRangeFault(EXCEPTION_POINTERS* info) {
+  const EXCEPTION_RECORD* rec = info->ExceptionRecord;
+  if (rec->ExceptionCode == EXCEPTION_SINGLE_STEP && t_reprotect) {
+    DWORD old = 0;
+    VirtualProtect(reinterpret_cast<void*>(t_reprotect), 4096, PAGE_READONLY, &old);
+    t_reprotect = 0;
+    if (t_hit) {
+      uint32_t word;
+      std::memcpy(&word, g_range_base + t_hit, 4);
+      word = _byteswap_ulong(word);
+      // the first writes (to see the watch works) and any that leaves something else than 0 or 1 (the index's values)
+      const int n = g_range_writes.fetch_add(1);
+      if ((n < 6 || word > 1 || (n + 1) % 3000 == 0) && g_range_logged.fetch_add(1) < 400) {
+        REXLOG_WARN("[write_watch] {:08X} now {:08X} (write {}), by host thread {} at {:x}; stack{}", t_hit, word,
+                    n + 1, GetCurrentThreadId(), t_pc, t_stack);
+      }
+      t_hit = 0;
+    }
+    info->ContextRecord->EFlags &= ~0x100u;
+    return EXCEPTION_CONTINUE_EXECUTION;
+  }
+  if (rec->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || rec->NumberParameters < 2 || rec->ExceptionInformation[0] != 1)
+    return EXCEPTION_CONTINUE_SEARCH;
+  const uintptr_t address = uintptr_t(rec->ExceptionInformation[1]);
+  const uintptr_t page = address & ~uintptr_t(4095);
+  bool ours = false;
+  for (int i = 0; i < g_range_page_count; ++i) ours |= g_range_pages[i] == page;
+  if (!ours) return EXCEPTION_CONTINUE_SEARCH;
+  uint32_t guest = uint32_t(address - uintptr_t(g_range_base));
+  if (guest >= 0x90000000u && guest < 0xA0000000u) guest -= 0x10000000u;  // the 4 KB view of the same XEX memory
+  if (guest + 4 > g_range_lo && guest < g_range_hi) {
+    // the writer, kept until the write is done (the single step's trap tells what it left)
+    t_hit = guest & ~3u;
+    uint64_t stack[20];
+    const int depth = host_stack::Capture(stack, 20, 0);
+    static const auto* module = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+    t_pc = uint64_t(reinterpret_cast<const uint8_t*>(rec->ExceptionAddress) - module);
+    t_stack.clear();
+    char buf[24];
+    for (int i = 0; i < depth; ++i) {
+      std::snprintf(buf, sizeof(buf), " %llx", static_cast<unsigned long long>(stack[i]));
+      t_stack += buf;
+    }
+  }
+  DWORD old = 0;
+  VirtualProtect(reinterpret_cast<void*>(page), 4096, PAGE_READWRITE, &old);
+  t_reprotect = page;
+  info->ContextRecord->EFlags |= 0x100u;  // back to read-only after this one instruction
+  return EXCEPTION_CONTINUE_EXECUTION;
+}
+#endif
+
 }  // namespace
+
+void WatchRange(uint8_t* base, uint32_t lo, uint32_t hi) {
+#if defined(_WIN32)
+  if (g_range_base || hi <= lo) return;
+  g_range_base = base;
+  g_range_lo = lo;
+  g_range_hi = hi;
+  for (uint32_t view : {0u, 0x10000000u}) {
+    if (lo < 0x80000000u && view) break;  // the alias is only the XEX's
+    for (uint32_t a = lo & ~4095u; a < hi && g_range_page_count < 4; a += 4096)
+      g_range_pages[g_range_page_count++] = uintptr_t(base) + a + view;
+  }
+  AddVectoredExceptionHandler(1, OnRangeFault);
+  for (int i = 0; i < g_range_page_count; ++i) {
+    DWORD old = 0;
+    VirtualProtect(reinterpret_cast<void*>(g_range_pages[i]), 4096, PAGE_READONLY, &old);
+  }
+  REXLOG_INFO("[write_watch] watching {:08X}-{:08X} ({} host pages)", lo, hi, g_range_page_count);
+#else
+  (void)base;
+  (void)lo;
+  (void)hi;
+#endif
+}
+
+std::string RangeState() {
+  std::string out;
+#if defined(_WIN32)
+  for (int i = 0; i < g_range_page_count; ++i) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    VirtualQuery(reinterpret_cast<void*>(g_range_pages[i]), &mbi, sizeof(mbi));
+    out += fmt::format("{}page {:08X} protect {:X}", i ? ", " : "", uint32_t(g_range_pages[i] - uintptr_t(g_range_base)),
+                       uint32_t(mbi.Protect));
+  }
+  out += fmt::format("; {} writes caught", g_range_writes.load());
+#endif
+  return out;
+}
 
 void Watch(uint8_t* base, const std::vector<uint32_t>& pages) {
 #if defined(_WIN32)

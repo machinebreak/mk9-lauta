@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace mk9::write_trace {
@@ -17,5 +18,12 @@ void Watch(uint8_t* base, const std::vector<uint32_t>& pages);
 void Rearm();
 // Stops watching (everything writable again).
 void Stop();
+
+// mk9-lauta (2026-12-15): guest bytes [lo, hi) watched for good: every write into them is logged with its writer (host
+// thread, stack) and the word it left; other writes to their pages go on (single-stepped with the page writable). Both
+// views of the XEX's memory are watched (0x8xxxxxxx and its 0x9xxxxxxx alias). Windows only.
+void WatchRange(uint8_t* base, uint32_t lo, uint32_t hi);
+// The watched pages' protection now and the writes caught (a diagnostic line).
+std::string RangeState();
 
 }  // namespace mk9::write_trace

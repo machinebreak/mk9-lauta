@@ -29,6 +29,12 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "online/write_trace.h"
+
+// mk9-lauta (2026-12-15): who writes the lists' index (write_trace.h WatchRange), from the first deferred deletion on
+REXCVAR_DEFINE_STRING(mk9_write_watch, "", "MK9",
+                      "Tests (Windows): guest bytes LO-HI (hex) whose every write is logged with its writer, from the "
+                      "game's first deferred deletion on (\"833EDE70-833EDE8C\": the deletion lists' index)");
 REXCVAR_DEFINE_BOOL(mk9_cleanup_guard, true, "MK9",
                     "The game's deferred deletions (sub_82590460) check their list and objects first: a broken one is "
                     "logged and skipped instead of crashing the game")
@@ -83,7 +89,7 @@ void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t fn, uint32_t r3, uint32_
 std::atomic<uint32_t> g_told{0};
 template <typename... Args>
 void Tell(fmt::format_string<Args...> text, Args&&... args) {
-  if (g_told.fetch_add(1, std::memory_order_relaxed) < 40) {
+  if (g_told.fetch_add(1, std::memory_order_relaxed) < 80) {
     REXLOG_WARN("[cleanup] {}", fmt::format(text, std::forward<Args>(args)...));
   }
 }
@@ -91,6 +97,14 @@ void Tell(fmt::format_string<Args...> text, Args&&... args) {
 }  // namespace
 
 REX_HOOK_RAW(sub_82590460) {
+  if (static bool armed = false; !armed) {
+    armed = true;
+    const std::string range = REXCVAR_GET(mk9_write_watch);
+    if (const size_t dash = range.find('-'); dash != std::string::npos) {
+      mk9::write_trace::WatchRange(base, uint32_t(std::stoul(range.substr(0, dash), nullptr, 16)),
+                                   uint32_t(std::stoul(range.substr(dash + 1), nullptr, 16)));
+    }
+  }
   static const bool guard = REXCVAR_GET(mk9_cleanup_guard);
   if (!guard) {
     __imp__sub_82590460(ctx, base);
@@ -103,6 +117,27 @@ REX_HOOK_RAW(sub_82590460) {
     for (uint32_t a = kIndex - 0x18; a <= kIndex + 0x18; a += 4) around += fmt::format(" {:08X}", Ld32(base, a));
     Tell("the lists' index at {:08X} was {:08X} (0 or 1 expected): list 0 taken; the words from {:08X}:{}", kIndex,
          index, kIndex - 0x18, around);
+    if (!REXCVAR_GET(mk9_write_watch).empty()) Tell("the write watch: {}", mk9::write_trace::RangeState());
+    // mk9-lauta (2026-12-15): the words before it too, and (once) what in guest memory points into these globals: an
+    // array whose data is here would write its elements over them
+    if (static bool scanned = false; !scanned) {
+      scanned = true;
+      std::string before;
+      for (uint32_t a = kIndex - 0x88; a < kIndex - 0x18; a += 4) before += fmt::format(" {:08X}", Ld32(base, a));
+      Tell("the words from {:08X}:{}", kIndex - 0x88, before);
+      int hits = 0;
+      for (uint32_t chunk = 0x40000000u; chunk < 0xA0000000u && hits < 24; chunk += 0x10000u) {
+        if (!Readable(chunk, 0x10000u)) continue;
+        for (uint32_t a = chunk; a < chunk + 0x10000u && hits < 24; a += 4) {
+          const uint32_t w = Ld32(base, a);
+          if (w >= kIndex - 0x88 && w <= kIndex) {
+            Tell("{:08X} holds {:08X}, then {:08X} {:08X} {:08X}", a, w, Ld32(base, a + 4), Ld32(base, a + 8),
+                 Ld32(base, a + 12));
+            ++hits;
+          }
+        }
+      }
+    }
     index = 0;
     St32(base, kIndex, index);
   }
@@ -205,4 +240,93 @@ REX_HOOK_RAW(sub_82781940) {
     return;
   }
   __imp__sub_82781940(ctx, base);
+}
+
+// mk9-lauta (2026-12-15): the render thread's two static arrays of the game ticks' batches (0x833EDD10, its count at
+// 0x833EDE9C; 0x833EDC08, its count at 0x833EDEA0). A tick's batch reaches them through a render command
+// (sub_8258A1A0, sub_8258A1E0: array[count++] = batch, no bound); the render thread's frame end goes through them
+// (sub_826009F0) and frees them (sub_825B2958). A PC against a slower machine (an Android phone) rolled back often,
+// and the first array grew past its end over the deletion lists' index (0x833EDE88) and the globals after it: the
+// write watch caught sub_8258A1A0 writing there (mk9_write_watch). Each tick adds one, empty or not; the frame end
+// empties them only when one has objects (sub_826009F0 returns early otherwise), so they grow about one a frame between
+// emptyings, and a rollback's ticks run again add theirs too: 64 places (0x833EDC08 + 64 * 4 is the first array's
+// current batch) were passed, the singletons after the array (0x833EDE40...) and then the deletion lists' index
+// overwritten with batches (the QUITALITY crashes in sub_82590460 and around it). Now an array about to be full is
+// emptied first, by the function that empties it at a frame end (sub_825B2958, on this same render thread): its
+// objects are deleted, or put in the deferred deletion lists while referenced, a few commands earlier than the frame
+// end would have.
+REXCVAR_DEFINE_BOOL(mk9_batch_watch, false, "MK9",
+                    "Tests: log how many game ticks' batches wait in the render thread's two arrays (sub_8258A1A0)");
+REXCVAR_DEFINE_BOOL(mk9_batch_flush, true, "MK9",
+                    "The render thread's arrays of the game ticks' cleanup batches are emptied before they fill up "
+                    "(64 places; false: as the game, which writes past them when rollbacks make them grow)");
+extern "C" REX_FUNC(__imp__sub_8258A1A0);
+extern "C" REX_FUNC(__imp__sub_8258A1E0);
+extern "C" REX_FUNC(__imp__sub_826009F0);
+
+namespace {
+constexpr uint32_t kBatchPlaces = 64;
+constexpr uint32_t kBatchFlushAt = 56;  // emptied once this many wait (a few places to spare)
+std::atomic<uint32_t> g_batch_max[2] = {0, 0};
+std::atomic<uint32_t> g_batch_flushes[2] = {0, 0};
+
+// The array about to be full: emptied as at a frame end (sub_825B2958(which)), before this batch goes in.
+void FlushBatchesIfFull(PPCContext& ctx, uint8_t* base, int which) {
+  static const bool flush = REXCVAR_GET(mk9_batch_flush);
+  if (!flush) return;
+  const uint32_t count = Ld32(base, which ? 0x833EDEA0u : 0x833EDE9Cu);
+  if (count < kBatchFlushAt) return;
+  const uint32_t r3 = ctx.r3.u32;
+  CallGuest(ctx, base, 0x825B2958u, uint32_t(which), 0, 0.0);
+  ctx.r3.u64 = r3;
+  const uint32_t n = g_batch_flushes[which].fetch_add(1) + 1;
+  if (n <= 5 || n % 100 == 0) {
+    REXLOG_INFO("[batches] array {} had {} of its {} places taken: emptied before the next one ({} times so far)",
+                which, count, kBatchPlaces, n);
+  }
+}
+std::atomic<uint32_t> g_batch_told{0};
+
+void NoteBatch(uint8_t* base, int which, uint32_t batch) {
+  const uint32_t array = which ? 0x833EDC08u : 0x833EDD10u;
+  const uint32_t count = Ld32(base, which ? 0x833EDEA0u : 0x833EDE9Cu);
+  uint32_t seen = g_batch_max[which].load();
+  while (count > seen && !g_batch_max[which].compare_exchange_weak(seen, count)) {
+  }
+  bool duplicate = false;
+  for (uint32_t i = 0; i < count && i < 256; ++i) duplicate |= Ld32(base, array + 4 * i) == batch;
+  if ((count >= 48 || duplicate) && g_batch_told.fetch_add(1) < 60) {
+    REXLOG_WARN("[batches] array {} has {} waiting, batch {:08X} added{}", which, count, batch,
+                duplicate ? " AGAIN (it is already there)" : "");
+  }
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_8258A1A0) {
+  static const bool watch = REXCVAR_GET(mk9_batch_watch);
+  if (watch) NoteBatch(base, 0, Ld32(base, ctx.r3.u32 + 4));
+  FlushBatchesIfFull(ctx, base, 0);
+  __imp__sub_8258A1A0(ctx, base);
+}
+
+REX_HOOK_RAW(sub_8258A1E0) {
+  static const bool watch = REXCVAR_GET(mk9_batch_watch);
+  if (watch) NoteBatch(base, 1, Ld32(base, ctx.r3.u32 + 4));
+  FlushBatchesIfFull(ctx, base, 1);
+  __imp__sub_8258A1E0(ctx, base);
+}
+
+REX_HOOK_RAW(sub_826009F0) {
+  static const bool watch = REXCVAR_GET(mk9_batch_watch);
+  if (watch) {
+    const int which = ctx.r3.u32 ? 1 : 0;
+    const uint32_t count = Ld32(base, which ? 0x833EDEA0u : 0x833EDE9Cu);
+    static std::atomic<uint64_t> calls{0};
+    const uint64_t call = calls.fetch_add(1);
+    if ((count >= 16 || call % 600 == 0) && g_batch_told.fetch_add(1) < 60) {
+      REXLOG_INFO("[batches] frame end {}: array {} with {} (most so far {} and {})", call, which, count,
+                  g_batch_max[0].load(), g_batch_max[1].load());
+    }
+  }
+  __imp__sub_826009F0(ctx, base);
 }
