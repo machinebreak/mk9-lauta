@@ -33,13 +33,13 @@ if (signingFile.isFile()) {
 }
 
 android {
-    namespace = 'ar.lauta.mk9'
+    namespace = 'site.lauta.mk9'
     compileSdk 35
     // The NDK strips the debug information from the packaged libraries (the unstripped ones stay in out/android-*).
     ndkVersion = '29.0.14206865'
 
     defaultConfig {
-        applicationId = project.findProperty('mk9.applicationId') ?: 'ar.lauta.mk9'
+        applicationId = project.findProperty('mk9.applicationId') ?: 'site.lauta.mk9'
         minSdk 29
         targetSdk 35
         versionCode mk9VersionCode

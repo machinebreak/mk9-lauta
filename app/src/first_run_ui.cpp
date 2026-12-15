@@ -255,10 +255,17 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
+#if defined(__ANDROID__)
+    Paragraph(T("Cuatro pasos antes de empezar a jugar: el idioma, tu nombre para el online, la calidad de los "
+                "gráficos y una prueba del mando. Todo se puede cambiar después: el botón de arriba a la izquierda "
+                "abre las opciones y ONLINE (F1) en el menú del juego, el online. Deslizá el dedo para ver más."),
+              &kGrey);
+#else
     Paragraph(T("Cuatro pasos antes de empezar a jugar: el idioma, tu nombre para el online, la calidad de los "
                 "gráficos y una prueba del mando. Todo se puede cambiar después: F2 abre las opciones y F1 el online "
                 "(con el mando, BACK + START y BACK + Y)."),
               &kGrey);
+#endif
     ImGui::Spacing();
     ImGui::PushFont(renut::gpu::overlay::StrongFont(), 15.0f);
     ImGui::TextColored(kGrey, "%s", T("SUMATE A LA COMUNIDAD"));
@@ -327,7 +334,11 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
 
   void DrawQuality() {
     Title(T("Calidad de los gráficos"), 3);
+#if defined(__ANDROID__)
+    ImGui::TextWrapped(T("Tu celular: %s."), pc_.c_str());
+#else
     ImGui::TextWrapped(T("Tu PC: %s."), pc_.c_str());
+#endif
     if (!detected_.empty()) {
       ImGui::TextWrapped(T("Para ella elegimos «%s». Si el juego no va fluido, probá una más baja."),
                          T(detected_.c_str()));
@@ -433,6 +444,17 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
     ImGui::Spacing();
     if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg |
                                            ImGuiTableFlags_PadOuterX)) {
+#if defined(__ANDROID__)
+      // mk9-lauta (2026-12-15): a phone: the touch controls' menu button and the game's ONLINE item
+      const std::pair<const char*, const char*> rows[] = {
+          {T("Botón de arriba a la izquierda"), T("Las opciones: gráficos, controles táctiles, pantalla e idioma")},
+          {T("ONLINE (F1) en el menú"), T("El online: salas, chat global, tu perfil y los replays")},
+          {T("Botón de arriba a la derecha"), T("La pausa")},
+          {T("Deslizar el dedo"), T("Ver más en una ventana")},
+          {T("BACK + Y (mando)"), T("El online")},
+          {T("BACK + START (mando)"), T("Las opciones")},
+      };
+#else
       const std::pair<const char*, const char*> rows[] = {
           {"F1", T("El online: salas, chat global, tu perfil y los replays")},
           {"F2", T("Las opciones: gráficos, controles, pantalla e idioma")},
@@ -442,6 +464,7 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
           {"LB  /  RB", T("Cambiar de pestaña")},
           {"B", T("Volver o cerrar")},
       };
+#endif
       for (const auto& [key, what] : rows) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

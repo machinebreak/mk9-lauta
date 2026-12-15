@@ -1,4 +1,4 @@
-package ar.lauta.mk9;
+package site.lauta.mk9;
 
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -19,7 +19,7 @@ import org.libsdl.app.SDLActivity;
  */
 public class MK9Activity extends SDLActivity {
     static final String TAG = "mk9";
-    static final String EXTRA_ARGS = "ar.lauta.mk9.ARGS";
+    static final String EXTRA_ARGS = "site.lauta.mk9.ARGS";
 
     private String[] arguments;
     private String[] pendingRestart;

@@ -1,4 +1,4 @@
-package ar.lauta.mk9;
+package site.lauta.mk9;
 
 import android.app.Activity;
 import android.content.ClipData;

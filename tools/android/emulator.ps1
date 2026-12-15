@@ -13,7 +13,8 @@ param(
     [string]$Name = 'mk9_test',
     [int]$DataGB = 16,
     [int]$RamMB = 4096,
-    [int]$Cores = 6
+    [int]$Cores = 6,
+    [switch]$Wipe
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
@@ -67,8 +68,10 @@ fastboot.forceColdBoot=yes
 if ($Start) {
     $emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
     $logFile = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'out\emulator.log'
-    Start-Process -FilePath $emulator -ArgumentList @('-avd', $Name, '-gpu', 'host', '-no-snapstorage', '-no-boot-anim',
-        '-feature', 'Vulkan') -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" -WindowStyle Minimized
+    # -Wipe: its data back to a fresh one (the disk image shrinks: what the tests left goes)
+    $emuArgs = @('-avd', $Name, '-gpu', 'host', '-no-snapstorage', '-no-boot-anim', '-feature', 'Vulkan')
+    if ($Wipe) { $emuArgs += '-wipe-data' }
+    Start-Process -FilePath $emulator -ArgumentList $emuArgs -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" -WindowStyle Minimized
     & adb wait-for-device
     for ($i = 0; $i -lt 180; $i++) {
         $booted = (& adb shell getprop sys.boot_completed 2>$null) -join ''

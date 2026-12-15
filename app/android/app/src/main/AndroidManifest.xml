@@ -73,7 +73,7 @@
             android:label="@string/logs_label"
             android:icon="@mipmap/ic_launcher"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:taskAffinity="ar.lauta.mk9.logs"
+            android:taskAffinity="site.lauta.mk9.logs"
             android:excludeFromRecents="true"
             android:exported="true">
             <intent-filter>

@@ -1,4 +1,4 @@
-package ar.lauta.mk9;
+package site.lauta.mk9;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -11,8 +11,8 @@ import android.util.Log;
  * of their own (an online room's fight starts from a clean game).
  */
 public class RestartActivity extends Activity {
-    static final String EXTRA_NEXT = "ar.lauta.mk9.NEXT";
-    static final String EXTRA_PID = "ar.lauta.mk9.PID";
+    static final String EXTRA_NEXT = "site.lauta.mk9.NEXT";
+    static final String EXTRA_PID = "site.lauta.mk9.PID";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

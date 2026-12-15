@@ -16,6 +16,9 @@
 #include <vector>
 
 #include "imgui.h"
+#if defined(__ANDROID__)
+#include "imgui_internal.h"  // mk9-lauta (2026-12-15): a finger's scroll (the hovered window, its scroll)
+#endif
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/log.h"
@@ -286,6 +289,30 @@ void BuildFrame(float width, float height) {
   ApplyPad(io);
 
   ImGui::NewFrame();
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-15): a finger dragged over a window scrolls it, unless an item took it (a slider, a button held):
+  // ImGui scrolls only with a wheel or the thin scrollbar, and the first start's steps and the options are taller than
+  // a phone's screen. Dragging a movable window's empty part scrolls it instead of moving it.
+  if (io.MouseSource == ImGuiMouseSource_TouchScreen && ImGui::IsMouseDown(0) && io.MouseDelta.y != 0.0f) {
+    ImGuiContext &g = *GImGui;
+    ImGuiWindow *w = g.HoveredWindow;
+    while (w && !(w->ScrollMax.y > 0.0f) && w->ParentWindow)
+      w = w->ParentWindow;  // a child that does not scroll: the window around it
+    // a press on a window's empty part makes its move id the active one (a window that does not move too)
+    ImGuiWindow *hovered = g.HoveredWindow;
+    const bool background =
+        g.ActiveId != 0 && hovered &&
+        (g.ActiveId == hovered->MoveId || (hovered->RootWindow && g.ActiveId == hovered->RootWindow->MoveId) ||
+         (w && g.ActiveId == w->MoveId));
+    if (w && w->ScrollMax.y > 0.0f && (!ImGui::IsAnyItemActive() || background)) {
+      if (background) {
+        ImGui::ClearActiveID();
+        g.MovingWindow = nullptr;
+      }
+      ImGui::SetScrollY(w, ImClamp(w->Scroll.y - io.MouseDelta.y, 0.0f, w->ScrollMax.y));
+    }
+  }
+#endif
   {
     std::lock_guard lock(g_dialogs_mutex);
     for (Dialog *dialog : g_dialogs)

@@ -841,3 +841,21 @@
       {"Si algo falla, tocá Mandar los logs (o el ícono MK9 logs) y mandalos al Discord con el modelo del celular.",
        {"If something fails, tap Send the logs (or the MK9 logs icon) and send them to the Discord with the phone's model.",
         "Se algo falhar, toque Enviar os logs (ou o ícone MK9 logs) e mande-os no Discord com o modelo do celular."}},
+      {"Cuatro pasos antes de empezar a jugar: el idioma, tu nombre para el online, la calidad de los gráficos y una "
+       "prueba del mando. Todo se puede cambiar después: el botón de arriba a la izquierda abre las opciones y ONLINE "
+       "(F1) en el menú del juego, el online. Deslizá el dedo para ver más.",
+       {"Four steps before you start playing: the language, your online name, the graphics quality and a controller "
+        "test. Everything can be changed later: the button at the top left opens the options and ONLINE (F1) in the "
+        "game's menu, the online screens. Swipe to see more.",
+        "Quatro passos antes de começar a jogar: o idioma, seu nome para o online, a qualidade dos gráficos e um teste "
+        "do controle. Tudo pode ser mudado depois: o botão no canto superior esquerdo abre as opções e ONLINE (F1) no "
+        "menu do jogo, o online. Deslize o dedo para ver mais."}},
+      {"Tu celular: %s.", {"Your phone: %s.", "Seu celular: %s."}},
+      {"Botón de arriba a la izquierda", {"Top left button", "Botão no canto superior esquerdo"}},
+      {"Las opciones: gráficos, controles táctiles, pantalla e idioma",
+       {"Options: graphics, touch controls, display and language", "Opções: gráficos, controles de toque, tela e idioma"}},
+      {"ONLINE (F1) en el menú", {"ONLINE (F1) in the menu", "ONLINE (F1) no menu"}},
+      {"Botón de arriba a la derecha", {"Top right button", "Botão no canto superior direito"}},
+      {"La pausa", {"Pause", "A pausa"}},
+      {"Deslizar el dedo", {"Swipe", "Deslizar o dedo"}},
+      {"Ver más en una ventana", {"See more of a window", "Ver mais de uma janela"}},
