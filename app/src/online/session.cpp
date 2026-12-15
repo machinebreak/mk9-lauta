@@ -157,6 +157,12 @@ std::vector<Arg> OwnOptions(std::initializer_list<const Arg::value_type*> droppi
   // the program the player started (an AppImage's own file, not its mount, which goes away with this game)
   if (platform::StartDetached(platform::LaunchPath(), options, ExeDir())) {
     REXLOG_INFO("[session] {}: the game starts again", what);
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-15): Android's start again ends this process itself, once the game is in front
+    // (MK9Activity.restartWith); a game in the background waits here for the player to come back
+    rex::FlushLogging();
+    for (;;) sleep(1);
+#endif
   } else {
     REXLOG_ERROR("[session] {}: the game could not start again", what);
   }

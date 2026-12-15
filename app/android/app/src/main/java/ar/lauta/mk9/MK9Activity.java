@@ -1,17 +1,142 @@
 package ar.lauta.mk9;
 
+import android.content.Context;
+import android.content.Intent;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Log;
+
 import org.libsdl.app.SDLActivity;
 
 /**
  * MK9 by Lauta: SDL's activity with the port's native libraries (docs/android/plan.md). The game itself is
- * libmain.so, started through SDL_main; this class grows the Android-only pieces (the disc image picker, the Wi-Fi
- * low-latency lock, the display mode, vibration) as the port needs them.
+ * libmain.so, started through SDL_main; this class grows the Android-only pieces as the port needs them: the game's
+ * arguments and its start again with new ones (an online room's fight, back from it: the PC starts a new process,
+ * here RestartActivity does it), the Wi-Fi low-latency lock during an online session.
  */
 public class MK9Activity extends SDLActivity {
+    static final String TAG = "mk9";
+    static final String EXTRA_ARGS = "ar.lauta.mk9.ARGS";
+
+    private String[] arguments;
+    private String[] pendingRestart;
+    private boolean resumed;
+    private WifiManager.WifiLock wifiLock;
+
     @Override
     protected String[] getLibraries() {
         // Dependencies first: the C++ runtime, SDL, the ReXGlue runtime; then the game. The SDK's RelWithDebInfo
         // builds name their libraries with an "rd" suffix (CMAKE_RELWITHDEBINFO_POSTFIX), SDL's included.
         return new String[] { "c++_shared", "SDL3rd", "rexruntimerd", "main" };
+    }
+
+    /**
+     * The game's command line: none for a start from the launcher, the ones restartWith gave for a start again. A
+     * start from the recent apps after Android ended the process gets none either (that room is gone by then). Read
+     * once: the game asks for them again to start the next one (mk9_platform.cpp OwnArguments).
+     */
+    @Override
+    protected synchronized String[] getArguments() {
+        if (arguments == null) {
+            Intent intent = getIntent();
+            String[] given = intent != null ? intent.getStringArrayExtra(EXTRA_ARGS) : null;
+            boolean fromHistory =
+                intent != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+            arguments = given != null && !fromHistory ? given : new String[0];
+        }
+        return arguments;
+    }
+
+    /**
+     * The game starts again with these arguments (called by the game, mk9_platform.cpp StartDetached): a new process,
+     * as on the PC, which RestartActivity starts after ending this one. Android lets an app start an activity only
+     * while it is in front: a game in the background starts again when the player comes back to it.
+     */
+    public boolean restartWith(String[] args) {
+        synchronized (this) {
+            pendingRestart = args;
+        }
+        runOnUiThread(this::restartIfResumed);
+        return true;
+    }
+
+    private void restartIfResumed() {
+        String[] args;
+        synchronized (this) {
+            if (!resumed || pendingRestart == null) {
+                return;
+            }
+            args = pendingRestart;
+            pendingRestart = null;
+        }
+        Intent next = new Intent(this, MK9Activity.class);
+        next.putExtra(EXTRA_ARGS, args);
+        next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        Intent restart = new Intent(this, RestartActivity.class);
+        restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        restart.putExtra(RestartActivity.EXTRA_NEXT, next);
+        restart.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
+        try {
+            startActivity(restart);
+            Log.i(TAG, "the game starts again (" + args.length + " arguments)");
+        } catch (RuntimeException e) {
+            Log.e(TAG, "the game could not start again", e);
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // an online session's process: the Wi-Fi without its power saving while it runs (no lock elsewhere)
+        for (String a : getArguments()) {
+            if (a.startsWith("--mk9_net_room=") || a.startsWith("--mk9_net_role=")) {
+                lockWifi();
+                break;
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        synchronized (this) {
+            resumed = true;
+        }
+        restartIfResumed();
+    }
+
+    @Override
+    protected void onPause() {
+        synchronized (this) {
+            resumed = false;
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (wifiLock != null && wifiLock.isHeld()) {
+            wifiLock.release();
+        }
+        super.onDestroy();
+    }
+
+    private void lockWifi() {
+        try {
+            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wifi == null) {
+                return;
+            }
+            int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                                                                      : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            wifiLock = wifi.createWifiLock(mode, "mk9:online");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire();
+            Log.i(TAG, "online session: Wi-Fi low-latency lock held");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no Wi-Fi lock", e);
+        }
     }
 }

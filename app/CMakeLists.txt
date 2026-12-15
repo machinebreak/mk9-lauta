@@ -251,10 +251,38 @@ elseif(UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
     find_package(Threads REQUIRED)
     target_link_libraries(mk9_juice PRIVATE Threads::Threads)
     if(ANDROID)
-        # mk9-lauta (2026-12-15): Android has no system libcurl: its headers from the vendored copy
-        # (thirdparty/curl, curl 8.24.0, curl licence).
-        target_include_directories(mk9 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/curl/include")
-        target_link_libraries(mk9 PRIVATE android log)
+        # mk9-lauta (2026-12-15): Android has no system libcurl: curl 8.24.0 (thirdparty/curl, curl licence) is built
+        # in, static, over mbedTLS 3.6.8 (thirdparty/mbedtls, Apache-2.0), with only what the game uses (HTTP and
+        # HTTPS: the lobby's WebSocket is the game's own over a connect-only link) and Mozilla's CA bundle built in
+        # (src/online/cacert.pem, curl_http.cpp).
+        file(GLOB MK9_MBEDTLS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mbedtls/library/*.c")
+        add_library(mk9_mbedtls STATIC ${MK9_MBEDTLS_SOURCES})
+        target_include_directories(mk9_mbedtls
+            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mbedtls/include"
+            PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mbedtls/library")
+        target_compile_options(mk9_mbedtls PRIVATE -w -fvisibility=hidden)
+        set_target_properties(mk9_mbedtls PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        set(MBEDTLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mbedtls/include" CACHE PATH "" FORCE)
+        set(MBEDTLS_LIBRARY mk9_mbedtls CACHE STRING "" FORCE)
+        set(MBEDX509_LIBRARY mk9_mbedtls CACHE STRING "" FORCE)
+        set(MBEDCRYPTO_LIBRARY mk9_mbedtls CACHE STRING "" FORCE)
+        foreach(_mk9_curl_off BUILD_CURL_EXE BUILD_SHARED_LIBS BUILD_TESTING BUILD_LIBCURL_DOCS BUILD_MISC_DOCS
+                ENABLE_CURL_MANUAL CURL_USE_OPENSSL CURL_USE_LIBPSL CURL_USE_LIBSSH2 CURL_USE_LIBSSH CURL_ZLIB
+                CURL_BROTLI CURL_ZSTD USE_NGHTTP2 USE_LIBIDN2 CURL_USE_GSSAPI CURL_USE_PKGCONFIG CURL_USE_CMAKECONFIG
+                CURL_ENABLE_EXPORT_TARGET ENABLE_UNIX_SOCKETS BUILD_EXAMPLES)
+            set(${_mk9_curl_off} OFF CACHE BOOL "" FORCE)
+        endforeach()
+        foreach(_mk9_curl_on BUILD_STATIC_LIBS CURL_USE_MBEDTLS HTTP_ONLY CURL_DISABLE_INSTALL)
+            set(${_mk9_curl_on} ON CACHE BOOL "" FORCE)
+        endforeach()
+        # no Perl: curl would add its documentation (not in the vendored copy) when it finds one
+        set(CMAKE_DISABLE_FIND_PACKAGE_Perl TRUE)
+        set(CURL_CA_BUNDLE "none" CACHE STRING "" FORCE)
+        set(CURL_CA_PATH "none" CACHE STRING "" FORCE)
+        add_subdirectory(thirdparty/curl EXCLUDE_FROM_ALL)
+        target_compile_options(libcurl_static PRIVATE -fvisibility=hidden)
+        target_link_libraries(mk9 PRIVATE CURL::libcurl_static android log)
+        target_compile_definitions(mk9 PRIVATE MK9_CURL_STATIC=1 CURL_STATICLIB)
     else()
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(MK9_CURL REQUIRED libcurl)

@@ -925,8 +925,10 @@ void Pick(bool folder) {
                           T("Elegí la carpeta del juego (la que tiene default.xex)"));
   } else {
     SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, T("Elegí la ISO del juego"));
+#if !defined(__ANDROID__)  // Android filters by MIME type, and an .iso has none it knows: every file is offered
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, const_cast<SDL_DialogFileFilter*>(kTypes));
     SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
+#endif
   }
   SDL_ShowFileDialogWithProperties(folder ? SDL_FILEDIALOG_OPENFOLDER : SDL_FILEDIALOG_OPENFILE, Picked,
                                    folder ? nullptr : reinterpret_cast<void*>(1), props);
@@ -985,19 +987,29 @@ bool Frame(const small_window::Look& look) {
   ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1.0f), "mk9-lauta");
   ImGui::PopFont();
   ImGui::Spacing();
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-15): a phone picks a file with Android's own picker; there is no folder to drag
+  ImGui::TextWrapped(
+      "%s", T("Para jugar hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, "
+              "guardada en el celular. Se revisa que sea la versión correcta y se prepara una sola vez: se copian ~7 GB "
+              "a la carpeta del juego (después podés borrar la ISO). Hacen falta unos 8 GB libres."));
+#else
   ImGui::TextWrapped(
       "%s", T("Para jugar hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360. Elegí la imagen .iso del "
               "disco, o la carpeta donde ya la tenés extraída (la que tiene default.xex). Se revisa que sea la versión "
               "correcta y se prepara una sola vez: desde la ISO se copian ~7 GB al lado del juego. También podés "
               "arrastrar la ISO o la carpeta a esta ventana."));
+#endif
   ImGui::Spacing();
   ImGui::Spacing();
   const bool busy = w.job.running || w.closing_at;
   const ImVec2 button(200.0f * s, 36.0f * s);
   ImGui::BeginDisabled(busy);
   if (ImGui::Button(T("Elegir la ISO..."), button)) Pick(false);
+#if !defined(__ANDROID__)  // Android's picker gives a folder as a tree of documents, not a path the game can read
   ImGui::SameLine();
   if (ImGui::Button(T("Elegir una carpeta..."), button)) Pick(true);
+#endif
   ImGui::EndDisabled();
   ImGui::SameLine(ImGui::GetWindowWidth() - 120.0f * s - ImGui::GetStyle().WindowPadding.x);
   ImGui::BeginDisabled(w.closing_at != 0);

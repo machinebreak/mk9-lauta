@@ -91,6 +91,12 @@ profile pictures, `app/thirdparty/stb`), [miniz](https://github.com/richgel999/m
 picohash (public domain or MIT; SHA-256 where the system has no libcrypto). It opens the system's libcurl (the lobby,
 the downloads), libcrypto (SHA-256) and Vulkan loader while it runs; none of them is shipped with it.
 
+The Android build (beta) has, inside its libraries, besides the above: [curl](https://curl.se) 8.24.0 by Daniel
+Stenberg and contributors (curl license, MIT-style; `app/thirdparty/curl`), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)
+3.6.8 (Apache-2.0; `app/thirdparty/mbedtls`), Mozilla's CA certificates as curl.se publishes them (MPL-2.0;
+`app/src/online/cacert.pem`), [SDL](https://libsdl.org) 3 (zlib; its Java activity included) and the LLVM C++ runtime of
+the Android NDK (`libc++_shared.so`, Apache-2.0 with LLVM exceptions).
+
 ### FFmpeg and libmspack (LGPL)
 
 This port changes these files of the SDK's third-party tree; the changed copies are in `sdk/thirdparty`, and

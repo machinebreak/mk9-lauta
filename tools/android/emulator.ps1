@@ -4,14 +4,15 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\emulator.ps1 -Create   # once
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\emulator.ps1 -Start    # boots it, waits for it
 #
-# Needs the emulator and the system image (android sdk install emulator "system-images/android-35/google_apis/x86_64")
+# No snapshots (an 8 GB RAM image filled the disk) and 4 GB of RAM (with the builds, Windows' page file grew to
+# 35 GB). Needs the emulator and the system image (android sdk install emulator "system-images/android-35/google_apis/x86_64")
 # and Windows' hypervisor platform (emulator -accel-check: WHPX).
 param(
     [switch]$Create,
     [switch]$Start,
     [string]$Name = 'mk9_test',
     [int]$DataGB = 16,
-    [int]$RamMB = 8192,
+    [int]$RamMB = 4096,
     [int]$Cores = 6
 )
 $ErrorActionPreference = 'Stop'
@@ -66,7 +67,7 @@ fastboot.forceColdBoot=yes
 if ($Start) {
     $emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
     $logFile = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'out\emulator.log'
-    Start-Process -FilePath $emulator -ArgumentList @('-avd', $Name, '-gpu', 'host', '-no-snapshot', '-no-boot-anim',
+    Start-Process -FilePath $emulator -ArgumentList @('-avd', $Name, '-gpu', 'host', '-no-snapstorage', '-no-boot-anim',
         '-feature', 'Vulkan') -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" -WindowStyle Minimized
     & adb wait-for-device
     for ($i = 0; $i -lt 180; $i++) {

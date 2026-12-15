@@ -38,9 +38,32 @@ struct Curl {
   curl_version_info_data* (*version_info)(CURLversion) = nullptr;
 };
 
+#if defined(MK9_CURL_STATIC)
+// mk9-lauta (2026-12-15): Android has no system libcurl: the build links curl 8.24.0 over mbedTLS, and the CA bundle
+// (Mozilla's, curl.se/ca/cacert.pem) goes in with it.
+const unsigned char kCaBundle[] = {
+#embed "cacert.pem"
+};
+#endif
+
 Curl& Lib() {
   static Curl curl = [] {
     Curl c;
+#if defined(MK9_CURL_STATIC)
+    c.global_init = &curl_global_init;
+    c.easy_init = &curl_easy_init;
+    c.easy_setopt = &curl_easy_setopt;
+    c.easy_perform = &curl_easy_perform;
+    c.easy_cleanup = &curl_easy_cleanup;
+    c.easy_getinfo = &curl_easy_getinfo;
+    c.easy_strerror = &curl_easy_strerror;
+    c.easy_send = &curl_easy_send;
+    c.easy_recv = &curl_easy_recv;
+    c.slist_append = &curl_slist_append;
+    c.slist_free_all = &curl_slist_free_all;
+    c.version_info = &curl_version_info;
+    const bool all = true;
+#else
     void* lib = nullptr;
     for (const char* name : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so"}) {
       if ((lib = dlopen(name, RTLD_NOW | RTLD_LOCAL)) != nullptr) break;
@@ -60,6 +83,7 @@ Curl& Lib() {
                      get(c.easy_strerror, "curl_easy_strerror") && get(c.easy_send, "curl_easy_send") &&
                      get(c.easy_recv, "curl_easy_recv") && get(c.slist_append, "curl_slist_append") &&
                      get(c.slist_free_all, "curl_slist_free_all") && get(c.version_info, "curl_version_info");
+#endif
     if (!all) {
       c.why = "this libcurl lacks a function the game uses";
       REXLOG_ERROR("[net] {}", c.why);
@@ -146,6 +170,10 @@ void Setup(Curl& c, CURL* h, const std::string& url, const HttpOptions& o, curl_
            curl_slist** headers) {
   c.easy_setopt(h, CURLOPT_URL, url.c_str());
   c.easy_setopt(h, CURLOPT_NOSIGNAL, 1L);  // the game's threads: no SIGALRM for the timeouts
+#if defined(MK9_CURL_STATIC)
+  curl_blob ca{const_cast<unsigned char*>(kCaBundle), sizeof(kCaBundle), CURL_BLOB_NOCOPY};
+  c.easy_setopt(h, CURLOPT_CAINFO_BLOB, &ca);
+#endif
   c.easy_setopt(h, CURLOPT_USERAGENT, "mk9-online/1.0");
   c.easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, o.connect_timeout_ms);
   if (o.timeout_ms > 0) {

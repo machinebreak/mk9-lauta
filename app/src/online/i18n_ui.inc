@@ -793,3 +793,21 @@
        {"Private King of the Hill room: give them the code (3 to 4 people)",
         "Sala privada de Rei da colina: passe o código para eles (de 3 a 4 pessoas)"}},
       {"Mirando · {}° en la fila", {"Watching · #{} in line", "Assistindo · {}º na fila"}},
+
+      // --- Android (mk9-lauta, 2026-12-15): the touch controls' names and the installer on a phone
+      {"Golpe adelante", {"Front punch", "Soco frente"}},
+      {"Golpe atrás", {"Back punch", "Soco trás"}},
+      {"Patada adelante", {"Front kick", "Chute frente"}},
+      {"Patada atrás", {"Back kick", "Chute trás"}},
+      {"Bloqueo", {"Block", "Bloqueio"}},
+      {"Postura", {"Flip stance", "Virar"}},
+      {"Pareja", {"Tag", "Dupla"}},
+      {"Para jugar hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, "
+       "guardada en el celular. Se revisa que sea la versión correcta y se prepara una sola vez: se copian ~7 GB "
+       "a la carpeta del juego (después podés borrar la ISO). Hacen falta unos 8 GB libres.",
+       {"To play you need your copy of Mortal Kombat Komplete Edition for Xbox 360: the disc's .iso image, saved on "
+        "the phone. It is checked to be the right version and prepared only once: ~7 GB are copied to the game's "
+        "folder (you can delete the ISO afterwards). About 8 GB of free space are needed.",
+        "Para jogar é preciso a sua cópia de Mortal Kombat Komplete Edition de Xbox 360: a imagem .iso do disco, "
+        "salva no celular. Verifica-se que é a versão certa e prepara-se uma única vez: copiam-se ~7 GB para a pasta "
+        "do jogo (depois você pode apagar a ISO). São necessários uns 8 GB livres."}},

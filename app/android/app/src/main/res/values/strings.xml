@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MK9 by Lauta</string>
+    <string name="logs_label">MK9 logs</string>
+    <string name="logs_title">Mandar los logs de MK9</string>
+    <string name="logs_subject">Logs de MK9 by Lauta (Android)</string>
+    <string name="logs_none">Todavía no hay logs: abrí el juego primero.</string>
 </resources>

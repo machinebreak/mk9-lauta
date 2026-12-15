@@ -25,6 +25,14 @@
 extern char** environ;
 #endif
 
+#if defined(__ANDROID__)
+#include <jni.h>
+
+#include <SDL3/SDL_system.h>
+
+#include <rex/string/utf8.h>
+#endif
+
 namespace mk9::platform {
 
 #if defined(_WIN32)
@@ -132,6 +140,71 @@ bool ReplaceFile(const std::filesystem::path& from, const std::filesystem::path&
   return std::rename(from.c_str(), to.c_str()) == 0;
 }
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-15): Android starts the app's processes itself: a game's arguments come in the activity's intent
+// (MK9Activity.getArguments), and a start again goes through it (MK9Activity.restartWith: RestartActivity ends this
+// process and starts the game with the new ones). Java strings are UTF-16: the names may have any character.
+namespace {
+
+struct Jni {
+  JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  jobject activity = env ? static_cast<jobject>(SDL_GetAndroidActivity()) : nullptr;
+  jclass type = activity ? env->GetObjectClass(activity) : nullptr;
+  ~Jni() {
+    if (type) env->DeleteLocalRef(type);
+    if (activity) env->DeleteLocalRef(activity);
+  }
+  bool Failed() {
+    if (!env->ExceptionCheck()) return false;
+    env->ExceptionClear();
+    return true;
+  }
+};
+
+}  // namespace
+
+std::vector<std::string> OwnArguments() {
+  std::vector<std::string> out;
+  Jni jni;
+  if (!jni.type) return out;
+  jmethodID get = jni.env->GetMethodID(jni.type, "getArguments", "()[Ljava/lang/String;");
+  auto args = get ? static_cast<jobjectArray>(jni.env->CallObjectMethod(jni.activity, get)) : nullptr;
+  if (jni.Failed() || !args) return out;
+  const jsize n = jni.env->GetArrayLength(args);
+  for (jsize i = 0; i < n; ++i) {
+    auto s = static_cast<jstring>(jni.env->GetObjectArrayElement(args, i));
+    if (!s) continue;
+    const jchar* chars = jni.env->GetStringChars(s, nullptr);
+    if (chars) {
+      out.push_back(rex::string::to_utf8(
+          std::u16string_view(reinterpret_cast<const char16_t*>(chars), size_t(jni.env->GetStringLength(s)))));
+      jni.env->ReleaseStringChars(s, chars);
+    }
+    jni.env->DeleteLocalRef(s);
+  }
+  jni.env->DeleteLocalRef(args);
+  return out;
+}
+
+bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {
+  Jni jni;
+  if (!jni.type) return false;
+  jmethodID restart = jni.env->GetMethodID(jni.type, "restartWith", "([Ljava/lang/String;)Z");
+  jclass string_type = jni.env->FindClass("java/lang/String");
+  if (jni.Failed() || !restart || !string_type) return false;
+  jobjectArray array = jni.env->NewObjectArray(jsize(args.size()), string_type, nullptr);
+  for (size_t i = 0; array && i < args.size(); ++i) {
+    const std::u16string text = rex::string::to_utf16(args[i]);
+    jstring s = jni.env->NewString(reinterpret_cast<const jchar*>(text.data()), jsize(text.size()));
+    jni.env->SetObjectArrayElement(array, jsize(i), s);
+    if (s) jni.env->DeleteLocalRef(s);
+  }
+  const bool ok = array && jni.env->CallBooleanMethod(jni.activity, restart, array) && !jni.Failed();
+  if (array) jni.env->DeleteLocalRef(array);
+  jni.env->DeleteLocalRef(string_type);
+  return ok;
+}
+#else
 std::vector<std::string> OwnArguments() {
   // /proc/self/cmdline: the arguments as the process got them, each ended by a NUL
   std::ifstream in("/proc/self/cmdline", std::ios::binary);
@@ -203,6 +276,7 @@ bool StartDetached(const std::filesystem::path& exe, const std::vector<std::stri
   close(report[0]);
   return WIFEXITED(status) && WEXITSTATUS(status) == 0 && n == 0;
 }
+#endif
 
 std::filesystem::path LaunchPath() {
   // an AppImage runs from a mount that goes away with it: a new game must start from the AppImage's own file
