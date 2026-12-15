@@ -1,4 +1,5 @@
 // mk9-lauta (2026-11-18): see mk9_practice_record.h.
+#include "mk9_touch.h"
 #include "mk9_practice_record.h"
 
 #include <algorithm>
@@ -189,8 +190,13 @@ class Panel : public renut::gpu::overlay::Dialog {
 
     const float scale = options_ui::UiScale();
     const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * scale, io.DisplaySize.y * 0.58f), ImGuiCond_Always,
-                            ImVec2(1.0f, 0.0f));
+    // mk9-lauta (2026-12-15): on the left with the touch controls on the screen (the buttons are on the right)
+    if (mk9::touch::Visible()) {
+      ImGui::SetNextWindowPos(ImVec2(12.0f * scale, io.DisplaySize.y * 0.40f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+    } else {
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * scale, io.DisplaySize.y * 0.58f), ImGuiCond_Always,
+                              ImVec2(1.0f, 0.0f));
+    }
     ImGui::SetNextWindowBgAlpha(0.55f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |

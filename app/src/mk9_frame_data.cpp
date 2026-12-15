@@ -15,6 +15,7 @@
 // An attack that never touches is a whiff (its startup and total). A fighter hit while attacking drops its measure. While the
 // game is paused nothing moves: a frame where both fighters' animations stand still is not counted.
 
+#include "mk9_touch.h"
 #include "mk9_frame_data.h"
 
 #include <algorithm>
@@ -191,8 +192,13 @@ class Panel : public renut::gpu::overlay::Dialog {
     }
     const float scale = options_ui::UiScale();
     const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * scale, io.DisplaySize.y * 0.32f), ImGuiCond_Always,
-                            ImVec2(1.0f, 0.0f));
+    // mk9-lauta (2026-12-15): on the left with the touch controls on the screen (the buttons are on the right)
+    if (mk9::touch::Visible()) {
+      ImGui::SetNextWindowPos(ImVec2(12.0f * scale, io.DisplaySize.y * 0.18f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+    } else {
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * scale, io.DisplaySize.y * 0.32f), ImGuiCond_Always,
+                              ImVec2(1.0f, 0.0f));
+    }
     ImGui::SetNextWindowBgAlpha(0.55f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |

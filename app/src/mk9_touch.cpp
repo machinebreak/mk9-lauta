@@ -354,6 +354,12 @@ bool ShouldShow() {
 #endif
 }
 
+}  // namespace
+
+bool Visible() { return ShouldShow(); }
+
+namespace {
+
 // A controller's button or a stick pushed past its dead zone: a controller is being played (auto mode).
 bool SDLCALL WatchPads(void*, SDL_Event* event) {
   bool used = false;

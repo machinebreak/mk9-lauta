@@ -28,4 +28,8 @@ std::unique_ptr<rex::input::InputDriver> CreateDriver();
 // finger handler.
 void Install();
 
+// mk9-lauta (2026-12-15): whether the touch controls are on the screen now (the Practice panels move to the left,
+// out of the buttons' way).
+bool Visible();
+
 }  // namespace mk9::touch
