@@ -127,6 +127,24 @@ On the Steam Deck: in desktop mode, **Steam > Add a Non-Steam Game** and pick th
 > It is a beta. If something does not work (graphics, controller, sound), tell us on [Discord](https://discord.gg/7hbqkDmKHA) with
 > the newest `mk9_*.log` of the `logs` folder.
 
+## Android (test beta)
+
+There is also a **beta for Android phones**: the same game, with touch controls, Bluetooth controllers and the same
+online (crossplay with Windows and Linux). It is a beta to learn which phones run it well: it has not been tested on
+real phones yet.
+
+1. **Download** the `.apk` of the [Android beta](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.1)
+   and open it (Android asks to allow installing apps from that source).
+2. **Copy your `.iso`** to the phone and, when the game opens, tap **Choose the ISO...**: about 7 GB are copied once.
+
+| | What you need |
+|---|---|
+| **System** | Android 10 or newer, 64-bit |
+| **Graphics** | Vulkan 1.2 (most Snapdragon, Exynos, Dimensity and Helio G phones since 2019, with the system up to date) |
+| **Space** | About 8 GB, plus the ISO while it installs |
+
+How to report and what is known: [beta guide (Spanish)](docs/android/probadores.md).
+
 ## Playing online
 
 1. Press **F1** and choose your name.

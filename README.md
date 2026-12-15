@@ -128,6 +128,24 @@ En Steam Deck: en el modo escritorio, **Steam > Agregar un juego que no es de St
 > Es una beta. Si algo no anda (los gráficos, el mando, el sonido), contalo en el [Discord](https://discord.gg/7hbqkDmKHA) con el
 > último `mk9_*.log` de la carpeta `logs`.
 
+## Android (beta de prueba)
+
+También hay una **beta para celulares Android**: el mismo juego, con controles táctiles, mandos Bluetooth y el mismo
+online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: todavía no se probó en
+celulares reales.
+
+1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.1)
+   y abrilo (Android pide permiso para instalar apps de esa fuente).
+2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
+
+| | Lo que necesitás |
+|---|---|
+| **Sistema** | Android 10 o más nuevo, de 64 bits |
+| **Gráficos** | Vulkan 1.2 (la mayoría de los Snapdragon, Exynos, Dimensity y Helio G desde 2019, con el sistema actualizado) |
+| **Espacio** | Unos 8 GB, más la ISO mientras se instala |
+
+Cómo reportar y qué se sabe: [guía de la beta](docs/android/probadores.md).
+
 ## Jugar online
 
 1. Apretá **F1** y elegí tu nombre.
