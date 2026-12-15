@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The version is the PC build's (app/CMakeLists.txt MK9_LAUTA_VERSION): 1.4.7 -> versionCode 10407.
+def repoRoot = rootProject.projectDir.parentFile.parentFile
+def cmakeText = new File(repoRoot, 'app/CMakeLists.txt').getText('UTF-8')
+def versionMatch = cmakeText =~ /set\(MK9_LAUTA_VERSION "([0-9]+)\.([0-9]+)\.([0-9]+)"\)/
+if (!versionMatch.find()) {
+    throw new GradleException('MK9_LAUTA_VERSION not found in app/CMakeLists.txt')
+}
+def mk9VersionName = "${versionMatch.group(1)}.${versionMatch.group(2)}.${versionMatch.group(3)}"
+def mk9VersionCode = versionMatch.group(1).toInteger() * 10000 + versionMatch.group(2).toInteger() * 100 +
+        versionMatch.group(3).toInteger()
+def mk9Abis = (project.findProperty('mk9.abis') ?: 'arm64-v8a').toString().split(',').collect { it.trim() }
+
+android {
+    namespace = 'ar.lauta.mk9'
+    compileSdk 35
+    // The NDK strips the debug information from the packaged libraries (the unstripped ones stay in out/android-*).
+    ndkVersion = '29.0.14206865'
+
+    defaultConfig {
+        applicationId = project.findProperty('mk9.applicationId') ?: 'ar.lauta.mk9'
+        minSdk 29
+        targetSdk 35
+        versionCode mk9VersionCode
+        versionName mk9VersionName
+        ndk {
+            abiFilters.addAll(mk9Abis)
+        }
+    }
+
+    sourceSets {
+        main {
+            // SDL3's Java side (SDLActivity and friends), from the SDK's copy of SDL: it must match the native SDL.
+            java.srcDirs += [new File(repoRoot, 'sdk/thirdparty/sdl3/android-project/app/src/main/java')]
+            jniLibs.srcDirs = ['build/jniLibs']
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Compressed in the APK (a smaller download); Android unpacks them at install.
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError = false
+    }
+}

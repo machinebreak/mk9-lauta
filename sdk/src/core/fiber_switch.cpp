@@ -28,10 +28,11 @@
  */
 
 #include <rex/platform.h>
-
-#if REX_PLATFORM_SWITCH
-
 #include <rex/thread/fiber.h>
+
+// mk9-lauta (2026-12-15): also Android, whose bionic has no getcontext/makecontext/swapcontext: the same
+// aarch64 switch on phones, and an x86_64 one (System V) for the emulator. fiber.h picks REX_FIBER_ASM_*.
+#if defined(REX_FIBER_ASM_AARCH64) || defined(REX_FIBER_ASM_X86_64)
 
 #include <cassert>
 #include <cstdint>
@@ -43,6 +44,7 @@ using Ctx = rex::thread::Fiber::Context;
 
 // The assembly below indexes by fixed offset. If someone reorders Context, this
 // fails at compile time instead of corrupting the stack at run time.
+#if defined(REX_FIBER_ASM_AARCH64)
 static_assert(offsetof(Ctx, x19) == 0, "Context: x19 moved");
 static_assert(offsetof(Ctx, x21) == 16, "Context: x21 moved");
 static_assert(offsetof(Ctx, x23) == 32, "Context: x23 moved");
@@ -56,6 +58,16 @@ static_assert(offsetof(Ctx, d10) == 120, "Context: d10 moved");
 static_assert(offsetof(Ctx, d12) == 136, "Context: d12 moved");
 static_assert(offsetof(Ctx, d14) == 152, "Context: d14 moved");
 static_assert(sizeof(Ctx) == 168, "Context: size changed");
+#else
+static_assert(offsetof(Ctx, rbx) == 0, "Context: rbx moved");
+static_assert(offsetof(Ctx, r12) == 16, "Context: r12 moved");
+static_assert(offsetof(Ctx, r15) == 40, "Context: r15 moved");
+static_assert(offsetof(Ctx, rsp) == 48, "Context: rsp moved");
+static_assert(offsetof(Ctx, rip) == 56, "Context: rip moved");
+static_assert(offsetof(Ctx, mxcsr) == 64, "Context: mxcsr moved");
+static_assert(offsetof(Ctx, x87_cw) == 68, "Context: x87_cw moved");
+static_assert(sizeof(Ctx) == 72, "Context: size changed");
+#endif
 
 }  // namespace
 
@@ -65,17 +77,21 @@ extern "C" {
 /// Returns when someone switches back to *from.
 void rex_fiber_swap(Ctx* from, Ctx* to);
 
+#if defined(REX_FIBER_ASM_AARCH64)
 /// First step of a new fiber. It zeroes fp and lr to cut unwinding and jumps
 /// (without bl, so lr is not dirtied again) to the C++ trampoline.
 void rex_fiber_entry(void);
+#endif
 
 // rex_fiber_trampoline is declared in fiber.h, so it can be a friend of Fiber.
 }
 
+#if defined(REX_FIBER_ASM_AARCH64)
 __asm__(
     ".text\n"
     ".balign 4\n"
     ".global rex_fiber_swap\n"
+    ".hidden rex_fiber_swap\n"
     ".type rex_fiber_swap, %function\n"
     "rex_fiber_swap:\n"
     "    stp x19, x20, [x0, #0]\n"
@@ -108,12 +124,48 @@ __asm__(
     "\n"
     ".balign 4\n"
     ".global rex_fiber_entry\n"
+    ".hidden rex_fiber_entry\n"
     ".type rex_fiber_entry, %function\n"
     "rex_fiber_entry:\n"
     "    mov x29, #0\n"
     "    mov x30, #0\n"
     "    b   rex_fiber_trampoline\n"
     ".size rex_fiber_entry, .-rex_fiber_entry\n");
+#else
+// System V x86-64: rdi = from, rsi = to. The saved rsp is the caller's after the return (rsp + 8) and rip its return
+// address, so resuming is a stack switch and a jump. A new fiber resumes straight into rex_fiber_trampoline with a
+// zero return address on its stack (unwinding stops there) and rsp = 8 mod 16, as after a call.
+__asm__(
+    ".text\n"
+    ".p2align 4\n"
+    ".globl rex_fiber_swap\n"
+    ".hidden rex_fiber_swap\n"
+    ".type rex_fiber_swap, @function\n"
+    "rex_fiber_swap:\n"
+    "    movq %rbx, 0(%rdi)\n"
+    "    movq %rbp, 8(%rdi)\n"
+    "    movq %r12, 16(%rdi)\n"
+    "    movq %r13, 24(%rdi)\n"
+    "    movq %r14, 32(%rdi)\n"
+    "    movq %r15, 40(%rdi)\n"
+    "    leaq 8(%rsp), %rax\n"
+    "    movq %rax, 48(%rdi)\n"
+    "    movq (%rsp), %rax\n"
+    "    movq %rax, 56(%rdi)\n"
+    "    stmxcsr 64(%rdi)\n"
+    "    fnstcw 68(%rdi)\n"
+    "    movq 0(%rsi), %rbx\n"
+    "    movq 8(%rsi), %rbp\n"
+    "    movq 16(%rsi), %r12\n"
+    "    movq 24(%rsi), %r13\n"
+    "    movq 32(%rsi), %r14\n"
+    "    movq 40(%rsi), %r15\n"
+    "    ldmxcsr 64(%rsi)\n"
+    "    fldcw 68(%rsi)\n"
+    "    movq 48(%rsi), %rsp\n"
+    "    jmpq *56(%rsi)\n"
+    ".size rex_fiber_swap, .-rex_fiber_swap\n");
+#endif
 
 namespace rex::thread {
 
@@ -134,15 +186,25 @@ Fiber* Fiber::Create(size_t stack_size, void (*entry)(void*), void* arg) {
   f->arg_ = arg;
   f->stack_.resize(stack_size);
 
-  // AAPCS64 requires sp aligned to 16 on function entry. Another 16 bytes are
-  // left free below the top as a cushion.
   auto top = reinterpret_cast<uintptr_t>(f->stack_.data()) + f->stack_.size();
   top &= ~uintptr_t(15);
   top -= 16;
-
+#if defined(REX_FIBER_ASM_AARCH64)
+  // AAPCS64 requires sp aligned to 16 on function entry. Another 16 bytes are
+  // left free below the top as a cushion.
   f->context_.sp = top;
   f->context_.lr = reinterpret_cast<uintptr_t>(&rex_fiber_entry);
   f->context_.fp = 0;
+#else
+  // A zero return address where a call would have put one: rsp = 8 mod 16 at the trampoline's entry.
+  top -= 8;
+  *reinterpret_cast<uint64_t*>(top) = 0;
+  f->context_.rsp = top;
+  f->context_.rip = reinterpret_cast<uintptr_t>(&rex_fiber_trampoline);
+  f->context_.rbp = 0;
+  f->context_.mxcsr = 0x1F80;   // the default: round to nearest, every exception masked
+  f->context_.x87_cw = 0x037F;  // the default x87 control word
+#endif
   return f;
 }
 
@@ -174,4 +236,4 @@ extern "C" [[noreturn]] void rex_fiber_trampoline(void) {
   std::abort();
 }
 
-#endif  // REX_PLATFORM_SWITCH
+#endif  // REX_FIBER_ASM_AARCH64 || REX_FIBER_ASM_X86_64

@@ -24,10 +24,9 @@
 #include <rex/platform.h>
 #include <rex/ui/windowed_app_context.h>
 
-#if REX_PLATFORM_ANDROID
-// Multiple apps in a single library instead of separate executables.
-#define XE_UI_WINDOWED_APPS_IN_LIBRARY 1
-#endif
+// Xenia's Android build put several apps in one library (XE_UI_WINDOWED_APPS_IN_LIBRARY), each started by its own
+// activity. mk9-lauta (2026-12-15): ReXGlue's Android app is one game started through SDL_main
+// (windowed_app_main_sdl.cpp), the same single-app registration as on the desktop.
 
 namespace rex {
 namespace ui {

@@ -1,0 +1,508 @@
+// mk9-lauta (2026-12-15): the on-screen touch controls (mk9_touch.h).
+
+#include "mk9_touch.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+
+#include <SDL3/SDL.h>
+
+#include <rex/cvar.h>
+#include <rex/input/input_driver.h>
+#include <rex/input/input_system.h>
+#include <rex/logging.h>
+
+#include "imgui.h"
+#include "imgui_internal.h"  // ImGui::RegisterUserTexture
+#include "mk9_overlay_input.h"
+#include "online/i18n.h"
+#include "renut_engine/gpu/overlay/overlay_ui.h"
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
+
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#include "../../sdk/thirdparty/stb/stb_image.h"
+
+REXCVAR_DEFINE_STRING(mk9_touch_controls, "auto", "MK9",
+                      "The on-screen touch controls: auto (on a phone or tablet, while no controller is connected), "
+                      "on, off");
+REXCVAR_DEFINE_INT32(mk9_touch_opacity, 80, "MK9", "The touch controls' opacity, 10-100 %");
+REXCVAR_DEFINE_INT32(mk9_touch_scale, 100, "MK9", "The touch controls' size, 50-200 %");
+REXCVAR_DEFINE_BOOL(mk9_touch_vibration, true, "MK9", "A short vibration when a touch control is pressed");
+REXCVAR_DEFINE_BOOL(mk9_touch_labels, true, "MK9", "The touch controls' names under them");
+
+namespace mk9::touch {
+namespace {
+
+using namespace rex;  // X_RESULT and its values
+using rex::input::DeviceId;
+using rex::input::DeviceInfo;
+using i18n::T;
+
+constexpr DeviceId kTouchDevice = static_cast<DeviceId>(0x54434831);  // "TCH1"
+
+const unsigned char kAtlasPng[] = {
+#embed "touch/touch_controls.png"
+};
+constexpr int kCell = 256;  // the atlas: 8 cells a row (tools/android/make_touch_assets.py, its CONTROLS order)
+constexpr int kAtlasColumns = 8;
+
+// --- what the pad sends (written by the fingers on the UI thread, read by the input system's thread) -----------------
+std::atomic<uint32_t> g_buttons{0};   // XINPUT_GAMEPAD buttons
+std::atomic<uint32_t> g_triggers{0};  // lt | rt << 8
+std::atomic<uint32_t> g_stick{0};     // uint16 lx | uint16 ly << 16
+std::atomic<bool> g_shown{false};     // drawn now (the fingers count only then)
+// auto: who played last, a controller or a finger (SDL ticks). A connected controller alone hides nothing: phones and
+// the emulator list devices that SDL takes for pads (the emulator's keyboard is one); one being used does.
+std::atomic<uint64_t> g_last_pad_input{0};
+std::atomic<uint64_t> g_last_touch{1};
+
+enum Kind : uint8_t { kButton, kStick };
+
+struct Control {
+  const char* id;           // the atlas cell's name
+  int cell;                 // its index in the atlas (pressed: cell + 1)
+  Kind kind;
+  float x;                  // the centre: distance from the left edge (from_right: from the right edge), in units
+  bool from_right;          //   of the screen's height / 1080
+  float y;                  // from the top, same unit
+  float size;               // diameter, same unit
+  uint16_t buttons;         // XINPUT_GAMEPAD bits it presses
+  bool lt, rt;              // the triggers it presses fully
+  const char* label;        // under it (Spanish: T() translates), or null
+};
+
+// The default layout (docs/android/plan.md 8.1). Units: the screen's height is 1080.
+constexpr uint16_t kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000, kLB = 0x0100, kRB = 0x0200, kStart = 0x0010,
+                   kBack = 0x0020;
+const Control kControls[] = {
+    {"stick", 22, kStick, 250, false, 820, 330, 0, false, false, nullptr},
+    {"fp", 0, kButton, 430, true, 600, 150, kX, false, false, "Golpe adelante"},
+    {"bp", 2, kButton, 250, true, 500, 150, kY, false, false, "Golpe atrás"},
+    {"fk", 4, kButton, 430, true, 840, 150, kA, false, false, "Patada adelante"},
+    {"bk", 6, kButton, 250, true, 740, 150, kB, false, false, "Patada atrás"},
+    {"block", 8, kButton, 100, true, 620, 130, 0, false, true, "Bloqueo"},
+    {"throw", 10, kButton, 100, true, 410, 110, kRB, false, false, "Agarre"},
+    {"flip", 12, kButton, 250, true, 300, 100, 0, true, false, "Postura"},
+    {"xray", 14, kButton, 430, true, 380, 110, 0, true, true, "X-Ray"},
+    {"tag", 16, kButton, 100, true, 840, 100, kLB, false, false, "Pareja"},
+    {"pause", 18, kButton, 70, true, 90, 90, kStart, false, false, nullptr},
+    {"menu", 20, kButton, 70, false, 90, 90, kBack | kStart, false, false, nullptr},
+};
+constexpr int kControlCount = int(std::size(kControls));
+static_assert(kControlCount <= 16, "g_latch_until holds 16 controls");
+constexpr int kStickBaseCell = 32;
+constexpr int kStickKnobCell = 22;
+
+// A control placed on the screen (pixels).
+struct Placed {
+  float cx, cy, radius;
+};
+
+// A tap shorter than a game frame would fall between two reads of the pad: each press lasts at least this long.
+constexpr uint64_t kMinPressMs = 60;
+std::array<std::atomic<uint64_t>, 16> g_latch_until{};  // per control (kControls' order): SDL ticks
+
+// --- the screen's layout and the fingers (UI thread only) ------------------------------------------------------------
+float g_width = 0, g_height = 0;  // the overlay's display, pixels
+std::array<Placed, kControlCount> g_placed{};
+std::array<int, kControlCount> g_pressed_by{};  // fingers on each control
+float g_stick_dx = 0, g_stick_dy = 0;           // the knob's offset (-1..1), snapped to the 8 directions
+
+struct Finger {
+  int control = -1;  // the control it holds (kStick's index for the stick)
+};
+std::unordered_map<SDL_FingerID, Finger> g_fingers;
+
+float Unit() { return g_height / 1080.0f * std::clamp(REXCVAR_GET(mk9_touch_scale), 50, 200) / 100.0f; }
+
+void Place() {
+  const float u = Unit();
+  const float h = g_height / 1080.0f;  // positions follow the screen, sizes the scale too
+  for (int i = 0; i < kControlCount; ++i) {
+    const Control& c = kControls[i];
+    const float x = c.x * h;
+    g_placed[i] = {c.from_right ? g_width - x : x, c.y * h, c.size * u / 2.0f};
+  }
+}
+
+int StickIndex() {
+  for (int i = 0; i < kControlCount; ++i)
+    if (kControls[i].kind == kStick) return i;
+  return -1;
+}
+
+// The control under a point: the closest whose circle (a little generous) holds it.
+int Hit(float x, float y) {
+  int best = -1;
+  float best_d = 1e9f;
+  for (int i = 0; i < kControlCount; ++i) {
+    const Placed& p = g_placed[i];
+    const float d = std::hypot(x - p.cx, y - p.cy);
+    const float reach = kControls[i].kind == kStick ? p.radius * 1.25f : p.radius * 1.12f;
+    if (d <= reach && d / reach < best_d) {
+      best_d = d / reach;
+      best = i;
+    }
+  }
+  return best;
+}
+
+void Vibrate() {
+#if defined(__ANDROID__)
+  if (!REXCVAR_GET(mk9_touch_vibration)) return;
+  // The device's vibrator, a predefined tick (API 29: VibrationEffect.EFFECT_TICK), set up once.
+  static jobject vibrator = nullptr;
+  static jobject effect = nullptr;
+  static jmethodID vibrate = nullptr;
+  static bool tried = false;
+  auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  if (!env) return;
+  if (!tried) {
+    tried = true;
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!activity) return;
+    jclass context = env->FindClass("android/content/Context");
+    jmethodID get_service = env->GetMethodID(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    jstring name = env->NewStringUTF("vibrator");
+    jobject service = env->CallObjectMethod(activity, get_service, name);
+    jclass effect_class = env->FindClass("android/os/VibrationEffect");
+    jmethodID predefined = effect_class ? env->GetStaticMethodID(effect_class, "createPredefined",
+                                                                  "(I)Landroid/os/VibrationEffect;")
+                                        : nullptr;
+    jobject tick = predefined ? env->CallStaticObjectMethod(effect_class, predefined, jint(2)) : nullptr;
+    jclass vibrator_class = env->FindClass("android/os/Vibrator");
+    vibrate = vibrator_class ? env->GetMethodID(vibrator_class, "vibrate", "(Landroid/os/VibrationEffect;)V") : nullptr;
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+    } else if (service && tick && vibrate) {
+      vibrator = env->NewGlobalRef(service);
+      effect = env->NewGlobalRef(tick);
+    }
+    for (jobject ref : {static_cast<jobject>(context), static_cast<jobject>(name), service,
+                        static_cast<jobject>(effect_class), tick, static_cast<jobject>(vibrator_class), activity}) {
+      if (ref) env->DeleteLocalRef(ref);
+    }
+  }
+  if (vibrator && effect && vibrate) {
+    env->CallVoidMethod(vibrator, vibrate, effect);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+#endif
+}
+
+// The pad's state from the fingers (after any change).
+void Publish() {
+  uint32_t buttons = 0;
+  bool lt = false, rt = false;
+  for (int i = 0; i < kControlCount; ++i) {
+    if (g_pressed_by[i] <= 0 || kControls[i].kind != kButton) continue;
+    buttons |= kControls[i].buttons;
+    lt |= kControls[i].lt;
+    rt |= kControls[i].rt;
+  }
+  g_buttons.store(buttons, std::memory_order_relaxed);
+  g_triggers.store((lt ? 0xFFu : 0u) | (rt ? 0xFF00u : 0u), std::memory_order_relaxed);
+  const auto axis = [](float v) { return uint16_t(int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f))); };
+  // XInput's y goes up; the screen's down
+  g_stick.store(uint32_t(axis(g_stick_dx)) | uint32_t(axis(-g_stick_dy)) << 16, std::memory_order_relaxed);
+}
+
+// The stick's direction from a finger: 8 ways (a fighting game's inputs are digital), with a dead centre.
+void StickFrom(float x, float y) {
+  const Placed& p = g_placed[StickIndex()];
+  const float dx = (x - p.cx) / p.radius, dy = (y - p.cy) / p.radius;
+  if (std::hypot(dx, dy) < 0.22f) {
+    g_stick_dx = g_stick_dy = 0;
+    return;
+  }
+  const float angle = std::atan2(dy, dx);
+  constexpr float kPi = 3.14159265358979f;
+  const int sector = int(std::lround(angle / (kPi / 4.0f))) & 7;  // 0 = right, 2 = down, 4 = left, 6 = up
+  static const float kDir[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+  g_stick_dx = kDir[sector][0];
+  g_stick_dy = kDir[sector][1];
+}
+
+void Press(int control, bool down) {
+  if (control < 0) return;
+  g_pressed_by[control] = std::max(0, g_pressed_by[control] + (down ? 1 : -1));
+  if (down && kControls[control].kind == kButton) {
+    g_latch_until[size_t(control)].store(SDL_GetTicks() + kMinPressMs, std::memory_order_relaxed);
+    Vibrate();
+  }
+}
+
+// The overlay's finger handler (the event filter's thread, the UI thread): true takes the finger.
+bool OnFinger(const SDL_Event& event) {
+  if (event.type == SDL_EVENT_FINGER_DOWN) g_last_touch.store(SDL_GetTicks(), std::memory_order_relaxed);
+  if (!g_shown.load(std::memory_order_relaxed) || g_width <= 0) return false;
+  const SDL_FingerID id = event.tfinger.fingerID;
+  const float x = event.tfinger.x * g_width, y = event.tfinger.y * g_height;
+  const int stick = StickIndex();
+  switch (event.type) {
+    case SDL_EVENT_FINGER_DOWN: {
+      const int hit = Hit(x, y);
+      if (hit < 0) return false;  // not a control: the overlay's (a tap on its windows)
+      g_fingers[id].control = hit;
+      Press(hit, true);
+      if (hit == stick) StickFrom(x, y);
+      Publish();
+      return true;
+    }
+    case SDL_EVENT_FINGER_MOTION: {
+      auto it = g_fingers.find(id);
+      if (it == g_fingers.end()) return false;
+      Finger& f = it->second;
+      if (f.control == stick) {
+        StickFrom(x, y);  // the stick keeps the finger wherever it goes
+      } else {
+        // a finger sliding onto another button presses that one instead
+        const int hit = Hit(x, y);
+        if (hit >= 0 && hit != f.control && hit != stick) {
+          Press(f.control, false);
+          f.control = hit;
+          Press(hit, true);
+        }
+      }
+      Publish();
+      return true;
+    }
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED: {
+      auto it = g_fingers.find(id);
+      if (it == g_fingers.end()) return false;
+      if (it->second.control == stick) g_stick_dx = g_stick_dy = 0;
+      Press(it->second.control, false);
+      g_fingers.erase(it);
+      Publish();
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+void ReleaseAll() {
+  g_fingers.clear();
+  g_pressed_by.fill(0);
+  g_stick_dx = g_stick_dy = 0;
+  Publish();
+}
+
+// --- drawing ---------------------------------------------------------------------------------------------------------
+ImTextureData* g_atlas = nullptr;
+bool g_atlas_failed = false;
+
+ImTextureData* Atlas() {
+  if (g_atlas || g_atlas_failed) return g_atlas;
+  int w = 0, h = 0, channels = 0;
+  unsigned char* rgba = stbi_load_from_memory(kAtlasPng, int(sizeof(kAtlasPng)), &w, &h, &channels, 4);
+  if (!rgba) {
+    g_atlas_failed = true;
+    REXLOG_WARN("[touch] the controls' picture did not decode");
+    return nullptr;
+  }
+  auto* texture = IM_NEW(ImTextureData)();
+  texture->Create(ImTextureFormat_RGBA32, w, h);
+  std::memcpy(texture->GetPixels(), rgba, size_t(w) * size_t(h) * 4);
+  stbi_image_free(rgba);
+  texture->UseColors = true;
+  texture->SetStatus(ImTextureStatus_WantCreate);
+  ImGui::RegisterUserTexture(texture);
+  g_atlas = texture;
+  return texture;
+}
+
+void CellUv(int cell, ImVec2& uv0, ImVec2& uv1) {
+  const float aw = float(kAtlasColumns * kCell), ah = float(g_atlas ? g_atlas->Height : kCell * 5);
+  const float x = float((cell % kAtlasColumns) * kCell), y = float((cell / kAtlasColumns) * kCell);
+  uv0 = ImVec2(x / aw, y / ah);
+  uv1 = ImVec2((x + kCell) / aw, (y + kCell) / ah);
+}
+
+void DrawCell(ImDrawList* list, int cell, float cx, float cy, float radius, ImU32 tint) {
+  ImVec2 uv0, uv1;
+  CellUv(cell, uv0, uv1);
+  list->AddImage(g_atlas->GetTexRef(), ImVec2(cx - radius, cy - radius), ImVec2(cx + radius, cy + radius), uv0, uv1,
+                 tint);
+}
+
+// Whether the controls show now: the setting, an overlay window (it takes the finger as a mouse), a controller.
+bool ShouldShow() {
+  const std::string mode = REXCVAR_GET(mk9_touch_controls);
+  if (mode == "off") return false;
+  if (mk9::overlay_input::AnyOpen()) return false;
+  if (mode == "on") return true;
+#if defined(__ANDROID__)
+  // auto: a phone, unless a controller was used after the last touch
+  return g_last_touch.load(std::memory_order_relaxed) >= g_last_pad_input.load(std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
+// A controller's button or a stick pushed past its dead zone: a controller is being played (auto mode).
+bool SDLCALL WatchPads(void*, SDL_Event* event) {
+  bool used = false;
+  if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    used = true;
+  } else if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+    used = std::abs(int(event->gaxis.value)) > 16000;
+  }
+  if (used) g_last_pad_input.store(SDL_GetTicks() + 1, std::memory_order_relaxed);
+  return true;
+}
+
+class TouchDialog final : public renut::gpu::overlay::Dialog {
+ public:
+  void Draw() override {
+    const ImGuiIO& io = ImGui::GetIO();
+    g_width = io.DisplaySize.x;
+    g_height = io.DisplaySize.y;
+    const bool show = ShouldShow();
+    if (!show) {
+      if (g_shown.exchange(false)) ReleaseAll();
+      return;
+    }
+    g_shown.store(true, std::memory_order_relaxed);
+    if (!Atlas()) return;
+    Place();
+    const int alpha = std::clamp(REXCVAR_GET(mk9_touch_opacity), 10, 100) * 255 / 100;
+    const ImU32 tint = IM_COL32(255, 255, 255, alpha);
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    ImFont* font = renut::gpu::overlay::TitleFont();
+    const float label_size = std::max(12.0f, Unit() * 26.0f);
+    for (int i = 0; i < kControlCount; ++i) {
+      const Control& c = kControls[i];
+      const Placed& p = g_placed[i];
+      const bool pressed = g_pressed_by[i] > 0;
+      if (c.kind == kStick) {
+        DrawCell(list, kStickBaseCell, p.cx, p.cy, p.radius, tint);
+        const float reach = p.radius * 0.42f;
+        DrawCell(list, kStickKnobCell + (g_stick_dx || g_stick_dy ? 1 : 0), p.cx + g_stick_dx * reach,
+                 p.cy + g_stick_dy * reach, p.radius * 0.45f, tint);
+        continue;
+      }
+      DrawCell(list, c.cell + (pressed ? 1 : 0), p.cx, p.cy, p.radius * (pressed ? 1.06f : 1.0f), tint);
+      if (c.label && REXCVAR_GET(mk9_touch_labels)) {
+        const char* text = T(c.label);
+        const ImVec2 size = font ? font->CalcTextSizeA(label_size, FLT_MAX, 0, text) : ImVec2(0, 0);
+        const ImVec2 at(p.cx - size.x / 2, p.cy + p.radius + 2);
+        list->AddText(font, label_size, ImVec2(at.x + 2, at.y + 2), IM_COL32(0, 0, 0, alpha * 3 / 4), text);
+        list->AddText(font, label_size, at, IM_COL32(236, 214, 160, alpha), text);
+      }
+    }
+  }
+};
+
+TouchDialog g_dialog;
+
+// --- the synthetic pad ------------------------------------------------------------------------------------------------
+class TouchInputDriver final : public rex::input::InputDriver {
+ public:
+  TouchInputDriver() : InputDriver(nullptr, 0) {}
+
+  X_STATUS Setup() override { return X_STATUS_SUCCESS; }
+
+  void EnumerateDevices(std::vector<DeviceInfo>& out) override {
+    DeviceInfo info;
+    info.id = kTouchDevice;
+    info.name = "Touch";
+    info.synthetic = true;  // seated on player 1 (mk9_controls.cpp)
+    out.push_back(info);
+  }
+
+  X_RESULT GetDeviceState(DeviceId id, rex::input::X_INPUT_STATE* out_state) override {
+    if (id != kTouchDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
+    if (!out_state) return X_ERROR_SUCCESS;
+    uint32_t buttons = g_buttons.load(std::memory_order_relaxed);
+    uint32_t triggers = g_triggers.load(std::memory_order_relaxed);
+    // presses shorter than kMinPressMs still count until it is up (a quick tap reaches the game)
+    const uint64_t now = SDL_GetTicks();
+    for (int i = 0; i < kControlCount; ++i) {
+      if (kControls[i].kind != kButton || g_latch_until[size_t(i)].load(std::memory_order_relaxed) <= now) continue;
+      buttons |= kControls[i].buttons;
+      triggers |= (kControls[i].lt ? 0xFFu : 0u) | (kControls[i].rt ? 0xFF00u : 0u);
+    }
+    const uint32_t stick = g_stick.load(std::memory_order_relaxed);
+    const uint64_t key = uint64_t(buttons) | uint64_t(triggers) << 16 | uint64_t(stick) << 32;
+    if (key != last_key_) {
+      ++packet_;
+      last_key_ = key;
+    }
+    std::memset(out_state, 0, sizeof(*out_state));
+    out_state->packet_number = packet_;
+    out_state->gamepad.buttons = uint16_t(buttons);
+    out_state->gamepad.left_trigger = uint8_t(triggers & 0xFF);
+    out_state->gamepad.right_trigger = uint8_t(triggers >> 8);
+    out_state->gamepad.thumb_lx = int16_t(uint16_t(stick & 0xFFFF));
+    out_state->gamepad.thumb_ly = int16_t(uint16_t(stick >> 16));
+    return X_ERROR_SUCCESS;
+  }
+
+  X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t, rex::input::X_INPUT_CAPABILITIES* out_caps) override {
+    if (id != kTouchDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
+    if (out_caps) {
+      std::memset(out_caps, 0, sizeof(*out_caps));
+      out_caps->type = 0x01;      // XINPUT_DEVTYPE_GAMEPAD
+      out_caps->sub_type = 0x01;  // XINPUT_DEVSUBTYPE_GAMEPAD
+      out_caps->gamepad.buttons = 0xFFFF;
+      out_caps->gamepad.left_trigger = 0xFF;
+      out_caps->gamepad.right_trigger = 0xFF;
+      out_caps->gamepad.thumb_lx = static_cast<int16_t>(0x7FFF);
+      out_caps->gamepad.thumb_ly = static_cast<int16_t>(0x7FFF);
+    }
+    return X_ERROR_SUCCESS;
+  }
+
+  X_RESULT SetDeviceVibration(DeviceId id, rex::input::X_INPUT_VIBRATION*) override {
+    return id == kTouchDevice ? X_ERROR_SUCCESS : X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+
+  X_RESULT GetDeviceKeystroke(DeviceId id, uint32_t, rex::input::X_INPUT_KEYSTROKE*) override {
+    return id == kTouchDevice ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+
+ private:
+  uint32_t packet_ = 1;
+  uint64_t last_key_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<rex::input::InputDriver> CreateDriver() {
+  if (std::string(REXCVAR_GET(mk9_touch_controls)) == "off") return nullptr;
+#if !defined(__ANDROID__)
+  if (std::string(REXCVAR_GET(mk9_touch_controls)) != "on") return nullptr;  // a PC: only when asked
+#endif
+  return std::make_unique<TouchInputDriver>();
+}
+
+void Install() {
+  static bool installed = false;
+  if (installed) return;
+  installed = true;
+#if !defined(__ANDROID__)
+  // a PC: nothing changes unless asked (its touch screen stays its mouse)
+  if (std::string(REXCVAR_GET(mk9_touch_controls)) != "on") return;
+#endif
+  renut::gpu::overlay::SetFingerHandler(&OnFinger);
+  SDL_AddEventWatch(WatchPads, nullptr);
+  renut::gpu::overlay::AddDialog(&g_dialog);
+  REXLOG_INFO("[touch] on-screen controls ready ({})", std::string(REXCVAR_GET(mk9_touch_controls)));
+}
+
+}  // namespace mk9::touch

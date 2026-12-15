@@ -53,6 +53,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <toml++/toml.hpp>
 
@@ -199,6 +200,13 @@ class Disc {
                         FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file_ == INVALID_HANDLE_VALUE) {
 #else
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-15): Android's file picker hands out content:// URIs, not paths: the system opens the file
+    // and gives the descriptor (sdk/src/core/filesystem_android.cpp).
+    if (rex::filesystem::IsAndroidContentUri(path.string())) {
+      fd_ = rex::filesystem::OpenAndroidContentFileDescriptor(path.string(), "r");
+    } else
+#endif
     fd_ = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd_ >= 0) posix_fadvise(fd_, 0, 0, POSIX_FADV_SEQUENTIAL);
     if (fd_ < 0) {

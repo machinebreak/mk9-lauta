@@ -513,6 +513,11 @@ std::atomic<bool> g_build_pending{false};
 std::atomic<bool> g_stop{true};
 std::thread g_pump;
 SDL_EventFilter g_previous_filter = nullptr;
+// mk9-lauta (2026-12-15, Android): the on-screen controls' finger handler (SetFingerHandler) and the one finger that is
+// the overlay's mouse (SDL's touch-to-mouse is off where a handler is set: the controls' fingers must not click).
+std::atomic<FingerHandler> g_finger_handler{nullptr};
+SDL_FingerID g_mouse_finger = 0;
+bool g_mouse_finger_down = false;
 void *g_previous_userdata = nullptr;
 std::atomic<SDL_WindowID> g_window_id{0};   // the game's window (0: not known yet, every window's events taken)
 std::atomic<SDL_Window *> g_sdl_window{nullptr};
@@ -593,6 +598,42 @@ bool SDLCALL OverlayEventFilter(void *, SDL_Event *event) {
   bool keep = true;
   const bool typing = g_wants_keyboard.load(std::memory_order_relaxed);
   switch (event->type) {
+  case SDL_EVENT_FINGER_DOWN:
+  case SDL_EVENT_FINGER_MOTION:
+  case SDL_EVENT_FINGER_UP:
+  case SDL_EVENT_FINGER_CANCELED:
+    if (const FingerHandler handler = g_finger_handler.load(std::memory_order_acquire)) {
+      if (handler(*event)) {
+        keep = false;  // an on-screen control's finger
+        break;
+      }
+      // the overlay's mouse: the first finger that no control took (window points, as the mouse's events)
+      int w = 0, h = 0;
+      SDL_Window *window = SDL_GetWindowFromID(event->tfinger.windowID);
+      if (!window || !SDL_GetWindowSize(window, &w, &h))
+        break;
+      const SDL_FingerID id = event->tfinger.fingerID;
+      if (event->type == SDL_EVENT_FINGER_DOWN && !g_mouse_finger_down) {
+        g_mouse_finger = id;
+        g_mouse_finger_down = true;
+      } else if (!g_mouse_finger_down || id != g_mouse_finger) {
+        break;
+      }
+      InputEvent move;
+      move.type = SDL_EVENT_MOUSE_MOTION;
+      move.x = event->tfinger.x * float(w);
+      move.y = event->tfinger.y * float(h);
+      Queue(std::move(move));
+      if (event->type != SDL_EVENT_FINGER_MOTION) {
+        InputEvent button;
+        button.type = event->type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        button.button = SDL_BUTTON_LEFT;
+        Queue(std::move(button));
+        if (event->type != SDL_EVENT_FINGER_DOWN)
+          g_mouse_finger_down = false;
+      }
+    }
+    break;
   case SDL_EVENT_MOUSE_MOTION:
     if (OurWindow(event->motion.windowID)) {
       InputEvent e;
@@ -1092,6 +1133,16 @@ void Stop() {
   void *userdata = nullptr;
   if (SDL_GetEventFilter(&filter, &userdata) && filter == OverlayEventFilter)
     SDL_SetEventFilter(g_previous_filter, g_previous_userdata);
+#endif
+}
+
+void SetFingerHandler(FingerHandler handler) {
+#if defined(__linux__) && !defined(__SWITCH__)
+  // the fingers are the handler's and the overlay's own mouse from now: SDL's touch-to-mouse would click under them
+  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, handler ? "0" : "1");
+  g_finger_handler.store(handler, std::memory_order_release);
+#else
+  (void)handler;  // Windows: the window procedure has no fingers to share (touch on a PC is its mouse)
 #endif
 }
 

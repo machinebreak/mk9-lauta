@@ -116,7 +116,13 @@ VideoState &StateSlow() {
 
 namespace {
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-15): Android's surfaces offer R8G8B8A8 (and not the desktop's B8G8R8A8): plume takes the format
+// as asked, so the present pipeline draws in the one the phone has (present.cpp's kCaptureFormat follows it).
+constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+#else
 constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_UNORM;
+#endif
 
 bool BuildUtilityLayout(VideoState &s) {
   plume::RenderDescriptorSetBuilder textures;

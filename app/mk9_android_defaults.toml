@@ -1,0 +1,16 @@
+# MK9 by Lauta, Android build: compiled in after app/mk9_pc_defaults.toml (src/mk9_app.h BuiltInConfig). An APK has
+# no mk9.toml template beside it, so the players' template's settings (app/mk9.toml) are here; the player's own
+# mk9.toml in the app's folder (Android/data/<package>/files) still overrides any of them, as on PC (F2 writes there).
+
+# --- The template's settings (app/mk9.toml) ---------------------------------------------------------------------------
+gpu_plugin = "xenos"
+sa2_renderer = "renut"
+renut_resolution = "720p"
+log_level = "info"
+audio_mute = false
+window_start_minimized = false
+
+# --- A phone's screen: the whole of it -------------------------------------------------------------------------------
+fullscreen = true
+# Raising the window is a desktop thing (SDL on Android has one window, always in front).
+window_raise_at_start = false

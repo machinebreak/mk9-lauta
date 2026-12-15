@@ -285,7 +285,13 @@ struct FrameCapture {
 FrameCapture g_capture;
 
 // The present pipeline's format (kSwapChainFormat in video.cpp).
+#if defined(__ANDROID__)
+constexpr plume::RenderFormat kCaptureFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+constexpr bool kCaptureRgba = true;  // the readback's bytes are R G B A
+#else
 constexpr plume::RenderFormat kCaptureFormat = plume::RenderFormat::B8G8R8A8_UNORM;
+constexpr bool kCaptureRgba = false;
+#endif
 
 bool CaptureFrameLocked(VideoState &s, const PresentImage &image, rex::ui::RawImage &out) {
   const uint32_t w = image.source_width ? image.source_width : image.width;
@@ -317,7 +323,7 @@ bool CaptureFrameLocked(VideoState &s, const PresentImage &image, rex::ui::RawIm
   }
   plume::RenderCommandList *cmd = s.command_list;
   bool raw = false;
-  bool raw_rgba = false;  // the frame texture's bytes are R G B A (else B G R A, as the scan-out's readback)
+  bool raw_rgba = kCaptureRgba;  // the frame texture's bytes are R G B A (else B G R A, as the scan-out's readback)
 #if defined(PLUME_DEKO3D)
   if (REXCVAR_GET(banjo_renut_capture_raw) && IsDeko3D()) {
     const auto *t = static_cast<const plume::Deko3DTexture *>(image.texture);

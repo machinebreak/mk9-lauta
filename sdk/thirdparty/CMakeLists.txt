@@ -257,8 +257,15 @@ endif()
 #=============================================================================
 if(NOT REXGLUE_PLATFORM_SWITCH)  # libnx backends replace SDL3 on Switch
 set(SDL_INSTALL ON CACHE BOOL "" FORCE)
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
+if(ANDROID)
+    # mk9-lauta (2026-12-15): Android loads libSDL3.so itself (SDLActivity), and both librexruntime.so and libmain.so
+    # use SDL: one shared copy, so its state (the window, the JNI hooks) is not split between two static copies.
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+else()
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+endif()
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
 
@@ -287,13 +294,24 @@ if(UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
 else()
     set(SDL_RENDER OFF CACHE BOOL "" FORCE)
 endif()
-set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
-set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
-set(SDL_POWER OFF CACHE BOOL "" FORCE)
-set(SDL_FILESYSTEM OFF CACHE BOOL "" FORCE)
+if(ANDROID)
+    # mk9-lauta (2026-12-15): Android. SDL's Java side (SDLActivity, SDLControllerManager) calls into these
+    # subsystems, and the port uses them: controllers' rumble (haptic), the battery for the performance overlay
+    # (power), links to Discord/Ko-fi (misc: SDL_OpenURL), the app's folders (filesystem).
+    set(SDL_HAPTIC ON CACHE BOOL "" FORCE)
+    set(SDL_SENSOR ON CACHE BOOL "" FORCE)
+    set(SDL_POWER ON CACHE BOOL "" FORCE)
+    set(SDL_FILESYSTEM ON CACHE BOOL "" FORCE)
+    set(SDL_MISC ON CACHE BOOL "" FORCE)
+else()
+    set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+    set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+    set(SDL_POWER OFF CACHE BOOL "" FORCE)
+    set(SDL_FILESYSTEM OFF CACHE BOOL "" FORCE)
+    set(SDL_MISC OFF CACHE BOOL "" FORCE)
+endif()
 set(SDL_LOCALE ON CACHE BOOL "" FORCE)
 set(SDL_FILE OFF CACHE BOOL "" FORCE)
-set(SDL_MISC OFF CACHE BOOL "" FORCE)
 set(SDL_DIALOG ON CACHE BOOL "" FORCE)
 set(SDL_TRAY OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
@@ -309,7 +327,7 @@ set(SDL_DUMMYVIDEO OFF CACHE BOOL "" FORCE)
 
 # Linux video and audio backends. Both video drivers are always built so the
 # one in use stays a runtime choice.
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     set(SDL_X11               ON  CACHE BOOL "" FORCE)
     set(SDL_WAYLAND           ON  CACHE BOOL "" FORCE)
     set(SDL_ALSA              ON  CACHE BOOL "" FORCE)

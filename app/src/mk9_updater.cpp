@@ -56,9 +56,12 @@ extern char** environ;
 #include "online/netplay.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 
+#if defined(_WIN32)
+// (Windows only: lld, the Android NDK's linker, honours these on ELF too and fails without the libraries)
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "shell32.lib")
+#endif
 
 REXCVAR_DEFINE_BOOL(mk9_update_check, true, "MK9",
                     "At start, ask GitHub whether there is a newer release of mk9-lauta (the banner over the game)");

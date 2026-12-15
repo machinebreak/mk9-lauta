@@ -91,7 +91,6 @@ elseif(UNIX)
         dynlib_posix.cpp
         exception_handler_posix.cpp
         filesystem_posix.cpp
-        fiber_posix.cpp
         mapped_memory_posix.cpp
         math_gcc.cpp
         memory_posix.cpp
@@ -102,6 +101,18 @@ elseif(UNIX)
         system_posix.cpp
         threading_posix.cpp
     )
+    if(ANDROID)
+        # mk9-lauta (2026-12-15): bionic has no getcontext/makecontext/swapcontext: the Switch build's hand-written
+        # context switch (aarch64, and an x86_64 one for the emulator), plus the Android pieces Xenia's posix layer
+        # expects (main_android.h: API level, start-up; content:// file descriptors).
+        target_sources(rexcore PRIVATE
+            fiber_switch.cpp
+            main_android.cpp
+            filesystem_android.cpp
+        )
+    else()
+        target_sources(rexcore PRIVATE fiber_posix.cpp)
+    endif()
 endif()
 
 # Xenos data-format layer (stateless; headers under include/rex/graphics/).
@@ -128,6 +139,10 @@ target_include_directories(rexcore PRIVATE
 
 if(APPLE)
     target_link_libraries(rexcore PRIVATE pthread)
+elseif(ANDROID)
+    # mk9-lauta (2026-12-15): bionic has pthreads and the clocks inside libc. SDL's headers for the JNI helpers
+    # (filesystem_android.cpp: SDL_GetAndroidJNIEnv, SDL_GetAndroidActivity).
+    target_link_libraries(rexcore PRIVATE dl android log SDL3::Headers)
 elseif(UNIX)
     target_link_libraries(rexcore PRIVATE pthread rt dl)
 endif()

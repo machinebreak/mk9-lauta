@@ -21,6 +21,7 @@
 #include <plume_render_interface.h>
 
 struct ImFont;
+union SDL_Event;
 
 namespace renut::gpu::overlay {
 
@@ -84,5 +85,10 @@ void CloseNow();
 bool FramePointToOutput(float u, float v, float *x, float *y);
 // The frame's height in the window's pixels (the scale of what is drawn over it); 0 before the first present.
 float FrameHeightInOutput();
+// mk9-lauta (2026-12-15, Android): the fingers' events go to this handler first (the event filter's thread, the UI
+// thread): true takes the finger (an on-screen control, mk9_touch.cpp); its events then go to no one else. A finger
+// the handler leaves is the overlay's mouse (its windows are touched as clicked): SDL's own touch-to-mouse is off there.
+using FingerHandler = bool (*)(const SDL_Event &event);
+void SetFingerHandler(FingerHandler handler);
 
 } // namespace renut::gpu::overlay

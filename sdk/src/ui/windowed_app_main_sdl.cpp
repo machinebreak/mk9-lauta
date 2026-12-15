@@ -34,6 +34,15 @@
 #include <shellapi.h>
 #endif
 
+#if REX_PLATFORM_ANDROID
+// mk9-lauta (2026-12-15): on Android the app is a shared library: SDL's Java activity (SDLActivity) loads it and
+// calls SDL_main on its own thread. SDL_main.h turns the main() below into that exported SDL_main.
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_main.h>
+
+#include <rex/main_android.h>
+#endif
+
 namespace {
 
 int RunWindowedApp(int argc, char** argv) {
@@ -127,6 +136,13 @@ int WINAPI wWinMain(HINSTANCE hinstance, HINSTANCE hinstance_prev, LPWSTR comman
 #else
 
 int main(int argc, char* argv[]) {
+#if REX_PLATFORM_ANDROID
+  // Before anything touches memory or threads: the posix layer's Android functions (ASharedMemory_create, ...).
+  rex::InitializeAndroidApp();
+  // A game in landscape, either way round, whatever size its windows ask for (a full-screen window takes the
+  // display's own, portrait, size, and SDL would turn the activity to match it).
+  SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
   return RunWindowedApp(argc, argv);
 }
 

@@ -1,0 +1,9 @@
+# Gradle's own folders and the build output (the APKs, the native libraries copied in by tools\android\build_apk.ps1)
+.gradle/
+build/
+app/build/
+local.properties
+# signing keys never go in the repository (docs/android/plan.md)
+*.jks
+*.keystore
+keystore.properties

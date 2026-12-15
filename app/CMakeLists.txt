@@ -91,6 +91,8 @@ set(MK9_SOURCES
     src/first_run_ui.cpp
     # The release's logo and Lauta's networks: the welcome, F2, the main menu's corner (mk9_brand.h).
     src/mk9_brand.cpp
+    # mk9-lauta (2026-12-15): the on-screen touch controls (Android; a PC with mk9_touch_controls = on)
+    src/mk9_touch.cpp
     src/mk9_input_display.cpp
     # mk9-lauta (2026-11-17): frame data in Practice: each attack's startup and advantage (mk9_frame_data.h).
     src/mk9_frame_data.cpp
@@ -177,6 +179,14 @@ endif()
 
 if(WIN32)
     add_executable(mk9 WIN32 ${MK9_SOURCES})
+elseif(ANDROID)
+    # mk9-lauta (2026-12-15): Android. The game is libmain.so: the app's Java activity (app/android, SDL's
+    # SDLActivity) loads it and starts it through SDL_main (docs/android/plan.md).
+    add_library(mk9 SHARED ${MK9_SOURCES})
+    set_target_properties(mk9 PROPERTIES OUTPUT_NAME main)
+    # The library's own (strong) functions bind to themselves, as an executable's do: FFmpeg's aarch64 assembly
+    # branches to its own global names with conditional branches (±1 MB), which cannot go through a PLT.
+    target_link_options(mk9 PRIVATE -Wl,-Bsymbolic-non-weak-functions)
 else()
     add_executable(mk9 ${MK9_SOURCES})
 endif()
@@ -240,9 +250,16 @@ elseif(UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
     target_compile_definitions(mk9_juice PUBLIC JUICE_STATIC PRIVATE USE_NETTLE=0 NO_SERVER)
     find_package(Threads REQUIRED)
     target_link_libraries(mk9_juice PRIVATE Threads::Threads)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(MK9_CURL REQUIRED libcurl)
-    target_include_directories(mk9 PRIVATE ${MK9_CURL_INCLUDE_DIRS})
+    if(ANDROID)
+        # mk9-lauta (2026-12-15): Android has no system libcurl: its headers from the vendored copy
+        # (thirdparty/curl, curl 8.24.0, curl licence).
+        target_include_directories(mk9 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/curl/include")
+        target_link_libraries(mk9 PRIVATE android log)
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(MK9_CURL REQUIRED libcurl)
+        target_include_directories(mk9 PRIVATE ${MK9_CURL_INCLUDE_DIRS})
+    endif()
     target_sources(mk9 PRIVATE src/online/curl_http.cpp src/mk9_sha256.c src/mk9_small_window_linux.cpp)
     # the first start's installer's window (src/mk9_installer.cpp): Dear ImGui's SDL 3 backends (the SDK's copy of
     # them, 1.92.5 as Renut's ImGui), hidden as Renut's ImGui is (renut_engine/gpu/gpu.cmake)
@@ -337,6 +354,13 @@ if(NOT REXGLUE_PLATFORM_SWITCH)  # the Switch writes its mk9.toml itself (Defaul
     # developer screens off), applied before mk9.toml (src/mk9_app.h BuiltInConfig); no player file is written (the
     # template above is copied).
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_pc_defaults.toml" MK9_BUILTIN_CONFIG)
+    if(ANDROID)
+        # mk9-lauta (2026-12-15): Android's own defaults after the PC's (no mk9.toml template beside an APK)
+        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_android_defaults.toml" MK9_ANDROID_DEFAULTS)
+        string(APPEND MK9_BUILTIN_CONFIG "\n${MK9_ANDROID_DEFAULTS}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                     "${CMAKE_CURRENT_SOURCE_DIR}/mk9_android_defaults.toml")
+    endif()
     set(MK9_PLAYER_CONFIG "")
     # the game files' sizes, checked at every start (src/mk9_file_check.cpp)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_game_files.txt" MK9_GAME_FILES)

@@ -116,8 +116,9 @@ using XSystemClock = detail::NtSystemClock<detail::Domain::Guest>;
 
 namespace std::chrono {
 
-#ifdef __APPLE__
-// Apple libc++ does not expose clock_time_conversion or clock_cast.
+#if defined(__APPLE__) || defined(__ANDROID__)
+// libc++ (Apple's and the Android NDK's) does not expose clock_time_conversion or clock_cast. mk9-lauta (2026-12-15):
+// Android too; Windows' and Linux's standard libraries keep their own.
 template <class, class>
 struct clock_time_conversion {};
 

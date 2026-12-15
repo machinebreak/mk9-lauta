@@ -2,6 +2,8 @@
 
 #include "mk9_platform.h"
 
+#include <rex/filesystem.h>
+
 #include <cstdlib>
 #include <system_error>
 
@@ -105,6 +107,12 @@ std::filesystem::path LaunchPath() { return ExePath(); }
 
 #else  // Linux
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-15): Android's /proc/self/exe is the system's app_process. The app's folder stands in for the
+// executable's (rex::filesystem::GetExecutablePath: Android/data/<package>/files/mk9), asked for when first needed:
+// SDL's JNI is not ready yet while the library loads (no static evaluation as below).
+std::filesystem::path ExePath() { return rex::filesystem::GetExecutablePath(); }
+#else
 // Read once (at the latest before main, below): /proc/self/exe follows the running file, which the updater renames to
 // mk9.old before the game starts again; the new program would not be found by it then.
 std::filesystem::path ExePath() {
@@ -116,6 +124,7 @@ std::filesystem::path ExePath() {
   return path;
 }
 const bool kExePathRead = !ExePath().empty();
+#endif
 
 std::FILE* OpenFile(const std::filesystem::path& path, const char* mode) { return std::fopen(path.c_str(), mode); }
 

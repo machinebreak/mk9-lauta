@@ -81,6 +81,11 @@ elseif(WIN32)
     set(REXUI_PLATFORM_SOURCES
         surface_win.cpp
     )
+elseif(ANDROID)
+    # mk9-lauta (2026-12-15): the activity's ANativeWindow (surface_android.h).
+    set(REXUI_PLATFORM_SOURCES
+        surface_android.cpp
+    )
 elseif(APPLE)
     set(REXUI_PLATFORM_SOURCES
         surface_mac.cpp
@@ -161,7 +166,10 @@ if(REXGLUE_USE_VULKAN)
 endif()
 
 # Platform-specific dependencies
-if(UNIX AND NOT APPLE)
+if(ANDROID)
+    # mk9-lauta (2026-12-15): Android draws into SDL's ANativeWindow (VK_KHR_android_surface): no X11 nor Wayland.
+    target_link_libraries(rexui PUBLIC android log)
+elseif(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(X11_XCB REQUIRED x11-xcb)
     # Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every

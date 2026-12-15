@@ -68,7 +68,7 @@ void Report() {
   static const uint64_t hitch_us = uint64_t(REXCVAR_GET(mk9_hitch_log_ms)) * 1000;
   // usf4-nx (0.7.4): game frames over 30 ms are stack-sampling windows too (profiling builds).
   if (dt > 30000) {
-#if defined(__aarch64__)
+#if defined(__SWITCH__)  // mk9-lauta (2026-12-15): not Android: user code may not read CNTPCT_EL0 there (SIGILL)
     uint64_t end = 0;
     asm volatile("mrs %0, cntpct_el0" : "=r"(end));  // libnx's armGetSystemTick, 19.2 MHz
     const uint64_t length = dt * 192 / 10;

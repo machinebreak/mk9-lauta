@@ -1,0 +1,62 @@
+# Builds MK9 by Lauta's Android APK (docs/android/plan.md): the native libraries with CMake (presets android-arm64 /
+# android-x86_64 of app/CMakePresets.json), then the APK with Gradle (app/android), which only packages them.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1                 # arm64, debug APK
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1 -Abi x86_64     # the emulator
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1 -NoNative       # repackage only
+#
+# The APK: app\android\app\build\outputs\apk\<debug|release>\. Debug builds are signed with the SDK's debug key; the
+# release key is kept outside the repository (never committed).
+param(
+    [ValidateSet('arm64-v8a', 'x86_64')][string[]]$Abi = @('arm64-v8a'),
+    [switch]$Release,
+    [switch]$NoNative,
+    [int]$Jobs = 8
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'env.ps1')
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location $root
+
+$targets = @{
+    'arm64-v8a' = @{ Preset = 'android-arm64'; Triple = 'aarch64-linux-android'; Sdk = 'android-arm64' }
+    'x86_64'    = @{ Preset = 'android-x86_64'; Triple = 'x86_64-linux-android'; Sdk = 'android-x86_64' }
+}
+$jni = Join-Path $root 'app\android\app\build\jniLibs'
+foreach ($a in $Abi) {
+    $t = $targets[$a]
+    $out = Join-Path $root "out\$($t.Preset)"
+    if (-not $NoNative) {
+        if (-not (Test-Path (Join-Path $out 'build.ninja'))) {
+            & cmake --preset $t.Preset -S app -Wno-dev
+            if ($LASTEXITCODE -ne 0) { throw "cmake configure ($($t.Preset)) failed" }
+        }
+        & cmake --build $out -j $Jobs
+        if ($LASTEXITCODE -ne 0) { throw "native build ($($t.Preset)) failed" }
+    }
+    $dst = Join-Path $jni $a
+    if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
+    New-Item -ItemType Directory -Force $dst | Out-Null
+    $sdkOut = Join-Path $root "sdk\out\$($t.Sdk)"
+    $libs = @(
+        (Join-Path $out 'libmain.so'),
+        (Join-Path $sdkOut 'librexruntimerd.so'),
+        (Join-Path $sdkOut 'librexgpu-xenosrd.so'),
+        (Join-Path $env:ANDROID_NDK "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\$($t.Triple)\libc++_shared.so")
+    )
+    # SDL3's shared library (libSDL3rd.so in RelWithDebInfo builds: the SDK's library suffix applies to it too)
+    $libs += (Join-Path $sdkOut 'libSDL3rd.so')
+    foreach ($lib in $libs) {
+        if (-not $lib -or -not (Test-Path $lib)) { throw "missing native library: $lib" }
+        Copy-Item $lib $dst
+    }
+    "{0}: {1}" -f $a, ((Get-ChildItem $dst | ForEach-Object { '{0} ({1:n1} MB)' -f $_.Name, ($_.Length / 1MB) }) -join ', ')
+}
+
+Set-Location (Join-Path $root 'app\android')
+$task = if ($Release) { 'assembleRelease' } else { 'assembleDebug' }
+& .\gradlew.bat $task "-Pmk9.abis=$($Abi -join ',')" --no-daemon --console=plain
+if ($LASTEXITCODE -ne 0) { throw "gradle $task failed" }
+Get-ChildItem (Join-Path $root 'app\android\app\build\outputs\apk') -Recurse -Filter '*.apk' |
+    ForEach-Object { '{0} ({1:n1} MB)' -f $_.FullName, ($_.Length / 1MB) }

@@ -2594,7 +2594,7 @@ const std::array<std::pair<const uint32_t*, size_t>, 9> codes_conversion{{
         // the game thread prepares the frame ahead of the ring. Ticks at 19.2 MHz.
         if (ms > 30.0) {
           uint64_t end = 0;
-#if defined(__aarch64__)
+#if defined(__SWITCH__)  // mk9-lauta (2026-12-15): not Android (SIGILL there)
           asm volatile("mrs %0, cntpct_el0" : "=r"(end));  // libnx's armGetSystemTick
 #endif
           const uint64_t long_value = uint64_t((ms + 33.3) * 19200.0);

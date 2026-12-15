@@ -386,6 +386,9 @@ function(renut_gpu_setup TARGET)
 
     if(WIN32)
         target_link_libraries(${TARGET} PRIVATE d3d12 dxgi)
+    elseif(ANDROID)
+        # mk9-lauta (2026-12-15): plume's Android surface is SDL's ANativeWindow; volk loads libvulkan itself.
+        target_link_libraries(${TARGET} PRIVATE android)
     elseif(NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
         # plume's Linux Vulkan surface is Xlib; volk loads libvulkan itself.
         find_package(X11 REQUIRED)

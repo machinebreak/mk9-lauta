@@ -1,0 +1,4 @@
+// MK9 by Lauta for Android (docs/android/plan.md). The native libraries are built by CMake (tools\android\build_apk.ps1
+// runs it and copies them to app/build/jniLibs); Gradle only packages the APK.
+rootProject.name = 'mk9-lauta'
+include ':app'

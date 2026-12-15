@@ -43,6 +43,7 @@
 #include <fmt/format.h>
 
 #include "mk9_controls.h"
+#include "mk9_touch.h"
 #include "online/fight_state.h"
 #include "online/netplay.h"
 #include "online/snapshot.h"
@@ -643,6 +644,8 @@ std::unique_ptr<rex::system::IInputSystem> CreateInputSystem(bool tool_mode) {
   // mk9-nx (2026-11-08): the keyboard on the player the options say (mk9_controls.h)
   input->SetDeviceAssignment(mk9::controls::CreateAssignment());
   if (!tool_mode) {
+    // mk9-lauta (2026-12-15): the on-screen touch controls' pad, "Touch", on player 1 (mk9_touch.h)
+    if (auto touch = mk9::touch::CreateDriver()) input->AddDriver(std::move(touch));
     auto events = LoadScript();
     if (!events.empty() || chaos::Seed()) {
       int pads = 1;

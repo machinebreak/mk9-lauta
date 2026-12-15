@@ -258,7 +258,7 @@ bool WriteHangDump(std::string* path) {
 #if defined(__linux__)
 
 #include <dlfcn.h>
-#include <execinfo.h>
+#include "mk9_backtrace.h"  // execinfo.h, or its Android stand-in
 #include <fcntl.h>
 #include <signal.h>
 #include <ucontext.h>

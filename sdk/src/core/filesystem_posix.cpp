@@ -9,6 +9,8 @@
  * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for ReXGlue runtime (POSIX + macOS)
  */
 
+#include <rex/platform.h>
+
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +26,9 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#endif
+#if REX_PLATFORM_ANDROID
+#include <SDL3/SDL_system.h>
 #endif
 
 #include <rex/assert.h>
@@ -137,6 +142,18 @@ std::filesystem::path GetExecutablePath() {
   }
 #endif
   return {};
+#elif REX_PLATFORM_ANDROID
+  // mk9-lauta (2026-12-15): Android's /proc/self/exe is the system's app_process, and the app's libraries sit in a
+  // read-only folder. The app's own folder on the shared storage takes the executable folder's place (settings, logs,
+  // caches, the game's data: Android/data/<package>/files, reachable over USB), with a "mk9" executable name in it.
+  static const std::filesystem::path path = [] {
+    const char* dir = SDL_GetAndroidExternalStoragePath();
+    if (!dir || !*dir) {
+      dir = SDL_GetAndroidInternalStoragePath();
+    }
+    return std::filesystem::path(dir && *dir ? dir : "/data/local/tmp") / "mk9";
+  }();
+  return path;
 #else
   char buff[FILENAME_MAX] = "";
   readlink("/proc/self/exe", buff, FILENAME_MAX);
@@ -157,6 +174,9 @@ std::filesystem::path GetUserFolder() {
   // to the NRO, as in the portable PC version.
   auto exe_dir = GetExecutableFolder();
   return exe_dir.empty() ? std::filesystem::path("/switch") : exe_dir;
+#elif REX_PLATFORM_ANDROID
+  // No HOME nor passwd entry worth using in an app process: the data goes next to the settings (GetExecutablePath).
+  return GetExecutableFolder();
 #else
   // get preferred data home
   if (auto xdg = rex::platform::env::get("XDG_DATA_HOME")) {

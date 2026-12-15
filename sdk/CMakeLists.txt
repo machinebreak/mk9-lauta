@@ -126,7 +126,9 @@ endfunction()
 
 if(NOT WIN32)
     # Use appropriate code model based on architecture
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND NOT APPLE)
+    # mk9-lauta (2026-12-15): not on Android x86_64 (the emulator): Android's loader rejects a library whose
+    # unmerged .ltext.* sections pass 65535 (extended section numbering), and ~300 MB of code fits the small model.
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND NOT APPLE AND NOT ANDROID)
         # Large code model on Linux x86_64 for linking with very large recompiled executables (35MB+).
         # macOS uses small: the ld64 linker on macOS 15+ rejects text relocations produced
         # by -mcmodel=large, and macOS maps binaries in the low address space so ±2GB is sufficient.
@@ -176,6 +178,18 @@ elseif(WIN32)
         message(FATAL_ERROR "Unsupported Windows architecture: ${REX_TARGET_PROCESSOR}")
     endif()
     add_compile_definitions(REX_PLATFORM_WINDOWS=1)
+elseif(ANDROID)
+    # mk9-lauta (2026-12-15): Android (the NDK's toolchain file). Bionic on the Linux kernel: rex/platform.h turns on
+    # REX_PLATFORM_ANDROID and REX_PLATFORM_LINUX from __ANDROID__, so the _posix layer applies with its Android
+    # branches. x86_64 is for the emulator only.
+    if(REX_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")
+        set(REX_PLATFORM "android-arm64")
+    elseif(REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
+        set(REX_PLATFORM "android-x86_64")
+    else()
+        message(FATAL_ERROR "Unsupported Android ABI: ${REX_TARGET_PROCESSOR} (arm64-v8a or x86_64)")
+    endif()
+    add_compile_definitions(REX_PLATFORM_LINUX=1)
 elseif(UNIX AND NOT APPLE)
     if(REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
         set(REX_PLATFORM "linux-amd64")
@@ -291,9 +305,9 @@ add_subdirectory(src/audio)
 add_subdirectory(src/graphics)
 add_subdirectory(src/system)
 add_subdirectory(src/kernel)
-if(NOT REXGLUE_PLATFORM_SWITCH)
-    # Host tools. Code generation runs on the PC; a Switch build compiles its
-    # output.
+if(NOT REXGLUE_PLATFORM_SWITCH AND NOT ANDROID)
+    # Host tools. Code generation runs on the PC; a Switch or Android build
+    # compiles its output.
     add_subdirectory(src/codegen)
     add_subdirectory(src/rexglue)
 endif()

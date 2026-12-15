@@ -14,9 +14,16 @@
 #include <rex/platform.h>
 #include <cstddef>
 
-// Switch goes before Linux on purpose: platform.h turns on both, and
-// Horizon has no <ucontext.h>.
-#if REX_PLATFORM_SWITCH
+// The hand-written context switch (fiber_switch.cpp): Horizon has no <ucontext.h>, and Android's bionic declares
+// ucontext_t but has no getcontext/makecontext/swapcontext (mk9-lauta, 2026-12-15).
+#if REX_PLATFORM_SWITCH || (REX_PLATFORM_ANDROID && defined(__aarch64__))
+#define REX_FIBER_ASM_AARCH64 1
+#elif REX_PLATFORM_ANDROID && defined(__x86_64__)
+#define REX_FIBER_ASM_X86_64 1
+#endif
+
+// Switch and Android go before Linux on purpose: platform.h turns on both.
+#if defined(REX_FIBER_ASM_AARCH64) || defined(REX_FIBER_ASM_X86_64)
 #include <cstdint>
 #include <vector>
 #elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
@@ -30,8 +37,8 @@
 #include <vector>
 #endif
 
-#if REX_PLATFORM_SWITCH
-/// First C++ code that runs on a new Horizon fiber. It is called by the
+#if defined(REX_FIBER_ASM_AARCH64) || defined(REX_FIBER_ASM_X86_64)
+/// First C++ code that runs on a new fiber (Horizon, Android). It is called by the
 /// assembly trampoline in fiber_switch.cpp, and never returns.
 extern "C" [[noreturn]] void rex_fiber_trampoline(void);
 #endif
@@ -67,8 +74,9 @@ struct Fiber {
 #if REX_PLATFORM_WIN32
   void* handle_ = nullptr;
   bool is_thread_fiber_ = false;
-#elif REX_PLATFORM_SWITCH
+#elif defined(REX_FIBER_ASM_AARCH64) || defined(REX_FIBER_ASM_X86_64)
  public:
+#if defined(REX_FIBER_ASM_AARCH64)
   /// Registers AAPCS64 requires the callee to preserve. They are all that needs saving in a
   /// cooperative context switch: the compiler has already saved the volatile ones before calling
   /// SwitchTo.
@@ -82,6 +90,18 @@ struct Fiber {
     uint64_t sp;
     uint64_t d8, d9, d10, d11, d12, d13, d14, d15;  // only the low 64 bits
   };
+#else
+  /// System V x86-64: the registers the callee preserves, where to resume, and the two floating-point
+  /// control words (also callee-saved in that ABI). Same rules as the aarch64 one above.
+  struct Context {
+    uint64_t rbx, rbp, r12, r13, r14, r15;
+    uint64_t rsp;  // the stack pointer after the return
+    uint64_t rip;  // where to resume
+    uint32_t mxcsr;
+    uint16_t x87_cw;
+    uint16_t pad;
+  };
+#endif
 
  private:
   Context context_{};

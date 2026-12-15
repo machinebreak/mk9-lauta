@@ -14,7 +14,7 @@
 #include <cstring>
 #include <utility>
 
-#if REX_PLATFORM_MAC
+#if REX_PLATFORM_MAC || defined(__ANDROID__)
 #include <sys/mman.h>
 #endif
 
@@ -200,6 +200,53 @@ bool Memory::Initialize() {
   }
   g_hot_read_memory = this;
   g_rex_hot_read_hook = UnwatchHotReadPage;
+#elif REX_PLATFORM_ANDROID
+  // mk9-lauta (2026-12-15): Android. MapViews maps with MAP_FIXED, which silently replaces whatever is there, and an
+  // app process has the runtime's, the allocator's and the GPU driver's mappings anywhere. So the whole range is
+  // reserved first without replacing anything (MAP_FIXED_NOREPLACE; on a kernel older than 4.17 the flag is only a
+  // hint, hence the address check), and the views go into that reservation, which is ours.
+  mapping_base_ = 0;
+  {
+    // The views' whole span (map_info, below): the 4 GB of virtual views and the 512 MB physical one after them.
+    const size_t total_size = static_cast<size_t>(0x120000000ull);
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+    // 39-bit address spaces (most phones) end at 1 << 39.
+    for (size_t n = 32; n < 39 && !mapping_base_; n++) {
+      void* hint = reinterpret_cast<void*>(1ull << n);
+      void* reserved = mmap(hint, total_size, PROT_NONE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+      if (reserved == MAP_FAILED) {
+        continue;
+      }
+      if (reserved != hint) {
+        munmap(reserved, total_size);
+        continue;
+      }
+      if (!MapViews(static_cast<uint8_t*>(reserved))) {
+        mapping_base_ = static_cast<uint8_t*>(reserved);
+      } else {
+        munmap(reserved, total_size);
+      }
+    }
+    if (!mapping_base_) {
+      // Anywhere the kernel likes (the layout of the views inside stays the same).
+      void* reserved = mmap(nullptr, total_size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+      if (reserved != MAP_FAILED) {
+        if (!MapViews(static_cast<uint8_t*>(reserved))) {
+          mapping_base_ = static_cast<uint8_t*>(reserved);
+        } else {
+          munmap(reserved, total_size);
+        }
+      }
+    }
+  }
+  if (!mapping_base_) {
+    REXSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
+    assert_always();
+    return false;
+  }
 #else
   // Attempt to create our views. This may fail at the first address
   // we pick, so try a few times.

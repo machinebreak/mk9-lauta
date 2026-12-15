@@ -59,6 +59,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "mk9_touch.h"
 #include "mk9_select_preview.h"
 #include "online/fight_state.h"
 #include "online/guest_memory.h"
@@ -731,6 +732,7 @@ REX_HOOK_RAW(sub_829D5230) {
   mk9::profile::OnFrame(base);             // once at the main menu: the profile's saves loaded (mk9_profile_prompt.h)
   mk9::overlay_input::OnFrame();  // the controllers for the overlay's windows (and the combos' frames kept from the game)
   mk9::brand::Install();         // once: the main menu's corner (mk9_brand.h), under the windows
+  mk9::touch::Install();         // once: the on-screen touch controls (mk9_touch.h), under the windows
   mk9::first_run_ui::Install();  // once: the first start's steps (before the online window, which waits for them)
   mk9::online_ui::Install();   // once: the online screens (F1)
   mk9::options_ui::Install();  // and the options (F2)
