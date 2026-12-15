@@ -56,8 +56,25 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
   SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
   float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
   if (!(scale >= 1.0f)) scale = 1.0f;
-  SDL_Window* window = SDL_CreateWindow(title, int(float(width) * scale), int(float(height) * scale), 0);
-  SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
+#if defined(__ANDROID__)
+  const SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL;  // for the OpenGL ES renderer (make_renderer below)
+#else
+  const SDL_WindowFlags window_flags = 0;
+#endif
+  SDL_Window* window =
+      SDL_CreateWindow(title, int(float(width) * scale), int(float(height) * scale), window_flags);
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-15): SDL's OpenGL ES renderer on Android: its Vulkan one crashes when the app comes back from
+  // the background (VULKAN_HandleDeviceLost on the window's RESTORED: VULKAN_DestroyAll frees upload buffers it no longer
+  // has), which the installer's file picker always does
+  auto make_renderer = [](SDL_Window* w) {
+    SDL_Renderer* r = SDL_CreateRenderer(w, "opengles2");
+    return r ? r : SDL_CreateRenderer(w, nullptr);
+  };
+#else
+  auto make_renderer = [](SDL_Window* w) { return SDL_CreateRenderer(w, nullptr); };
+#endif
+  SDL_Renderer* renderer = window ? make_renderer(window) : nullptr;
   auto restore_hint = [&] {
     if (previous_quit_hint.empty()) {
       SDL_ResetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE);
@@ -103,6 +120,15 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
   const SDL_WindowID id = SDL_GetWindowID(window);
   std::vector<SDL_Event> others;  // the SDK's own events (its wakeups): put back for its loop afterwards
   bool open = true;
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-15): Android takes the window's surface away while another app or the file picker is in front
+  // (the installer's "Choose the ISO" puts the picker there): nothing is drawn without one (SDL's present on the gone
+  // surface crashed), and the renderer is made again on the new surface when the game comes back.
+  auto native_window = [&] {
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+  };
+  void* surface = native_window();
+#endif
   while (open) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -119,6 +145,29 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
       }
     }
     if (!open) break;
+#if defined(__ANDROID__)
+    if (void* now = native_window(); now != surface) {
+      surface = now;
+      if (!now) {
+        REXLOG_INFO("[window] \"{}\": its surface is gone (the app is in the background)", title);
+      } else {
+        ImGui_ImplSDLRenderer3_Shutdown();
+        SDL_DestroyRenderer(renderer);
+        renderer = make_renderer(window);
+        if (!renderer) {
+          REXLOG_ERROR("[window] \"{}\": no renderer on the new surface: {}", title, SDL_GetError());
+          break;
+        }
+        SDL_SetRenderVSync(renderer, 1);
+        ImGui_ImplSDLRenderer3_Init(renderer);
+        REXLOG_INFO("[window] \"{}\": a new surface, its renderer made again", title);
+      }
+    }
+    if (!surface) {
+      SDL_Delay(16);
+      continue;
+    }
+#endif
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -137,11 +186,11 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
     if (!vsync || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) SDL_Delay(16);
   }
 
-  ImGui_ImplSDLRenderer3_Shutdown();
+  if (renderer) ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext(context);
   ImGui::SetCurrentContext(previous);
-  SDL_DestroyRenderer(renderer);
+  if (renderer) SDL_DestroyRenderer(renderer);
   SDL_DestroyWindow(window);
   g_current = nullptr;
   restore_hint();

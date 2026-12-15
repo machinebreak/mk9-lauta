@@ -318,7 +318,14 @@ set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 
 # Disable graphics APIs (unused without video) — only on non-Apple
 set(SDL_OPENGL OFF CACHE BOOL "" FORCE)
-set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+if(ANDROID)
+    # mk9-lauta (2026-12-15): Android's small windows (the installer, the Kratos download) draw with SDL's OpenGL ES
+    # renderer: its Vulkan one crashes when the app comes back from the background (the installer's file picker)
+    set(SDL_RENDER ON CACHE BOOL "" FORCE)
+    set(SDL_OPENGLES ON CACHE BOOL "" FORCE)
+else()
+    set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+endif()
 
 # Disable dummy drivers
 set(SDL_DISKAUDIO OFF CACHE BOOL "" FORCE)

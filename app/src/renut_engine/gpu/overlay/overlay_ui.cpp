@@ -530,6 +530,7 @@ struct InputEvent {
   uint32_t type = 0;
   float x = 0.0f, y = 0.0f;  // the mouse (window points), the wheel's amounts
   uint8_t button = 0;
+  bool touch = false;  // mk9-lauta (2026-12-15): a finger's (ImGui's touch screen source: its click a frame later)
   SDL_Keycode key = 0;
   SDL_Keymod mod = 0;
   std::string text;
@@ -623,11 +624,13 @@ bool SDLCALL OverlayEventFilter(void *, SDL_Event *event) {
       move.type = SDL_EVENT_MOUSE_MOTION;
       move.x = event->tfinger.x * float(w);
       move.y = event->tfinger.y * float(h);
+      move.touch = true;
       Queue(std::move(move));
       if (event->type != SDL_EVENT_FINGER_MOTION) {
         InputEvent button;
         button.type = event->type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
         button.button = SDL_BUTTON_LEFT;
+        button.touch = true;
         Queue(std::move(button));
         if (event->type != SDL_EVENT_FINGER_DOWN)
           g_mouse_finger_down = false;
@@ -725,10 +728,30 @@ void ApplyQueuedInput(ImGuiIO &io) {
     std::lock_guard lock(g_input_mutex);
     input.swap(g_input);
   }
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-15): a quick finger tap (its down and up between two frames) keeps the button down for this
+  // frame and lets it go at the next: with both at once the tabs took no click
+  {
+    bool down = false;
+    for (size_t i = 0; i < input.size(); ++i) {
+      if (input[i].type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        down = true;
+      } else if (input[i].type == SDL_EVENT_MOUSE_BUTTON_UP && down) {
+        std::lock_guard lock(g_input_mutex);
+        g_input.insert(g_input.begin(), std::make_move_iterator(input.begin() + std::ptrdiff_t(i)),
+                       std::make_move_iterator(input.end()));
+        input.resize(i);
+        break;
+      }
+    }
+  }
+#endif
   const float density = g_pixel_density.load(std::memory_order_relaxed);
   for (const InputEvent &e : input) {
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION:
+      // mk9-lauta (2026-12-15): a finger: ImGui gives the item under it a frame to be hovered before the click
+      io.AddMouseSourceEvent(e.touch ? ImGuiMouseSource_TouchScreen : ImGuiMouseSource_Mouse);
       io.AddMousePosEvent(e.x * density, e.y * density);
       break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:

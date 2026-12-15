@@ -358,6 +358,17 @@ bool ShouldShow() {
 
 bool Visible() { return ShouldShow(); }
 
+uint16_t Buttons() {
+  if (!g_shown.load(std::memory_order_relaxed)) return 0;  // hidden: no finger is on them
+  uint32_t buttons = g_buttons.load(std::memory_order_relaxed);
+  const uint64_t now = SDL_GetTicks();
+  for (int i = 0; i < kControlCount; ++i) {
+    if (kControls[i].kind == kButton && g_latch_until[size_t(i)].load(std::memory_order_relaxed) > now)
+      buttons |= kControls[i].buttons;
+  }
+  return uint16_t(buttons);
+}
+
 namespace {
 
 // A controller's button or a stick pushed past its dead zone: a controller is being played (auto mode).

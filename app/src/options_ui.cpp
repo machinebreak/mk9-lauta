@@ -692,7 +692,11 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
                          std::max(0.0f, (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(version.c_str()).x) * 0.5f));
     ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.30f, 1.0f), "%s", version.c_str());
     ImGui::PopFont();
+#if defined(__ANDROID__)
+    const char* about = T("Mortal Kombat Komplete Edition para Android, con online con rollback y crossplay con PC.");
+#else
     const char* about = T("Mortal Kombat Komplete Edition para PC, con online con rollback. Hecho por y para la comunidad.");
+#endif
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
                          std::max(0.0f, (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(about).x) * 0.5f));
     ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.7f, 1), "%s", about);
@@ -729,8 +733,13 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
 #endif
     }
     ImGui::Separator();
+#if defined(__ANDROID__)
+    ImGui::TextWrapped("%s", T("Si algo falla, tocá Mandar los logs (o el ícono MK9 logs) y mandalos al Discord con el "
+                               "modelo del celular."));
+#else
     ImGui::TextWrapped("%s", T("Si algo falla, la carpeta logs tiene lo que pasó: mandá el último mk9_*.log (y el "
                                "crash_*.dmp de la misma hora si el juego se cerró de golpe)."));
+#endif
 #if defined(__ANDROID__)
     if (ImGui::Button(Tid("Mandar los logs").c_str())) updater::Open(updater::LogsFolder());
 #else
@@ -796,7 +805,54 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     }
   }
 
+  // mk9-lauta (2026-12-15): Android's touch controls (mk9_touch.cpp): when they show, their size and opacity, the
+  // vibration and the buttons' names. They hide while this window is open: the changes show when it closes.
+  void DrawTouch() {
+#if defined(__ANDROID__)
+    const ImVec4 grey(0.65f, 0.65f, 0.7f, 1);
+    ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
+    ImGui::Text("%s", T("Controles táctiles"));
+    ImGui::PopFont();
+    const std::string mode = rex::cvar::GetFlagByName("mk9_touch_controls");
+    const char* shown = mode == "on" ? T("Siempre") : mode == "off" ? T("Nunca") : T("Automático");
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s", T("Botones en la pantalla"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x));
+    if (ImGui::BeginCombo("##touch_mode", shown)) {
+      const std::pair<const char*, const char*> modes[] = {
+          {"auto", "Automático"}, {"on", "Siempre"}, {"off", "Nunca"}};
+      for (const auto& [value, label] : modes) {
+        if (ImGui::Selectable(Tid(label).c_str(), mode == value) && mode != value)
+          Set({{"mk9_touch_controls", value}}, Tf("Botones en la pantalla: {}", T(label)));
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, grey);
+    ImGui::TextWrapped("%s", T("Automático: se esconden mientras usás un mando y vuelven al tocar la pantalla."));
+    ImGui::PopStyleColor();
+    auto slider = [&](const char* label, const char* key, int lo, int hi) {
+      int value = std::atoi(rex::cvar::GetFlagByName(key).c_str());
+      ImGui::Text("%s", T(label));
+      ImGui::SetNextItemWidth(-1.0f);  // the whole width: a finger drags it
+      ImGui::SliderInt(("##" + std::string(key)).c_str(), &value, lo, hi, "%d %%");
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        Set({{key, std::to_string(value)}}, Tf("{}: {} %", T(label), value));
+    };
+    slider("Tamaño", "mk9_touch_scale", 60, 150);
+    slider("Opacidad", "mk9_touch_opacity", 20, 100);
+    bool vibration = rex::cvar::GetFlagByName("mk9_touch_vibration") != "false";
+    if (ImGui::Checkbox(Tid("Vibrar al tocar un botón").c_str(), &vibration))
+      Set({{"mk9_touch_vibration", vibration ? "true" : "false"}}, T(vibration ? "Vibración: sí" : "Vibración: no"));
+    bool labels = rex::cvar::GetFlagByName("mk9_touch_labels") != "false";
+    if (ImGui::Checkbox(Tid("Nombres debajo de los botones").c_str(), &labels))
+      Set({{"mk9_touch_labels", labels ? "true" : "false"}}, T(labels ? "Nombres: sí" : "Nombres: no"));
+    ImGui::Separator();
+#endif
+  }
+
   void DrawControls() {
+    DrawTouch();
     const ImVec4 grey(0.65f, 0.65f, 0.7f, 1);
     bool keyboard = rex::cvar::GetFlagByName("mnk_mode") == "true";
     if (ImGui::Checkbox(Tid("Jugar con el teclado").c_str(), &keyboard)) {

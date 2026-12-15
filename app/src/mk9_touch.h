@@ -11,6 +11,7 @@
 // start's steps: those take the finger as a mouse) and, in "auto", while a real controller is connected.
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 union SDL_Event;
@@ -31,5 +32,9 @@ void Install();
 // mk9-lauta (2026-12-15): whether the touch controls are on the screen now (the Practice panels move to the left,
 // out of the buttons' way).
 bool Visible();
+
+// The buttons the touch controls hold now (XInput bits; 0 while they are hidden): the overlay's controller reads them
+// (mk9_overlay_input.cpp), as the game does through the synthetic pad.
+uint16_t Buttons();
 
 }  // namespace mk9::touch

@@ -522,6 +522,7 @@ void Check() {
       }
     }
     if (!release.contains("tag_name")) {
+      REXLOG_INFO("[update] no release has an Android package (-android-arm64.apk) yet");
       SetStatus(Phase::kUpToDate, mk9::i18n::T("Tenés la última versión."));
       return;
     }
@@ -801,6 +802,10 @@ void Install() {
     {
       std::lock_guard lock(g.mutex);
       g.status.current = MK9_LAUTA_VERSION;
+#if defined(__ANDROID__)
+      // the Android build's betas: "1.4.7-android.1" (MK9_ANDROID_BUILD 99 is the version itself)
+      if (MK9_ANDROID_BUILD < 99) g.status.current += "-android." + std::to_string(MK9_ANDROID_BUILD);
+#endif
     }
     CleanUp();
     static Banner banner;

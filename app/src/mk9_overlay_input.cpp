@@ -12,6 +12,7 @@
 #include <rex/logging.h>
 
 #include "mk9_plugins.h"
+#include "mk9_touch.h"
 #include "online/i18n.h"
 #include "online/online_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
@@ -110,10 +111,16 @@ void OnFrame() {
   if (!g_input) return;
   rex::input::X_INPUT_STATE state{};
   t_bypass = true;
-  const bool have = g_input->GetControllersState(&state);
+  bool have = g_input->GetControllersState(&state);
   t_bypass = false;
   const auto& pad = state.gamepad;
-  const uint16_t buttons = have ? uint16_t(pad.buttons) : 0;
+  uint16_t buttons = have ? uint16_t(pad.buttons) : 0;
+  // mk9-lauta (2026-12-15): the touch controls are a synthetic pad, which GetControllersState leaves out: their buttons
+  // count here too (the menu button is BACK + START: F2, and the game does not take that START)
+  if (const uint16_t touch = mk9::touch::Buttons()) {
+    buttons |= touch;
+    have = true;
+  }
   g_pad.store(uint64_t(buttons) | uint64_t(uint8_t(pad.left_trigger)) << 16 |
                   uint64_t(uint8_t(pad.right_trigger)) << 24 | uint64_t(uint16_t(int16_t(pad.thumb_lx))) << 32 |
                   uint64_t(uint16_t(int16_t(pad.thumb_ly))) << 48,
