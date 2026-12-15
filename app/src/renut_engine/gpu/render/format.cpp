@@ -145,6 +145,13 @@ plume::RenderStencilOp ConvertStencilOp(u32 op) {
   }
 }
 
+namespace {
+bool g_host_bc = true;
+}  // namespace
+
+void SetHostBlockCompression(bool supported) { g_host_bc = supported; }
+bool HostBlockCompression() { return g_host_bc; }
+
 TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed) {
   using F = plume::RenderFormat;
   using C = TexelConversion;
@@ -154,7 +161,23 @@ TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed) 
   auto expand = [](F host, C conversion, u32 guest_bytes, u32 host_bytes) {
     return TextureFormatInfo{host, conversion, 1, guest_bytes, host_bytes, false};
   };
-  auto bc = [](F host, u32 bytes) { return TextureFormatInfo{host, C::Copy, 4, bytes, bytes, true}; };
+  auto bc = [](F host, u32 bytes) {
+    // mk9-lauta (2026-12-15): a host without BC textures gets the blocks decoded (DecodeBlockRow): DXT1/3/5 to RGBA8,
+    // DXT5A to R8, DXN to R8G8
+    if (!g_host_bc) {
+      const C decoded = host == F::BC1_UNORM   ? C::BC1
+                        : host == F::BC2_UNORM ? C::BC2
+                        : host == F::BC3_UNORM ? C::BC3
+                        : host == F::BC4_UNORM ? C::BC4
+                                               : C::BC5;
+      const F texels = decoded == C::BC4 ? F::R8_UNORM : decoded == C::BC5 ? F::R8G8_UNORM : F::R8G8B8A8_UNORM;
+      const u32 texel_bytes = decoded == C::BC4 ? 1 : decoded == C::BC5 ? 2 : 4;
+      TextureFormatInfo info{texels, decoded, 4, bytes, 4 * 4 * texel_bytes, false};
+      info.decoded_blocks = true;
+      return info;
+    }
+    return TextureFormatInfo{host, C::Copy, 4, bytes, bytes, true};
+  };
 
   using T = GpuTextureFormat;
   switch (format) {
@@ -318,13 +341,132 @@ void ConvertTexels(TexelConversion conversion, const uint8_t *src, uint8_t *dst,
     }
     break;
   case TexelConversion::CTX1:
+  case TexelConversion::BC1:
+  case TexelConversion::BC2:
+  case TexelConversion::BC3:
+  case TexelConversion::BC4:
+  case TexelConversion::BC5:
   case TexelConversion::Unsupported:
     break;
   }
 }
 
+namespace {
+
+// mk9-lauta (2026-12-15): BC blocks as the PC's GPUs read them (the bytes after the fetch's swap are the PC layout: the
+// host BC formats take them as they are). Colours: the 5:6:5 endpoints widened by repeating their high bits, the
+// interpolated entries rounded; DXT1's three-colour mode (c0 <= c1) has transparent black as entry 3, DXT3/5's colour
+// block always four colours.
+void DecodeColorBlock(const uint8_t *block, bool three_colour_mode_allowed, uint8_t out[16][4]) {
+  const uint32_t c0 = uint32_t(block[0]) | uint32_t(block[1]) << 8;
+  const uint32_t c1 = uint32_t(block[2]) | uint32_t(block[3]) << 8;
+  uint8_t palette[4][4];
+  auto widen = [](uint32_t c, uint8_t rgba[4]) {
+    const uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+    rgba[0] = uint8_t((r << 3) | (r >> 2));
+    rgba[1] = uint8_t((g << 2) | (g >> 4));
+    rgba[2] = uint8_t((b << 3) | (b >> 2));
+    rgba[3] = 255;
+  };
+  widen(c0, palette[0]);
+  widen(c1, palette[1]);
+  if (c0 > c1 || !three_colour_mode_allowed) {
+    for (int c = 0; c < 3; ++c) {
+      palette[2][c] = uint8_t((2 * palette[0][c] + palette[1][c] + 1) / 3);
+      palette[3][c] = uint8_t((palette[0][c] + 2 * palette[1][c] + 1) / 3);
+    }
+    palette[2][3] = palette[3][3] = 255;
+  } else {
+    for (int c = 0; c < 3; ++c)
+      palette[2][c] = uint8_t((palette[0][c] + palette[1][c] + 1) / 2);
+    palette[2][3] = 255;
+    palette[3][0] = palette[3][1] = palette[3][2] = palette[3][3] = 0;
+  }
+  const uint32_t indices = uint32_t(block[4]) | uint32_t(block[5]) << 8 | uint32_t(block[6]) << 16 |
+                           uint32_t(block[7]) << 24;
+  for (uint32_t i = 0; i < 16; ++i)
+    std::memcpy(out[i], palette[(indices >> (2 * i)) & 3], 4);
+}
+
+// A BC4 block (DXT5's alpha, DXT5A, each half of DXN): two 8-bit endpoints and a 3-bit index per texel.
+void DecodeAlphaBlock(const uint8_t *block, uint8_t out[16]) {
+  const uint32_t a0 = block[0], a1 = block[1];
+  uint8_t palette[8];
+  palette[0] = uint8_t(a0);
+  palette[1] = uint8_t(a1);
+  if (a0 > a1) {
+    for (uint32_t i = 1; i < 7; ++i)
+      palette[i + 1] = uint8_t(((7 - i) * a0 + i * a1 + 3) / 7);
+  } else {
+    for (uint32_t i = 1; i < 5; ++i)
+      palette[i + 1] = uint8_t(((5 - i) * a0 + i * a1 + 2) / 5);
+    palette[6] = 0;
+    palette[7] = 255;
+  }
+  uint64_t bits = 0;
+  for (int i = 0; i < 6; ++i)
+    bits |= uint64_t(block[2 + i]) << (8 * i);
+  for (uint32_t i = 0; i < 16; ++i)
+    out[i] = palette[(bits >> (3 * i)) & 7];
+}
+
+} // namespace
+
 void DecodeBlockRow(TexelConversion conversion, const uint8_t *src, uint8_t *dst, uint32_t count,
                     uint32_t dst_row_pitch) {
+  switch (conversion) {
+  case TexelConversion::BC1:
+  case TexelConversion::BC2:
+  case TexelConversion::BC3: {
+    const uint32_t block_bytes = conversion == TexelConversion::BC1 ? 8 : 16;
+    for (uint32_t b = 0; b < count; ++b, src += block_bytes) {
+      uint8_t texels[16][4];
+      if (conversion == TexelConversion::BC1) {
+        DecodeColorBlock(src, true, texels);
+      } else {
+        DecodeColorBlock(src + 8, false, texels);
+        if (conversion == TexelConversion::BC2) {
+          for (uint32_t i = 0; i < 16; ++i) {
+            const uint32_t a = (src[i / 2] >> (4 * (i & 1))) & 15;
+            texels[i][3] = uint8_t(a * 17);
+          }
+        } else {
+          uint8_t alpha[16];
+          DecodeAlphaBlock(src, alpha);
+          for (uint32_t i = 0; i < 16; ++i)
+            texels[i][3] = alpha[i];
+        }
+      }
+      for (uint32_t y = 0; y < 4; ++y)
+        std::memcpy(dst + size_t(y) * dst_row_pitch + size_t(b) * 16, texels[y * 4], 16);
+    }
+    return;
+  }
+  case TexelConversion::BC4:
+    for (uint32_t b = 0; b < count; ++b, src += 8) {
+      uint8_t texels[16];
+      DecodeAlphaBlock(src, texels);
+      for (uint32_t y = 0; y < 4; ++y)
+        std::memcpy(dst + size_t(y) * dst_row_pitch + size_t(b) * 4, texels + y * 4, 4);
+    }
+    return;
+  case TexelConversion::BC5:
+    for (uint32_t b = 0; b < count; ++b, src += 16) {
+      uint8_t red[16], green[16];
+      DecodeAlphaBlock(src, red);
+      DecodeAlphaBlock(src + 8, green);
+      for (uint32_t y = 0; y < 4; ++y) {
+        uint8_t *out = dst + size_t(y) * dst_row_pitch + size_t(b) * 8;
+        for (uint32_t x = 0; x < 4; ++x) {
+          out[x * 2 + 0] = red[y * 4 + x];
+          out[x * 2 + 1] = green[y * 4 + x];
+        }
+      }
+    }
+    return;
+  default:
+    break;
+  }
   if (conversion != TexelConversion::CTX1)
     return;
   // CTX1, as the game's own encoder writes it (EncodeBlockCTX1, 0x828D1580):

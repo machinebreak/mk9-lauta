@@ -169,6 +169,9 @@ namespace plume {
         S8_UINT,
         // banjo-nx (2026-10-19): 24-bit unorm depth with 8-bit stencil, 4 bytes a pixel (deko3d Z24S8; the Xenos D24S8).
         D24_UNORM_S8_UINT,
+        // mk9-lauta (2026-12-15): RGBA8 read linearised (BC textures decoded on the CPU, fetched with gamma). At the
+        // end: the values before it are compared as numbers elsewhere (BC3_UNORM is 61).
+        R8G8B8A8_UNORM_SRGB,
         MAX
     };
 
@@ -557,6 +560,7 @@ namespace plume {
             return 8;
         case RenderFormat::R8G8B8A8_TYPELESS:
         case RenderFormat::R8G8B8A8_UNORM:
+        case RenderFormat::R8G8B8A8_UNORM_SRGB:
         case RenderFormat::R8G8B8A8_UINT:
         case RenderFormat::R8G8B8A8_SNORM:
         case RenderFormat::R8G8B8A8_SINT:
@@ -642,6 +646,7 @@ namespace plume {
         case RenderFormat::R32G32_SINT:
         case RenderFormat::R8G8B8A8_TYPELESS:
         case RenderFormat::R8G8B8A8_UNORM:
+        case RenderFormat::R8G8B8A8_UNORM_SRGB:
         case RenderFormat::R8G8B8A8_UINT:
         case RenderFormat::R8G8B8A8_SNORM:
         case RenderFormat::R8G8B8A8_SINT:
@@ -1824,6 +1829,10 @@ namespace plume {
 
         // Framebuffers.
         uint64_t maxTextureSize = 0;
+
+        // Formats. mk9-lauta (2026-12-15): BC1-BC5 sampled textures (Vulkan's textureCompressionBC: Mali and PowerVR
+        // have none, nor some Adreno drivers; Renut decodes them on the CPU there).
+        bool textureCompressionBC = true;
 
         // HDR.
         bool preferHDR = false;

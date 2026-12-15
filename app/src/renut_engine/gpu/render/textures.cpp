@@ -190,9 +190,14 @@ bool GammaRgb(const TextureFetch &fetch) {
          fetch.Sign(2) == TextureSign::Gamma;
 }
 
-// The host format that reads 'host' linearised, or 'host' when it has none.
-plume::RenderFormat GammaFormat(plume::RenderFormat host) {
+// The host format that reads 'host' linearised, or 'host' when it has none. (mk9-lauta 2026-12-15: DXT1/3/5 decoded
+// on the CPU, for a GPU without BC textures, are RGBA8 read linearised as their BC twins are.)
+plume::RenderFormat GammaFormat(const TextureFormatInfo &info) {
   using F = plume::RenderFormat;
+  const plume::RenderFormat host = info.host;
+  if (info.conversion == TexelConversion::BC1 || info.conversion == TexelConversion::BC2 ||
+      info.conversion == TexelConversion::BC3)
+    return F::R8G8B8A8_UNORM_SRGB;
   switch (host) {
   case F::BC1_UNORM:
     return F::BC1_UNORM_SRGB;
@@ -570,13 +575,31 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
       // mk9-nx (2026-10-26, mk9_button_icons, from usf4-nx): a texture that may be one of the Xbox button atlases is
       // read now and drawn over before the copy. plume's BC3_UNORM (61): the layout they come in.
       // (mk9-lauta 2026-11-15: or its sRGB twin, 62, when the game fetches the atlas with gamma: mk9_texture_gamma)
-      const bool icon = level == 0 && !is_3d_data && (u32(t.info.host) == 61 || u32(t.info.host) == 62) &&
+      // (mk9-lauta 2026-12-15: or DXT5 decoded on the CPU, for a GPU without BC textures: painted on its BC3 blocks,
+      // then decoded)
+      const bool decoded_bc3 = t.info.conversion == TexelConversion::BC3;
+      const bool icon = level == 0 && !is_3d_data &&
+                        (u32(t.info.host) == 61 || u32(t.info.host) == 62 || decoded_bc3) &&
                         mk9::button_icons::Candidate(w, h);
-      if (defer_read && !dump && !icon)
+      if (icon && decoded_bc3) {
+        TextureFormatInfo blocks_info = t.info;
+        blocks_info.conversion = TexelConversion::Copy;
+        blocks_info.decoded_blocks = false;
+        blocks_info.host_block_bytes = blocks_info.guest_block_bytes;
+        const uint32_t blocks_pitch = blocks_w * blocks_info.guest_block_bytes;
+        std::vector<uint8_t> blocks(size_t(blocks_pitch) * blocks_h);
+        ReadLevel(blocks_info, fetch, src, blocks_w, blocks_h, 1, blocks.data(), blocks_pitch,
+                  blocks_pitch * blocks_h);
+        mk9::button_icons::Paint(blocks.data(), w, h, blocks_pitch);
+        for (uint32_t y = 0; y < blocks_h; ++y)
+          DecodeBlockRow(t.info.conversion, blocks.data() + size_t(y) * blocks_pitch, dst + size_t(y) * row_pitch,
+                         blocks_w, row_pitch / bs);
+      } else if (defer_read && !dump && !icon) {
         g_pending_fills.push_back({t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch});
-      else
+      } else {
         ReadLevel(t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch);
-      if (icon)
+      }
+      if (icon && !decoded_bc3)
         mk9::button_icons::Paint(dst, w, h, row_pitch);
       if (dump) {
         static std::unordered_set<uint64_t> dumped;
@@ -655,7 +678,7 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   // key, so the same memory fetched without gamma has a host texture of its own
   static const bool gamma = REXCVAR_GET(mk9_texture_gamma);
   if (gamma && !render_target && GammaRgb(fetch)) {
-    const plume::RenderFormat linear = GammaFormat(t.info.host);
+    const plume::RenderFormat linear = GammaFormat(t.info);
     // the first of each guest format, in the log: with an sRGB host format or still raw (a format with none)
     static std::atomic<uint64_t> seen{0};
     const uint64_t bit = uint64_t(1) << (u32(fetch.Format()) & 63);

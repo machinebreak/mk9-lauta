@@ -116,6 +116,8 @@ namespace plume {
             return DXGI_FORMAT_R8G8B8A8_TYPELESS;
         case RenderFormat::R8G8B8A8_UNORM:
             return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case RenderFormat::R8G8B8A8_UNORM_SRGB:
+            return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         case RenderFormat::R8G8B8A8_UINT:
             return DXGI_FORMAT_R8G8B8A8_UINT;
         case RenderFormat::R8G8B8A8_SNORM:

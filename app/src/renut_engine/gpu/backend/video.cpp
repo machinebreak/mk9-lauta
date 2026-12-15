@@ -36,6 +36,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/render/pipeline.h"
+#include "renut_engine/gpu/render/format.h"  // mk9-lauta (2026-12-15): SetHostBlockCompression
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/backend/video_internal.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
@@ -915,6 +916,12 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
 
 } // namespace detail
 
+// mk9-lauta (2026-12-15): BC textures (DXT1/3/5, DXT5A, DXN) on a GPU without them (all Mali and PowerVR, some Adreno
+// drivers) are decoded on the CPU as they upload; "decode" does it on any GPU (a test of that path).
+REXCVAR_DEFINE_STRING(mk9_texture_bc, "auto", "MK9/Renderer",
+                      "BC textures: auto (sampled by the GPU when it can, else decoded on the CPU) or decode (always "
+                      "decoded on the CPU: a test)");
+
 bool Video::CreateHostDevice() {
   auto &s = State();
   std::lock_guard lock(s.mutex);
@@ -1019,6 +1026,16 @@ bool Video::CreateHostDevice() {
         "abrir el juego. Si es más vieja, hace falta una placa de video aparte (sirve una usada barata, como una GTX "
         "750 Ti, una GT 1030 o una RX 550).");
     std::_Exit(1);
+#elif defined(__ANDROID__)
+    // mk9-lauta (2026-12-15): Android: what the phone lacks, and where the details are for the Discord
+    rex::ShowSimpleMessageBox(
+        rex::SimpleMessageBoxType::Error,
+        fmt::format("Tu celular no pudo arrancar el juego{}: hace falta Vulkan 1.2 con direcciones de búfer "
+                    "(VK_KHR_buffer_device_address). Si hay una actualización del sistema, instalala y probá de nuevo."
+                    "\n\nMandá los logs (el ícono \"MK9 logs\") en el Discord con el modelo del celular: así se "
+                    "puede ver si tiene arreglo.",
+                    vulkan_why.empty() ? std::string() : " (" + vulkan_why + ")"));
+    std::_Exit(1);
 #elif defined(__linux__) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-15): Linux: Vulkan is the only API there; say what is missing instead of a crash or a black
     // window
@@ -1034,6 +1051,14 @@ bool Video::CreateHostDevice() {
     return false;
   }
   banjo::renut_gpu::OnDeviceCreated(s.device.get());
+  {
+    const bool decode = REXCVAR_GET(mk9_texture_bc) == "decode";
+    const bool host_bc = s.device->getCapabilities().textureCompressionBC && !decode;
+    SetHostBlockCompression(host_bc);
+    RGPU_INFO("Textures: BC1-BC5 {}", host_bc ? "sampled by the GPU"
+                                      : decode ? "decoded on the CPU (mk9_texture_bc = decode)"
+                                               : "decoded on the CPU (the GPU has no BC textures)");
+  }
   mk9::renderer_start::DeviceReady(IsVulkan() ? "vulkan" : IsD3D11() ? "d3d11" : "d3d12");
   SetAdapterNames(s.render_interface->getDeviceNames());  // F2's choice of graphics card
   s.backend_description =
