@@ -122,6 +122,7 @@ set(MK9_SOURCES
     src/mk9_native_bones.cpp
     # mk9-lauta (2026-12-09): the game's deferred deletions checked before they run (online crashes of 1.4.4).
     src/mk9_cleanup_guard.cpp
+    src/mk9_trace_7b08.cpp
     src/mk9_native_constants.cpp
     # The SA2-only parts of the renderer glue that are not ported (native Direct3D layer, census): off.
     src/me/mk9_api_stubs.cpp
