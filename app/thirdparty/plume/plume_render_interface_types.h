@@ -1819,6 +1819,8 @@ namespace plume {
 
         // Buffers.
         bool bufferDeviceAddress = false;
+        // mk9-lauta (2026-12-16): 64-bit integers in shaders (the ones that address buffers use them)
+        bool shaderInt64 = false;
         
         // Samplers.
         bool samplerMirrorClampToEdge = false;

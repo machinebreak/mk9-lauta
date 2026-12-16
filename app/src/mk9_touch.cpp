@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 
@@ -26,6 +27,7 @@
 #include "mk9_overlay_input.h"
 #include "mk9_platform.h"
 #include "online/i18n.h"
+#include "options_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 
 #if defined(__ANDROID__)
@@ -132,10 +134,17 @@ struct Finger {
 std::unordered_map<SDL_FingerID, Finger> g_fingers;
 
 // mk9-lauta (2026-12-16): the layout editor (StartEditing, F2 > Controles > Mover los botones): each control's offset
-// from its default place, in the layout's unit (the screen's height / 1080), kept in touch_layout.txt in the app's
-// folder ("<id> <dx> <dy>" a line). While editing, a finger moves the control it lands on and presses nothing.
+// from its default place, in the layout's unit (the screen's height / 1080), and its size (percent of the default,
+// on top of mk9_touch_scale), kept in touch_layout.txt in the app's folder ("<id> <dx> <dy> <size>" a line). While
+// editing, a finger moves the control it lands on and presses nothing; the last one touched gets the size slider.
 std::atomic<bool> g_editing{false};
 std::array<float, kControlCount> g_offset_x{}, g_offset_y{};
+std::array<int, kControlCount> g_size_percent = [] {
+  std::array<int, kControlCount> sizes{};
+  sizes.fill(100);
+  return sizes;
+}();
+int g_selected = -1;  // the editor's control for the size slider
 bool g_layout_loaded = false;
 
 std::filesystem::path LayoutFile() { return mk9::platform::ExeDir() / "touch_layout.txt"; }
@@ -143,13 +152,18 @@ std::filesystem::path LayoutFile() { return mk9::platform::ExeDir() / "touch_lay
 void LoadLayout() {
   g_layout_loaded = true;
   std::ifstream in(LayoutFile());
-  std::string id;
-  float dx = 0, dy = 0;
-  while (in >> id >> dx >> dy) {
+  for (std::string line; std::getline(in, line);) {
+    std::istringstream fields(line);
+    std::string id;
+    float dx = 0, dy = 0;
+    int size = 100;
+    if (!(fields >> id >> dx >> dy)) continue;
+    fields >> size;  // absent: the default size
     for (int i = 0; i < kControlCount; ++i) {
       if (id == kControls[i].id && std::isfinite(dx) && std::isfinite(dy)) {
         g_offset_x[size_t(i)] = std::clamp(dx, -2400.0f, 2400.0f);
         g_offset_y[size_t(i)] = std::clamp(dy, -1080.0f, 1080.0f);
+        g_size_percent[size_t(i)] = std::clamp(size, 50, 200);
       }
     }
   }
@@ -158,8 +172,9 @@ void LoadLayout() {
 void SaveLayout() {
   std::ofstream out(LayoutFile(), std::ios::trunc);
   for (int i = 0; i < kControlCount; ++i) {
-    if (g_offset_x[size_t(i)] != 0 || g_offset_y[size_t(i)] != 0)
-      out << kControls[i].id << ' ' << g_offset_x[size_t(i)] << ' ' << g_offset_y[size_t(i)] << '\n';
+    if (g_offset_x[size_t(i)] != 0 || g_offset_y[size_t(i)] != 0 || g_size_percent[size_t(i)] != 100)
+      out << kControls[i].id << ' ' << g_offset_x[size_t(i)] << ' ' << g_offset_y[size_t(i)] << ' '
+          << g_size_percent[size_t(i)] << '\n';
   }
 }
 
@@ -172,7 +187,7 @@ void Place() {
   for (int i = 0; i < kControlCount; ++i) {
     const Control& c = kControls[i];
     const float x = c.x * h;
-    const float r = c.size * u / 2.0f;
+    const float r = c.size * u / 2.0f * float(g_size_percent[size_t(i)]) / 100.0f;
     // the player's offset (the editor), the control kept whole on the screen
     const float cx = (c.from_right ? g_width - x : x) + g_offset_x[size_t(i)] * h;
     const float cy = c.y * h + g_offset_y[size_t(i)] * h;
@@ -302,6 +317,7 @@ bool OnFinger(const SDL_Event& event) {
         const int hit = Hit(x, y);
         if (hit < 0) return false;
         g_fingers[id] = Finger{hit, x, y, g_offset_x[size_t(hit)], g_offset_y[size_t(hit)]};
+        g_selected = hit;
         return true;
       }
       case SDL_EVENT_FINGER_MOTION: {
@@ -433,6 +449,7 @@ bool Visible() { return ShouldShow(); }
 
 void StartEditing() {
   ReleaseAll();
+  g_selected = -1;
   g_editing.store(true, std::memory_order_relaxed);
 }
 
@@ -465,6 +482,7 @@ bool SDLCALL WatchPads(void*, SDL_Event* event) {
 
 // The editor's bar, top centre: what to do, back to the defaults, done.
 void DrawEditorBar() {
+  ImGui::GetStyle().FontScaleMain = options_ui::UiScale();  // as the other windows (each sets it before drawing)
   const ImGuiIO& io = ImGui::GetIO();
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
   ImGui::SetNextWindowBgAlpha(0.85f);
@@ -473,9 +491,20 @@ void DrawEditorBar() {
                                  ImGuiWindowFlags_NoFocusOnAppearing;
   if (ImGui::Begin("##touch_editor", nullptr, flags)) {
     ImGui::TextUnformatted(T("Arrastrá cada botón a donde te quede cómodo."));
+    if (g_selected >= 0 && g_selected < kControlCount) {
+      // the size of the last one touched
+      int& size = g_size_percent[size_t(g_selected)];
+      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+      ImGui::SliderInt("##touch_size", &size, 50, 200, (std::string(T("Tamaño de este botón")) + ": %d %%").c_str());
+      size = std::clamp(size, 50, 200);
+      if (ImGui::IsItemDeactivatedAfterEdit()) SaveLayout();
+    } else {
+      ImGui::TextDisabled("%s", T("Tocá un botón para cambiar su tamaño."));
+    }
     if (ImGui::Button(T("Restablecer"))) {
       g_offset_x.fill(0);
       g_offset_y.fill(0);
+      g_size_percent.fill(100);
       std::error_code ec;
       std::filesystem::remove(LayoutFile(), ec);
     }
@@ -523,7 +552,12 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
         continue;
       }
       DrawCell(list, c.cell + (pressed ? 1 : 0), p.cx, p.cy, p.radius * (pressed ? 1.06f : 1.0f), tint);
-      if (editing) list->AddCircle(ImVec2(p.cx, p.cy), p.radius + 4, IM_COL32(240, 190, 60, 220), 48, 3.0f);
+      if (editing) {
+        const bool selected = i == g_selected;
+        list->AddCircle(ImVec2(p.cx, p.cy), p.radius + 4,
+                        selected ? IM_COL32(255, 240, 160, 255) : IM_COL32(240, 190, 60, 200), 48,
+                        selected ? 5.0f : 3.0f);
+      }
       if (c.label && REXCVAR_GET(mk9_touch_labels)) {
         const char* text = T(c.label);
         const ImVec2 size = font ? font->CalcTextSizeA(label_size, FLT_MAX, 0, text) : ImVec2(0, 0);

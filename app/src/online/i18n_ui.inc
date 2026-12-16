@@ -873,5 +873,8 @@
       {"Mover los botones", {"Move the buttons", "Mover os botões"}},
       {"Arrastrá cada botón a donde te quede cómodo.",
        {"Drag each button to where it suits you.", "Arraste cada botão para onde ficar confortável."}},
+      {"Tamaño de este botón", {"This button's size", "Tamanho deste botão"}},
+      {"Tocá un botón para cambiar su tamaño.",
+       {"Touch a button to change its size.", "Toque um botão para mudar o tamanho dele."}},
       {"Restablecer", {"Reset", "Restaurar"}},
       {"Listo", {"Done", "Pronto"}},

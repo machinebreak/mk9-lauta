@@ -25,6 +25,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -266,6 +268,32 @@ Info Detect(bool d3d12) {
 std::string ChoosePreset(const Info& info) {
   const std::string gpu = Lower(info.gpu);
   if (info.ram && info.ram <= 4 * kGB + kGB / 2) return "Muy baja";  // 4 GB PCs: the memory, before anything
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-16): a phone's GPU, by its family (unmeasured ones on the low side): the flagships' at the
+  // console's 720p, the upper middle at 480p, the rest at 480p drawing every other frame when they cannot keep 60
+  // (mk9_draw_mode auto: the game itself stays at 60). A name of none of these (the emulator's) goes on as a PC's.
+  const auto model = [&](const char* prefix) {  // the number after the prefix (Adreno (TM) 642L -> 642), -1 if absent
+    const size_t at = gpu.find(prefix);
+    return at == std::string::npos ? -1 : std::atoi(gpu.c_str() + at + std::strlen(prefix));
+  };
+  int adreno = model("adreno (tm) ");
+  if (adreno < 0) adreno = model("adreno ");
+  if (adreno >= 0) {
+    if (adreno >= 800 || adreno == 725 || (adreno >= 730 && adreno < 800) || adreno == 650 || adreno == 660 ||
+        adreno == 690)
+      return "Consola";  // Snapdragon 865 / 888 / 8 Gen 1 and later, 7+ Gen 2
+    if (adreno == 630 || (adreno >= 640 && adreno <= 644) || adreno == 662 || (adreno >= 710 && adreno < 730))
+      return "Baja";     // Snapdragon 845, 855, 778G / 780G, 7 Gen 1 to 3, 6 Gen 1
+    return "Muy baja";   // Adreno 5xx and 610 to 620
+  }
+  int mali = model("mali-g");
+  if (mali < 0) mali = model("immortalis-g");
+  if (Has(gpu, "immortalis") || Has(gpu, "xclipse 9") || mali >= 700 || Has(gpu, "-ultra") || Has(gpu, "-premium"))
+    return "Consola";  // Dimensity 9000 and later, Exynos 2200 and later, Tensor G2 and later
+  if (Has(gpu, "xclipse") || Has(gpu, "-pro") || mali == 77 || mali == 78 || mali == 68 || (mali >= 610 && mali < 700))
+    return "Baja";
+  if (mali >= 0 || Has(gpu, "mali") || Has(gpu, "powervr")) return "Muy baja";  // Mali-G52/G57/G76 and older
+#endif
   // integrated graphics, by the name (an APU's memory set aside by the firmware can be several GB: not a measure)
   if (info.vendor == 0x8086 && !Has(gpu, "arc")) {
     return Has(gpu, "iris") ? "Baja" : "Muy baja";  // UHD / HD Graphics: Celeron, Pentium and older Core laptops

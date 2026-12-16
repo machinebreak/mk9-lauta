@@ -11,6 +11,7 @@
 #include <switch.h>
 #elif defined(__ANDROID__)
 #include <android/native_window.h>
+#include <dlfcn.h>
 
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
@@ -109,12 +110,33 @@ SDL_Window *FindGameSdlWindow() {
   return sdl_window;
 }
 
+// mk9-lauta (2026-12-16): a new window asks the display for 60 Hz (the game's rate): a 90 or 120 Hz screen otherwise
+// refreshes at its own rate for nothing, and paces 60 frames unevenly on some phones. ANativeWindow_setFrameRate is
+// Android 11's (API 30): looked up, nothing on older ones.
+void PreferGameRefreshRate(ANativeWindow *window) {
+  static ANativeWindow *last = nullptr;
+  if (!window || window == last)
+    return;
+  last = window;
+  using SetFrameRate = int32_t (*)(ANativeWindow *, float, int8_t);
+  static void *const android = dlopen("libandroid.so", RTLD_NOW);
+  static const auto set_frame_rate =
+      reinterpret_cast<SetFrameRate>(android ? dlsym(android, "ANativeWindow_setFrameRate") : nullptr);
+  if (!set_frame_rate)
+    return;
+  constexpr int8_t kFixedSource = 1;  // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE: content at a fixed rate
+  const int32_t result = set_frame_rate(window, 60.0f, kFixedSource);
+  RGPU_INFO("Display: 60 Hz asked for the game's window ({})", result == 0 ? "accepted" : "refused");
+}
+
 ANativeWindow *FindNativeWindow() {
   SDL_Window *sdl_window = FindGameSdlWindow();
   if (!sdl_window)
     return nullptr;
-  return static_cast<ANativeWindow *>(SDL_GetPointerProperty(
+  auto *window = static_cast<ANativeWindow *>(SDL_GetPointerProperty(
       SDL_GetWindowProperties(sdl_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
+  PreferGameRefreshRate(window);
+  return window;
 }
 
 } // namespace

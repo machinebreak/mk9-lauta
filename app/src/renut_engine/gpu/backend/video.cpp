@@ -973,7 +973,12 @@ bool Video::CreateHostDevice() {
 #if defined(__ANDROID__)
   // mk9-lauta (2026-12-16): an Adreno whose own driver cannot draw this game (or mk9_gpu_driver = turnip): Mesa's
   // Turnip, which the APK brings (mk9_gpu_driver_android.h); if it makes no usable device either, the system's again
-  if (mk9::gpu_driver::WantTurnip(s.device != nullptr)) {
+  // An Adreno's own driver without 64-bit integers in shaders (most 6xx ones): the shaders that address buffers (173
+  // of the cache's) declare them, so Turnip first, which has them; the system's when Turnip cannot.
+  const bool system_complete = s.device != nullptr && s.device->getCapabilities().shaderInt64;
+  if (s.device && !system_complete)
+    RGPU_WARN("Vulkan on {}: no shaderInt64 (the shaders that address buffers need it)", s.device->getDescription().name);
+  if (mk9::gpu_driver::WantTurnip(system_complete)) {
     const bool system_usable = s.device != nullptr;
     std::string turnip_why;
     s.device.reset();
