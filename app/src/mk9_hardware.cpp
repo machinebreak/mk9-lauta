@@ -16,6 +16,9 @@
 #else
 #include <dlfcn.h>
 #include <sys/sysinfo.h>
+#if defined(__ANDROID__)
+#include <sys/system_properties.h>
+#endif
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -314,6 +317,21 @@ std::string ChoosePreset(const Info& info) {
 void ApplyDefaults() {
   const bool chosen = !REXCVAR_GET(mk9_preset_detected).empty();
   const Info info = Detect(true);
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-16): which phone, for the testers' logs (its maker, model, chip and Android)
+  {
+    const auto prop = [](const char* name) {
+      char value[PROP_VALUE_MAX] = {};
+      __system_property_get(name, value);
+      return std::string(value);
+    };
+    std::string chip = prop("ro.soc.manufacturer");
+    chip += (chip.empty() ? "" : " ") + prop("ro.soc.model");  // Android 12 and later
+    if (prop("ro.soc.model").empty()) chip = prop("ro.board.platform");
+    REXLOG_INFO("[hardware] phone: {} {} ({}), Android {} (API {})", prop("ro.product.manufacturer"),
+                prop("ro.product.model"), chip, prop("ro.build.version.release"), prop("ro.build.version.sdk"));
+  }
+#endif
   REXLOG_INFO("[hardware] {} (vendor {:04X}, {} MB of its own), {} MB of RAM, {} threads", info.gpu, info.vendor,
               info.vram >> 20, info.ram >> 20, info.threads);
 #if !defined(_WIN32)
@@ -378,7 +396,11 @@ void ApplyDefaults() {
   values.emplace_back("mk9_first_run_done", "false");
   rex::cvar::SetFlagByName("mk9_first_run_done", "false");
   mk9::options_ui::SaveToConfig(values);
+#if defined(__ANDROID__)
+  REXLOG_INFO("[hardware] first start: quality preset \"{}\" for this phone (F2 changes it)", preset);
+#else
   REXLOG_INFO("[hardware] first start: quality preset \"{}\" for this PC (F2 changes it)", preset);
+#endif
 }
 
 }  // namespace mk9::hardware
