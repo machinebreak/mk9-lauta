@@ -134,7 +134,7 @@ También hay una **beta para celulares Android**: el mismo juego, con controles 
 online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: todavía no se probó en
 celulares reales.
 
-1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.2)
+1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.3)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
 2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
 
