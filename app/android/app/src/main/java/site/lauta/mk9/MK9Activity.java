@@ -4,6 +4,9 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
@@ -163,6 +166,37 @@ public class MK9Activity extends SDLActivity {
             Log.w(TAG, "no thermal state", e);
         }
         return out.toString();
+    }
+
+    /**
+     * mk9-lauta (2026-12-16): the network an online session starts on, for its log ("wifi", "mobile", "ethernet",
+     * "vpn", "other", "none"): the testers' sessions over Wi-Fi and mobile data told apart. A thread of the game's own.
+     */
+    public String networkType() {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network network = manager != null ? manager.getActiveNetwork() : null;
+            NetworkCapabilities caps = network != null ? manager.getNetworkCapabilities(network) : null;
+            if (caps == null) {
+                return "none";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return "vpn";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return "wifi";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                return "mobile";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                return "ethernet";
+            }
+            return "other";
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no network type", e);
+            return "";
+        }
     }
 
     /** A page in the browser (the project's, the issues). */

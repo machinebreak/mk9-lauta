@@ -213,10 +213,12 @@ bool InstallPackage(const std::filesystem::path& apk) {
 
 bool ShareLogs() { return CallActivity("shareLogs", nullptr); }
 
-std::string ThermalState() {
+namespace {
+// MK9Activity's method 'name' that takes nothing and gives a string.
+std::string ActivityText(const char* name) {
   Jni jni;
   if (!jni.type) return {};
-  jmethodID method = jni.env->GetMethodID(jni.type, "thermalState", "()Ljava/lang/String;");
+  jmethodID method = jni.env->GetMethodID(jni.type, name, "()Ljava/lang/String;");
   if (jni.Failed() || !method) return {};
   auto text = static_cast<jstring>(jni.env->CallObjectMethod(jni.activity, method));
   if (jni.Failed() || !text) return {};
@@ -228,6 +230,11 @@ std::string ThermalState() {
   jni.env->DeleteLocalRef(text);
   return out;
 }
+}  // namespace
+
+std::string ThermalState() { return ActivityText("thermalState"); }
+
+std::string NetworkType() { return ActivityText("networkType"); }
 
 bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
 

@@ -60,6 +60,9 @@ bool ShareLogs();
 // ("thermal 1 (light), headroom 0.62, battery 41.3 C"); empty elsewhere. A few milliseconds (a call into Java):
 // not for the game thread.
 std::string ThermalState();
+// mk9-lauta (2026-12-16): Android's network now ("wifi", "mobile", "ethernet", "vpn", "other", "none"); empty
+// elsewhere. A call into Java: not for the game thread.
+std::string NetworkType();
 bool OpenUrl(const std::string& url);
 #endif
 

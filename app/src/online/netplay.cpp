@@ -3581,6 +3581,14 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
                 "fights with rollback {} (delay {}); seed {}",
                 game_frame, peers, g.player + 1, g.machines, g.lockstep_delay, g.rollback_wanted ? "on" : "off",
                 g.rollback_delay, g.seed);
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-16): the phone's network for this session (Wi-Fi or mobile data), from Java on a thread of
+    // its own
+    std::thread([] {
+      const std::string network = mk9::platform::NetworkType();
+      if (!network.empty()) REXLOG_INFO("[net] this phone's network: {}", network);
+    }).detach();
+#endif
   } else if (g.at_barrier) {
     g.at_barrier = false;
     // mk9-lauta (2026-11-10): the epoch's last frame, the barrier's: its hash and its record (each frame's goes out at
