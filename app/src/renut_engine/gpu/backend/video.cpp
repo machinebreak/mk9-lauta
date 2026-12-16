@@ -18,6 +18,9 @@
 #include <chrono>  // banjo-nx (2026-10-20): banjo_deko3d_latency_trim
 #include <string>
 #include <fmt/format.h>
+#if defined(__ANDROID__)
+#include <SDL3/SDL_messagebox.h>  // mk9-lauta (2026-12-16): the error dialog
+#endif
 
 #if defined(_WIN32)
 #include <io.h>
@@ -44,6 +47,7 @@
 #include <rex/system.h>
 #include <rex/frame_latency.h>  // banjo-nx (2026-10-20): the latency probe's "input -> GPU done"
 #include <rex/cvar.h>  // sa2-nx (2026-10-20): sa2_renut_double_buffer
+#include <rex/logging.h>  // mk9-lauta (2026-12-16): FlushLogging
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): fence copies
 #endif
@@ -1027,14 +1031,20 @@ bool Video::CreateHostDevice() {
         "750 Ti, una GT 1030 o una RX 550).");
     std::_Exit(1);
 #elif defined(__ANDROID__)
-    // mk9-lauta (2026-12-15): Android: what the phone lacks, and where the details are for the Discord
-    rex::ShowSimpleMessageBox(
-        rex::SimpleMessageBoxType::Error,
-        fmt::format("Tu celular no pudo arrancar el juego{}: hace falta Vulkan 1.2 con direcciones de búfer "
-                    "(VK_KHR_buffer_device_address). Si hay una actualización del sistema, instalala y probá de nuevo."
-                    "\n\nMandá los logs (el ícono \"MK9 logs\") en el Discord con el modelo del celular: así se "
-                    "puede ver si tiene arreglo.",
-                    vulkan_why.empty() ? std::string() : " (" + vulkan_why + ")"));
+    // mk9-lauta (2026-12-15): Android: what the phone lacks, and where the details are for the Discord. (2026-12-16: an
+    // Android dialog, SDL's: the SDK's message box only wrote to stderr there, and the game closed without a word; the
+    // log flushed first, so "MK9 logs" has the reason)
+    {
+      const std::string text = fmt::format(
+          "Tu celular no pudo arrancar el juego{}.\n\nEl driver de su GPU no tiene lo que el juego necesita: Vulkan "
+          "con direcciones de búfer (VK_KHR_buffer_device_address) e indexado de descriptores. Si hay una "
+          "actualización del sistema, instalala y probá de nuevo.\n\nMandá los logs (el ícono \"MK9 logs\") en el "
+          "Discord con el modelo del celular: así se puede ver si tiene arreglo.",
+          vulkan_why.empty() ? std::string() : " (" + vulkan_why + ")");
+      RGPU_ERROR("No device: {}", vulkan_why.empty() ? std::string("no Vulkan device") : vulkan_why);
+      rex::FlushLogging();
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MK9 by Lauta", text.c_str(), nullptr);
+    }
     std::_Exit(1);
 #elif defined(__linux__) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-15): Linux: Vulkan is the only API there; say what is missing instead of a crash or a black

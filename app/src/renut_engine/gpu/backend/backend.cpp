@@ -367,6 +367,23 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
              " without buffer device addresses (VK_KHR_buffer_device_address)";
     return false;
   }
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-16): Android takes a Vulkan 1.1 driver as it is when it has what the renderer uses as extensions
+  // (buffer device addresses, above; descriptor indexing, here): the game's 19,094 shaders are SPIR-V 1.0 (the
+  // shader cache, every module's header; the 173 that read by address declare SPV_KHR_physical_storage_buffer), valid
+  // on Vulkan 1.1 (spirv-val --target-env vulkan1.1). Phones of 2019-2021 ship such drivers (an Adreno 618's 1.1.128).
+  if (!device->getCapabilities().descriptorIndexing) {
+    if (why)
+      *why = "Vulkan " + std::to_string(major) + "." + std::to_string(minor) +
+             " without descriptor indexing (VK_EXT_descriptor_indexing)";
+    return false;
+  }
+  if (!vulkan12) {
+    RGPU_INFO("Vulkan {}.{}: used as it is (its buffer device addresses and descriptor indexing are extensions)", major,
+              minor);
+    return true;
+  }
+#endif
   if (!vulkan12 && !REXCVAR_GET(renut_vulkan_11)) {
     if (why)
       *why = "Vulkan " + std::to_string(major) + "." + std::to_string(minor) +

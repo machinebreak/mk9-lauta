@@ -68,8 +68,9 @@ fastboot.forceColdBoot=yes
 if ($Start) {
     $emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
     $logFile = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'out\emulator.log'
-    # -Wipe: its data back to a fresh one (the disk image shrinks: what the tests left goes)
-    $emuArgs = @('-avd', $Name, '-gpu', 'host', '-no-snapstorage', '-no-boot-anim', '-feature', 'Vulkan')
+    # -no-snapshot: no quick-boot image saved at the end (4 GB each); -Wipe: its data back to a fresh one (the disk
+    # image shrinks: what the tests left goes)
+    $emuArgs = @('-avd', $Name, '-gpu', 'host', '-no-snapshot', '-no-snapstorage', '-no-boot-anim', '-feature', 'Vulkan')
     if ($Wipe) { $emuArgs += '-wipe-data' }
     Start-Process -FilePath $emulator -ArgumentList $emuArgs -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" -WindowStyle Minimized
     & adb wait-for-device
