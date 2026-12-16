@@ -13,12 +13,14 @@
 #include <cstdint>
 
 #include <string>
+#include <thread>
 
 #include <fmt/format.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "mk9_platform.h"
 #include "sa2_capture.h"
 #include "renut_engine/gpu/sa2_renut_pacing.h"
 #include "renut_engine/gpu/sa2_renut_yield.h"
@@ -115,6 +117,35 @@ void CountForDisplay() {
     const double seconds = std::chrono::duration<double>(now - since).count();
     g_mk9_fps_game.store(uint32_t(game / seconds + 0.5), std::memory_order_relaxed);
     g_mk9_fps_shown.store(uint32_t(shown / seconds + 0.5), std::memory_order_relaxed);
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-16): once a minute, the game's rate and the picture's with the phone's heat ("[perf]"): a
+    // tester's 20 minutes on a stage read as twenty lines (docs/android/probadores.md)
+    {
+      static uint32_t minute = 0, game_sum = 0, shown_sum = 0, counted = 0;
+      static double game_min = 1e9, shown_min = 1e9, elapsed = 0;
+      const double game_rate = game / seconds, shown_rate = shown / seconds;
+      game_sum += game;
+      shown_sum += shown;
+      elapsed += seconds;
+      game_min = std::min(game_min, game_rate);
+      shown_min = std::min(shown_min, shown_rate);
+      if (++counted >= 60) {
+        const std::string line = fmt::format(
+            "[perf] minute {}: game {:.1f} fps (slowest second {:.0f}), picture {:.1f} fps (slowest {:.0f}), {:.0f} % "
+            "of the frames drawn",
+            ++minute, game_sum / elapsed, game_min, shown_sum / elapsed, shown_min,
+            game_sum ? 100.0 * shown_sum / game_sum : 0.0);
+        // the heat from Java takes a few milliseconds: not on this thread
+        std::thread([line] {
+          const std::string heat = mk9::platform::ThermalState();
+          REXLOG_INFO("{}{}{}", line, heat.empty() ? "" : "; ", heat);
+        }).detach();
+        game_sum = shown_sum = counted = 0;
+        game_min = shown_min = 1e9;
+        elapsed = 0;
+      }
+    }
+#endif
     since = now;
     game = shown = 0;
   }

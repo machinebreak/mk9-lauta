@@ -3,10 +3,13 @@ package site.lauta.mk9;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.util.Log;
 
 import org.libsdl.app.SDLActivity;
@@ -124,6 +127,42 @@ public class MK9Activity extends SDLActivity {
             Log.e(TAG, "no logs menu", e);
             return false;
         }
+    }
+
+    /**
+     * mk9-lauta (2026-12-16): the phone's heat for the game's "[perf]" log line (mk9_frame_counter.cpp, once a minute):
+     * Android's thermal status (0 none, 1 light, 2 moderate, 3 severe: the system slows the phone down from here, 4
+     * critical...), its headroom (Android 11 and later; 1.0 = where it starts slowing down) and the battery's
+     * temperature. Called from a thread of the game's own.
+     */
+    public String thermalState() {
+        StringBuilder out = new StringBuilder();
+        try {
+            PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (power != null) {
+                int status = power.getCurrentThermalStatus();
+                String[] names = {"none", "light", "moderate", "severe", "critical", "emergency", "shutdown"};
+                out.append("thermal ").append(status)
+                        .append(status >= 0 && status < names.length ? " (" + names[status] + ")" : "");
+                if (Build.VERSION.SDK_INT >= 30) {
+                    float headroom = power.getThermalHeadroom(10);
+                    if (!Float.isNaN(headroom)) {
+                        out.append(", headroom ").append(String.format(java.util.Locale.ROOT, "%.2f", headroom));
+                    }
+                }
+            }
+            Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (battery != null) {
+                int tenths = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+                if (tenths != Integer.MIN_VALUE) {
+                    out.append(out.length() > 0 ? ", " : "").append("battery ")
+                            .append(String.format(java.util.Locale.ROOT, "%.1f", tenths / 10.0)).append(" C");
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no thermal state", e);
+        }
+        return out.toString();
     }
 
     /** A page in the browser (the project's, the issues). */

@@ -213,6 +213,22 @@ bool InstallPackage(const std::filesystem::path& apk) {
 
 bool ShareLogs() { return CallActivity("shareLogs", nullptr); }
 
+std::string ThermalState() {
+  Jni jni;
+  if (!jni.type) return {};
+  jmethodID method = jni.env->GetMethodID(jni.type, "thermalState", "()Ljava/lang/String;");
+  if (jni.Failed() || !method) return {};
+  auto text = static_cast<jstring>(jni.env->CallObjectMethod(jni.activity, method));
+  if (jni.Failed() || !text) return {};
+  std::string out;
+  if (const char* chars = jni.env->GetStringUTFChars(text, nullptr)) {
+    out = chars;
+    jni.env->ReleaseStringUTFChars(text, chars);
+  }
+  jni.env->DeleteLocalRef(text);
+  return out;
+}
+
 bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
 
 bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {

@@ -54,6 +54,22 @@ jugar con Wi-Fi; con datos móviles anda, pero el rollback se nota más.
 
 Los logs no tienen datos personales: dicen qué hizo el juego, el modelo de la GPU y su driver.
 
+## Prueba de 20 minutos (rendimiento y calor)
+
+Sirve para saber si un celular aguanta: el juego tiene que ir siempre a 60 cuadros por segundo (la lógica), la imagen
+a 60 en gama media y alta (30 o más en gama baja) y sin que el calor lo frene.
+
+1. Cargá el celular o dejalo con batería de sobra, y cerrá las otras apps.
+2. Entrá a **Práctica**, elegí dos luchadores y un escenario. En las opciones de Práctica poné al rival a pelear solo
+   (la CPU), así hay pelea todo el tiempo.
+3. Dejalo **20 minutos** sin salir (podés tocar los botones o no).
+4. Mandá los logs (ícono **MK9 logs**) con el modelo del celular y el escenario.
+
+Cada minuto, los logs anotan una línea `[perf]` con la velocidad del juego y de la imagen (el promedio y el segundo
+más lento), qué parte de los cuadros se dibujó, el estado térmico de Android (0 normal, 1 leve, 2 moderado, 3 severo:
+desde ahí Android baja la velocidad del celular) y la temperatura de la batería. Con un escenario ya ayuda; con varios,
+mejor.
+
 ## Lo que se sabe hasta ahora
 
 - Probado en el emulador de Android (gráficos de PC): instala, juega Arcade y Práctica con el dedo, entra a salas

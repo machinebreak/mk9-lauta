@@ -56,6 +56,10 @@ std::filesystem::path LaunchPath();
 // logs and dumps, to any app). OpenUrl: a page in the browser.
 bool InstallPackage(const std::filesystem::path& apk);
 bool ShareLogs();
+// mk9-lauta (2026-12-16): Android's thermal status, its headroom and the battery's temperature, as a log line's text
+// ("thermal 1 (light), headroom 0.62, battery 41.3 C"); empty elsewhere. A few milliseconds (a call into Java):
+// not for the game thread.
+std::string ThermalState();
 bool OpenUrl(const std::string& url);
 #endif
 
