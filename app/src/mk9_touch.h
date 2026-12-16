@@ -37,4 +37,9 @@ bool Visible();
 // (mk9_overlay_input.cpp), as the game does through the synthetic pad.
 uint16_t Buttons();
 
+// mk9-lauta (2026-12-16): the layout editor: each control dragged where the player wants it (kept in
+// touch_layout.txt in the app's folder), until its bar's "Listo"; the game gets no touch input meanwhile.
+void StartEditing();
+bool Editing();
+
 }  // namespace mk9::touch

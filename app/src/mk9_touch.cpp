@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <unordered_map>
 
@@ -22,6 +24,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"  // ImGui::RegisterUserTexture
 #include "mk9_overlay_input.h"
+#include "mk9_platform.h"
 #include "online/i18n.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 
@@ -123,18 +126,57 @@ float g_stick_dx = 0, g_stick_dy = 0;           // the knob's offset (-1..1), sn
 
 struct Finger {
   int control = -1;  // the control it holds (kStick's index for the stick)
+  float start_x = 0, start_y = 0;  // the editor: where the drag began, and the control's offset then
+  float start_dx = 0, start_dy = 0;
 };
 std::unordered_map<SDL_FingerID, Finger> g_fingers;
+
+// mk9-lauta (2026-12-16): the layout editor (StartEditing, F2 > Controles > Mover los botones): each control's offset
+// from its default place, in the layout's unit (the screen's height / 1080), kept in touch_layout.txt in the app's
+// folder ("<id> <dx> <dy>" a line). While editing, a finger moves the control it lands on and presses nothing.
+std::atomic<bool> g_editing{false};
+std::array<float, kControlCount> g_offset_x{}, g_offset_y{};
+bool g_layout_loaded = false;
+
+std::filesystem::path LayoutFile() { return mk9::platform::ExeDir() / "touch_layout.txt"; }
+
+void LoadLayout() {
+  g_layout_loaded = true;
+  std::ifstream in(LayoutFile());
+  std::string id;
+  float dx = 0, dy = 0;
+  while (in >> id >> dx >> dy) {
+    for (int i = 0; i < kControlCount; ++i) {
+      if (id == kControls[i].id && std::isfinite(dx) && std::isfinite(dy)) {
+        g_offset_x[size_t(i)] = std::clamp(dx, -2400.0f, 2400.0f);
+        g_offset_y[size_t(i)] = std::clamp(dy, -1080.0f, 1080.0f);
+      }
+    }
+  }
+}
+
+void SaveLayout() {
+  std::ofstream out(LayoutFile(), std::ios::trunc);
+  for (int i = 0; i < kControlCount; ++i) {
+    if (g_offset_x[size_t(i)] != 0 || g_offset_y[size_t(i)] != 0)
+      out << kControls[i].id << ' ' << g_offset_x[size_t(i)] << ' ' << g_offset_y[size_t(i)] << '\n';
+  }
+}
 
 float Unit() { return g_height / 1080.0f * std::clamp(REXCVAR_GET(mk9_touch_scale), 50, 200) / 100.0f; }
 
 void Place() {
+  if (!g_layout_loaded) LoadLayout();
   const float u = Unit();
   const float h = g_height / 1080.0f;  // positions follow the screen, sizes the scale too
   for (int i = 0; i < kControlCount; ++i) {
     const Control& c = kControls[i];
     const float x = c.x * h;
-    g_placed[i] = {c.from_right ? g_width - x : x, c.y * h, c.size * u / 2.0f};
+    const float r = c.size * u / 2.0f;
+    // the player's offset (the editor), the control kept whole on the screen
+    const float cx = (c.from_right ? g_width - x : x) + g_offset_x[size_t(i)] * h;
+    const float cy = c.y * h + g_offset_y[size_t(i)] * h;
+    g_placed[i] = {std::clamp(cx, r, std::max(r, g_width - r)), std::clamp(cy, r, std::max(r, g_height - r)), r};
   }
 }
 
@@ -252,6 +294,36 @@ bool OnFinger(const SDL_Event& event) {
   const SDL_FingerID id = event.tfinger.fingerID;
   const float x = event.tfinger.x * g_width, y = event.tfinger.y * g_height;
   const int stick = StickIndex();
+  if (g_editing.load(std::memory_order_relaxed)) {
+    // the editor: a finger drags the control it lands on (the others go to the editor's bar, ImGui's)
+    const float h = g_height / 1080.0f;
+    switch (event.type) {
+      case SDL_EVENT_FINGER_DOWN: {
+        const int hit = Hit(x, y);
+        if (hit < 0) return false;
+        g_fingers[id] = Finger{hit, x, y, g_offset_x[size_t(hit)], g_offset_y[size_t(hit)]};
+        return true;
+      }
+      case SDL_EVENT_FINGER_MOTION: {
+        auto it = g_fingers.find(id);
+        if (it == g_fingers.end()) return false;
+        const Finger& f = it->second;
+        g_offset_x[size_t(f.control)] = f.start_dx + (x - f.start_x) / h;
+        g_offset_y[size_t(f.control)] = f.start_dy + (y - f.start_y) / h;
+        return true;
+      }
+      case SDL_EVENT_FINGER_UP:
+      case SDL_EVENT_FINGER_CANCELED: {
+        auto it = g_fingers.find(id);
+        if (it == g_fingers.end()) return false;
+        g_fingers.erase(it);
+        SaveLayout();
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
   switch (event.type) {
     case SDL_EVENT_FINGER_DOWN: {
       const int hit = Hit(x, y);
@@ -342,6 +414,7 @@ void DrawCell(ImDrawList* list, int cell, float cx, float cy, float radius, ImU3
 
 // Whether the controls show now: the setting, an overlay window (it takes the finger as a mouse), a controller.
 bool ShouldShow() {
+  if (g_editing.load(std::memory_order_relaxed)) return true;  // the editor shows them whatever the rest says
   const std::string mode = REXCVAR_GET(mk9_touch_controls);
   if (mode == "off") return false;
   if (mk9::overlay_input::AnyOpen()) return false;
@@ -357,6 +430,13 @@ bool ShouldShow() {
 }  // namespace
 
 bool Visible() { return ShouldShow(); }
+
+void StartEditing() {
+  ReleaseAll();
+  g_editing.store(true, std::memory_order_relaxed);
+}
+
+bool Editing() { return g_editing.load(std::memory_order_relaxed); }
 
 uint16_t Buttons() {
   if (!g_shown.load(std::memory_order_relaxed)) return 0;  // hidden: no finger is on them
@@ -383,6 +463,33 @@ bool SDLCALL WatchPads(void*, SDL_Event* event) {
   return true;
 }
 
+// The editor's bar, top centre: what to do, back to the defaults, done.
+void DrawEditorBar() {
+  const ImGuiIO& io = ImGui::GetIO();
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.85f);
+  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                 ImGuiWindowFlags_NoFocusOnAppearing;
+  if (ImGui::Begin("##touch_editor", nullptr, flags)) {
+    ImGui::TextUnformatted(T("Arrastrá cada botón a donde te quede cómodo."));
+    if (ImGui::Button(T("Restablecer"))) {
+      g_offset_x.fill(0);
+      g_offset_y.fill(0);
+      std::error_code ec;
+      std::filesystem::remove(LayoutFile(), ec);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(T("Listo"))) {
+      SaveLayout();
+      g_fingers.clear();
+      g_editing.store(false, std::memory_order_relaxed);
+      REXLOG_INFO("[touch] the layout edited ({})", LayoutFile().string());
+    }
+  }
+  ImGui::End();
+}
+
 class TouchDialog final : public renut::gpu::overlay::Dialog {
  public:
   void Draw() override {
@@ -397,6 +504,8 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
     g_shown.store(true, std::memory_order_relaxed);
     if (!Atlas()) return;
     Place();
+    const bool editing = g_editing.load(std::memory_order_relaxed);
+    if (editing) DrawEditorBar();
     const int alpha = std::clamp(REXCVAR_GET(mk9_touch_opacity), 10, 100) * 255 / 100;
     const ImU32 tint = IM_COL32(255, 255, 255, alpha);
     ImDrawList* list = ImGui::GetBackgroundDrawList();
@@ -414,6 +523,7 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
         continue;
       }
       DrawCell(list, c.cell + (pressed ? 1 : 0), p.cx, p.cy, p.radius * (pressed ? 1.06f : 1.0f), tint);
+      if (editing) list->AddCircle(ImVec2(p.cx, p.cy), p.radius + 4, IM_COL32(240, 190, 60, 220), 48, 3.0f);
       if (c.label && REXCVAR_GET(mk9_touch_labels)) {
         const char* text = T(c.label);
         const ImVec2 size = font ? font->CalcTextSizeA(label_size, FLT_MAX, 0, text) : ImVec2(0, 0);

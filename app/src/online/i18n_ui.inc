@@ -869,3 +869,9 @@
         "that comes with the game. On some phones one runs better than the other: try both.",
         "Automático usa o driver do celular e, se não for suficiente para o jogo, o Turnip: um driver livre para os "
         "Adreno que vem com o jogo. Em alguns celulares um roda melhor que o outro: teste os dois."}},
+      // --- Android: the touch layout editor
+      {"Mover los botones", {"Move the buttons", "Mover os botões"}},
+      {"Arrastrá cada botón a donde te quede cómodo.",
+       {"Drag each button to where it suits you.", "Arraste cada botão para onde ficar confortável."}},
+      {"Restablecer", {"Reset", "Restaurar"}},
+      {"Listo", {"Done", "Pronto"}},

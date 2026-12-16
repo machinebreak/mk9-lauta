@@ -2,6 +2,7 @@
 
 #include "options_ui.h"
 #include "mk9_gpu_driver_android.h"
+#include "mk9_touch.h"
 
 #include "mk9_platform.h"
 
@@ -862,6 +863,11 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     bool labels = rex::cvar::GetFlagByName("mk9_touch_labels") != "false";
     if (ImGui::Checkbox(Tid("Nombres debajo de los botones").c_str(), &labels))
       Set({{"mk9_touch_labels", labels ? "true" : "false"}}, T(labels ? "Nombres: sí" : "Nombres: no"));
+    // mk9-lauta (2026-12-16): the layout editor (mk9_touch.h): this window closes and the buttons can be dragged
+    if (ImGui::Button(Tid("Mover los botones").c_str())) {
+      visible_ = false;
+      mk9::touch::StartEditing();
+    }
     ImGui::Separator();
 #endif
   }
