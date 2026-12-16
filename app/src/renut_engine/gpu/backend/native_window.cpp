@@ -122,8 +122,10 @@ void PreferGameRefreshRate(ANativeWindow *window) {
   static void *const android = dlopen("libandroid.so", RTLD_NOW);
   static const auto set_frame_rate =
       reinterpret_cast<SetFrameRate>(android ? dlsym(android, "ANativeWindow_setFrameRate") : nullptr);
-  if (!set_frame_rate)
+  if (!set_frame_rate) {
+    RGPU_INFO("Display: the system cannot be asked for 60 Hz (ANativeWindow_setFrameRate is Android 11's)");
     return;
+  }
   constexpr int8_t kFixedSource = 1;  // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE: content at a fixed rate
   const int32_t result = set_frame_rate(window, 60.0f, kFixedSource);
   RGPU_INFO("Display: 60 Hz asked for the game's window ({})", result == 0 ? "accepted" : "refused");

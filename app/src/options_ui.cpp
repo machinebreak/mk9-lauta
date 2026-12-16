@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <string_view>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -1206,6 +1207,8 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
       for (const Choice& c : o.choices) {
         if (ImGui::Selectable(Tid(c.label).c_str(), current == c.value) && current != c.value) {
           Set({{o.key, c.value}}, T(o.label));
+          // mk9-lauta (2026-12-16): a driver chosen by hand gets Turnip's crash guard back to zero
+          if (std::string_view(o.key) == "mk9_gpu_driver") mk9::gpu_driver::ResetFailedStarts();
         }
       }
       ImGui::EndCombo();

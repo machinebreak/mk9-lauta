@@ -16,7 +16,7 @@ set(MK9_VERSION "${PROJECT_VERSION}")
 set(MK9_LAUTA_VERSION "1.4.8")
 # mk9-lauta (2026-12-15): the Android build of that version: 1 to 98 its betas (vX.Y.Z-android.N on GitHub), 99 its
 # release (vX.Y.Z). The APK's versionCode is the version's number times 100 plus it (app/android/app/build.gradle).
-set(MK9_ANDROID_BUILD "1")
+set(MK9_ANDROID_BUILD "2")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

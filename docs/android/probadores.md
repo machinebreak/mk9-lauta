@@ -6,9 +6,11 @@ corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versió
 ## Qué hace falta
 
 - **Un celular con Android 10 o más nuevo y procesador de 64 bits** (arm64): casi todos los de 2019 en adelante.
-- **Vulkan 1.2** con su driver. La mayoría de los Snapdragon (Adreno 600 y 700), Exynos (Mali y Xclipse), MediaTek
-  Dimensity y Helio G (Mali-G57, G68, G77, G610, G710 y más nuevos) lo tienen con el sistema actualizado. Si el celular
-  no puede, el juego lo dice al abrir y deja el detalle en los logs.
+- **Vulkan con direcciones de búfer** (VK_KHR_buffer_device_address) en el driver de la GPU: alcanza con Vulkan 1.1 si
+  tiene esa extensión. La mayoría de los Exynos (Mali y Xclipse), MediaTek Dimensity y Helio G (Mali-G57, G68, G77,
+  G610, G710 y más nuevos) la tienen con el sistema actualizado. En los **Snapdragon** (Adreno 600 y 700) cuyo driver
+  no alcanza, el juego usa solo **Turnip**, el driver libre de Mesa que viene dentro del APK. Si el celular no puede de
+  ninguna forma, el juego lo dice al abrir y deja el detalle en los logs.
 - **Tu copia de Mortal Kombat Komplete Edition de Xbox 360** como imagen `.iso` (la misma que usás en la PC).
 - **Espacio libre**: unos 8 GB para el juego, más lo que ocupa la ISO mientras se instala (unos 7,5 GB). Después de
   instalar podés borrar la ISO.
@@ -31,6 +33,9 @@ perder nada (Android pide confirmar).
   postura, X-Ray y pareja (tag). Arriba a la derecha la pausa y arriba a la izquierda el menú de opciones.
 - **Mandos**: cualquier mando Bluetooth o USB (Xbox, PlayStation, 8BitDo y similares). Al tocar el mando, los botones
   de la pantalla se esconden; al tocar la pantalla, vuelven.
+- **Acomodar los botones**: F2 > Controles > **Mover los botones**. Arrastrá cada botón a donde te quede cómodo;
+  tocá uno y cambiá su tamaño con la barra de arriba. **Listo** guarda; **Restablecer** vuelve a la posición de fábrica.
+  En la misma pestaña están el tamaño y la opacidad de todos juntos, la vibración y los nombres debajo de los botones.
 - Los menús de opciones (F1 online y F2 opciones en la PC) se usan con el dedo.
 
 ## Online
@@ -56,7 +61,16 @@ Los logs no tienen datos personales: dicen qué hizo el juego, el modelo de la G
 - **No probado todavía en celulares reales**: para eso es esta beta.
 - **Mali y PowerVR**: no leen las texturas comprimidas del juego; esta beta las descomprime en el procesador (usa más
   memoria). Si un Mali muestra algo mal, los logs dicen qué.
-- **Algunos Adreno 600** con el driver de fábrica no tienen enteros de 64 bits en los shaders: unos pocos efectos
-  pueden no verse.
+- **Snapdragon y Turnip**: si el driver de fábrica del Adreno no alcanza (Vulkan 1.1 viejo, o sin enteros de 64 bits
+  en los shaders, como casi todos los Adreno 600), el juego arranca con Turnip. Se puede elegir a mano en F2 >
+  Gráficos > Driver de la GPU (Automático, El del celular o Turnip; se aplica al reiniciar). Si Turnip no llega a
+  arrancar dos veces seguidas, el juego vuelve al driver del sistema.
+- **Calidad automática**: la primera vez se elige según la GPU. Los de gama alta (Snapdragon 865 / 888 / 8 Gen 1 y más
+  nuevos, Dimensity 9000, Exynos 2200 y más nuevos) arrancan en Consola (720p); los de gama media en Baja (480p); los
+  demás en Muy baja: 480p y, si no llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a 60). Se cambia en
+  F2 > Gráficos.
+- **Reportes de la beta 1**: un Snapdragon 732G (Adreno 618, Vulkan 1.1.128) se cerraba después de bajar los trajes de
+  Vita: el juego pedía Vulkan 1.2 y se cerraba sin avisar. Desde la beta 2 usa Turnip y, si un celular no puede, lo
+  dice en pantalla. Un Helio G95 (Mali-G76) no abría: hacen falta sus logs para saber por qué.
 - El rendimiento en gama baja y media está por medirse: los FPS de cada reporte son los que van a decidir las calidades
   automáticas de la versión final.

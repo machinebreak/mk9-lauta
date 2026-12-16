@@ -134,14 +134,14 @@ También hay una **beta para celulares Android**: el mismo juego, con controles 
 online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: todavía no se probó en
 celulares reales.
 
-1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.1)
+1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.2)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
 2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
 
 | | Lo que necesitás |
 |---|---|
 | **Sistema** | Android 10 o más nuevo, de 64 bits |
-| **Gráficos** | Vulkan 1.2 (la mayoría de los Snapdragon, Exynos, Dimensity y Helio G desde 2019, con el sistema actualizado) |
+| **Gráficos** | Vulkan con direcciones de búfer (la mayoría de los Snapdragon, Exynos, Dimensity y Helio G desde 2019, con el sistema actualizado); en los Snapdragon con driver viejo el juego usa Turnip, el driver libre de Mesa |
 | **Espacio** | Unos 8 GB, más la ISO mientras se instala |
 
 Cómo reportar y qué se sabe: [guía de la beta](docs/android/probadores.md).

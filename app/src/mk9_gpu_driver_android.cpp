@@ -159,6 +159,11 @@ void UnloadTurnip() {
 
 const char* Current() { return g_turnip.load() ? "turnip" : "system"; }
 
+void ResetFailedStarts() {
+  std::error_code ec;
+  std::filesystem::remove(GuardFile(), ec);
+}
+
 void FramesDone() {
   if (g_turnip.load() && FailedStarts() != 0) {
     SetFailedStarts(0);
@@ -180,6 +185,7 @@ bool LoadTurnip(std::string* why) {
 void UnloadTurnip() {}
 const char* Current() { return "system"; }
 void FramesDone() {}
+void ResetFailedStarts() {}
 }  // namespace mk9::gpu_driver
 
 #endif

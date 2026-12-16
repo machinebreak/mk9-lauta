@@ -29,4 +29,7 @@ const char* Current();
 // The start reached 120 frames (mk9_renderer_start.cpp FramesDone): a start with Turnip counts as good.
 void FramesDone();
 
+// The player chose the driver again (F2): Turnip gets its two tries back, even after two starts that did not get there.
+void ResetFailedStarts();
+
 }  // namespace mk9::gpu_driver
