@@ -60,9 +60,9 @@ Sirve para saber si un celular aguanta: el juego tiene que ir siempre a 60 cuadr
 a 60 en gama media y alta (30 o más en gama baja) y sin que el calor lo frene.
 
 1. Cargá el celular o dejalo con batería de sobra, y cerrá las otras apps.
-2. Entrá a **Práctica**, elegí dos luchadores y un escenario. En las opciones de Práctica poné al rival a pelear solo
-   (la CPU), así hay pelea todo el tiempo.
-3. Dejalo **20 minutos** sin salir (podés tocar los botones o no).
+2. Entrá a **Práctica** y elegí dos luchadores y un escenario: ahí el escenario no cambia y no hay que pasar de pelea.
+   Si en las opciones del rival hay una forma de que pelee solo, activala; si no, peleá vos un rato largo.
+3. Seguí **20 minutos** en ese escenario sin salir.
 4. Mandá los logs (ícono **MK9 logs**) con el modelo del celular y el escenario.
 
 Cada minuto, los logs anotan una línea `[perf]` con la velocidad del juego y de la imagen (el promedio y el segundo
