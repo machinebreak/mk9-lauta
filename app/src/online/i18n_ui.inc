@@ -523,6 +523,8 @@
       {"No se pudo buscar una versión nueva ({}).", {"Could not look for a new version ({}).", "Não foi possível procurar uma versão nova ({})."}},
       {"GitHub no dio la última versión.", {"GitHub did not give the latest version.", "O GitHub não informou a última versão."}},
       {"Tenés la última versión.", {"You have the latest version.", "Você tem a última versão."}},
+      {"La v{} ya está bajada: tocá Instalar ahora.",
+       {"v{} is already downloaded: tap Install now.", "A v{} já foi baixada: toque Instalar agora."}},
       {"La v{} ya está bajada: se instala al reiniciar.",
        {"v{} is already downloaded: it installs at the restart.", "A v{} já foi baixada: instala ao reiniciar."}},
       {"Hay una versión nueva, pero sin el archivo firmado: bajala a mano.",
@@ -817,6 +819,12 @@
       {"La v{} está lista: tocá Instalar ahora.", {"v{} is ready: tap Install now.", "A v{} está pronta: toque Instalar agora."}},
       {"No se pudo abrir el instalador de Android.", {"Android's installer could not be opened.", "Não foi possível abrir o instalador do Android."}},
       {"Confirmá la instalación en la ventana de Android.", {"Confirm the installation in Android's window.", "Confirme a instalação na janela do Android."}},
+      {"Confirmá la instalación en la ventana de Android. Si Android pide permiso para instalar apps de MK9 by Lauta, "
+       "dalo, volvé y tocá Instalar ahora otra vez.",
+       {"Confirm the installation in Android's window. If Android asks for permission to install apps from MK9 by "
+        "Lauta, allow it, come back and tap Install now again.",
+        "Confirme a instalação na janela do Android. Se o Android pedir permissão para instalar apps do MK9 by Lauta, "
+        "permita, volte e toque Instalar agora de novo."}},
       // --- Android: F2 > Controles, the touch controls
       {"Controles táctiles", {"Touch controls", "Controles de toque"}},
       {"Botones en la pantalla", {"On-screen buttons", "Botões na tela"}},

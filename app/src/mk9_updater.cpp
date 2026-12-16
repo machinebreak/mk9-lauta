@@ -54,6 +54,7 @@ extern char** environ;
 
 #include "online/i18n.h"
 #include "online/netplay.h"
+#include "options_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 
 #if defined(_WIN32)
@@ -576,11 +577,21 @@ void Check() {
     g.zip_size = zip_size;
   }
   REXLOG_INFO("[update] newest release {} ({}), this program {}", latest, newer ? "newer" : "not newer",
+#if defined(__ANDROID__)
+              MK9_ANDROID_BUILD < 99 ? fmt::format("{}-android.{}", MK9_LAUTA_VERSION, MK9_ANDROID_BUILD)
+                                     : std::string(MK9_LAUTA_VERSION));
+#else
               MK9_LAUTA_VERSION);
+#endif
   if (!newer) {
     SetStatus(Phase::kUpToDate, mk9::i18n::T("Tenés la última versión."));
   } else if (StagedVersion() == latest) {
+#if defined(__ANDROID__)
+    // an APK goes in by Android's installer, not at the next start
+    SetStatus(Phase::kReady, fmt::format(fmt::runtime(mk9::i18n::T("La v{} ya está bajada: tocá Instalar ahora.")), latest), 1);
+#else
     SetStatus(Phase::kReady, fmt::format(fmt::runtime(mk9::i18n::T("La v{} ya está bajada: se instala al reiniciar.")), latest), 1);
+#endif
   } else if (zip_url.empty() || sig_url.empty()) {
     SetStatus(Phase::kAvailable, mk9::i18n::T("Hay una versión nueva, pero sin el archivo firmado: bajala a mano."));
   } else {
@@ -740,7 +751,10 @@ class Banner : public renut::gpu::overlay::Dialog {
     if (!show) return;
     const ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12), ImGuiCond_Always, ImVec2(0.5f, 0));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(360, 0), ImVec2(std::min(760.0f, io.DisplaySize.x - 24), 600));
+    // mk9-lauta (2026-12-16): the sizes follow the windows' scale (a phone's 760 pixels cut the lines short)
+    const float scale = options_ui::UiScale();
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(360.0f * scale, io.DisplaySize.x - 24), 0),
+                                        ImVec2(std::min(760.0f * scale, io.DisplaySize.x - 24), 600.0f * scale));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoFocusOnAppearing;
@@ -750,7 +764,8 @@ class Banner : public renut::gpu::overlay::Dialog {
     }
     ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1), "mk9-lauta v%s", s.latest.c_str());
     ImGui::SameLine();
-    ImGui::TextDisabled(mk9::i18n::T("(tenés la v%s)"), MK9_LAUTA_VERSION);
+    ImGui::TextDisabled(mk9::i18n::T("(tenés la v%s)"), s.current.c_str());  // an Android beta's own ("-android.N")
+    ImGui::PushTextWrapPos(std::min(740.0f * scale, io.DisplaySize.x - 48));
     ImGui::TextUnformatted(s.message.c_str());
     if (s.phase == Phase::kDownloading) {
       ImGui::ProgressBar(float(s.progress), ImVec2(-1, 0));
@@ -764,9 +779,14 @@ class Banner : public renut::gpu::overlay::Dialog {
     }
     if (s.phase == Phase::kReady) {
       ImGui::TextDisabled("%s", mk9::i18n::T("Tus partidas, opciones y archivos del juego no se tocan."));
+#if defined(__ANDROID__)
+      if (ImGui::Button(mk9::i18n::T("Instalar ahora"))) InstallAndRestart();  // Android's installer, then the new one
+#else
       if (ImGui::Button(mk9::i18n::T("Reiniciar ahora"))) InstallAndRestart();
+#endif
       ImGui::SameLine();
     }
+    ImGui::PopTextWrapPos();
     if (s.phase == Phase::kFailed && !s.page.empty()) {
       if (ImGui::Button(mk9::i18n::T("Bajarla de GitHub"))) Open(s.page);
       ImGui::SameLine();
@@ -890,7 +910,10 @@ void InstallAndRestart() {
     SetStatus(Phase::kFailed, mk9::i18n::T("No se pudo abrir el instalador de Android."));
   } else {
     REXLOG_INFO("[update] Android's installer opened on {}", apk.string());
-    SetStatus(Phase::kReady, mk9::i18n::T("Confirmá la instalación en la ventana de Android."), 1);
+    SetStatus(Phase::kReady,
+              mk9::i18n::T("Confirmá la instalación en la ventana de Android. Si Android pide permiso para instalar "
+                           "apps de MK9 by Lauta, dalo, volvé y tocá Instalar ahora otra vez."),
+              1);
   }
   return;
 #endif

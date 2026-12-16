@@ -102,7 +102,10 @@ public class MK9Activity extends SDLActivity {
                 .appendPath(apk.getName()).build();
         Intent install = new Intent(Intent.ACTION_VIEW);
         install.setDataAndType(uri, "application/vnd.android.package-archive");
-        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        // a new task of its own (CLEAR_TASK): an installer task left open by the last update (its "App installed",
+        // never closed) came back instead of this one's confirmation
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         try {
             startActivity(install);
             return true;
