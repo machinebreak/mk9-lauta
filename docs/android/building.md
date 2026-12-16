@@ -45,3 +45,14 @@ The Android build never runs the code generator: it does not touch `app/mk9_mani
 
 `Android/data/<package>/files` on the phone's shared storage (reachable over USB): `mk9.toml`, `logs`, `cache`,
 `user_data` and, until the installer can read the disc image in place, `game_root` (the extracted game).
+
+## Turnip (Adreno)
+
+The arm64 APK carries Mesa's Turnip (`app/android/prebuilt/arm64-v8a/libvulkan_freedreno.so`) and libadrenotools'
+hooks (built from `app/thirdparty/libadrenotools` with the app). On an Adreno whose own driver cannot draw the game
+(a Vulkan 1.1 driver without buffer device addresses), the renderer loads Turnip instead (`src/mk9_gpu_driver_android.cpp`;
+`mk9_gpu_driver = auto|system|turnip`, F2 > Gráficos on an Adreno). Two starts with Turnip in a row that do not reach
+the game's frames make the next ones keep to the system's driver (`turnip_start.txt` in the app's folder).
+
+To build Turnip again (another Mesa release), in WSL: `tools/android/build_turnip.sh [version]` (what it needs is at
+its top).

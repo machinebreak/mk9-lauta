@@ -47,6 +47,15 @@ foreach ($a in $Abi) {
     )
     # SDL3's shared library (libSDL3rd.so in RelWithDebInfo builds: the SDK's library suffix applies to it too)
     $libs += (Join-Path $sdkOut 'libSDL3rd.so')
+    if ($a -eq 'arm64-v8a') {
+        # mk9-lauta (2026-12-16): Mesa's Turnip for Adrenos whose own driver falls short, and libadrenotools' hooks,
+        # which its loader takes from the app's native library folder (src/mk9_gpu_driver_android.cpp)
+        $libs += (Join-Path $root 'app/android/prebuilt/arm64-v8a/libvulkan_freedreno.so')
+        $hooks = Join-Path $out 'thirdparty\libadrenotools\src\hook'
+        foreach ($hook in 'libhook_impl.so', 'libmain_hook.so', 'libfile_redirect_hook.so', 'libgsl_alloc_hook.so') {
+            $libs += (Join-Path $hooks $hook)
+        }
+    }
     foreach ($lib in $libs) {
         if (-not $lib -or -not (Test-Path $lib)) { throw "missing native library: $lib" }
         Copy-Item $lib $dst

@@ -95,7 +95,10 @@ The Android build (beta) has, inside its libraries, besides the above: [curl](ht
 Stenberg and contributors (curl license, MIT-style; `app/thirdparty/curl`), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)
 3.6.8 (Apache-2.0; `app/thirdparty/mbedtls`), Mozilla's CA certificates as curl.se publishes them (MPL-2.0;
 `app/src/online/cacert.pem`), [SDL](https://libsdl.org) 3 (zlib; its Java activity included) and the LLVM C++ runtime of
-the Android NDK (`libc++_shared.so`, Apache-2.0 with LLVM exceptions).
+the Android NDK (`libc++_shared.so`, Apache-2.0 with LLVM exceptions). Its arm64 build also carries
+[Mesa](https://mesa3d.org)'s Turnip Vulkan driver for Adreno GPUs (MIT; `libvulkan_freedreno.so`, built from the
+signed Mesa 26.3.2 release by `tools/android/build_turnip.sh`) and [libadrenotools](https://github.com/bylaws/libadrenotools)
+by Billy Laws with its linkernsbypass (BSD-2-Clause; `app/thirdparty/libadrenotools`), which loads it.
 
 ### FFmpeg and libmspack (LGPL)
 

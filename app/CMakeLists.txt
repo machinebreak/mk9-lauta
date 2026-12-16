@@ -96,6 +96,7 @@ set(MK9_SOURCES
     src/mk9_brand.cpp
     # mk9-lauta (2026-12-15): the on-screen touch controls (Android; a PC with mk9_touch_controls = on)
     src/mk9_touch.cpp
+    src/mk9_gpu_driver_android.cpp
     src/mk9_input_display.cpp
     # mk9-lauta (2026-11-17): frame data in Practice: each attack's startup and advantage (mk9_frame_data.h).
     src/mk9_frame_data.cpp
@@ -286,6 +287,16 @@ elseif(UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
         target_compile_options(libcurl_static PRIVATE -fvisibility=hidden)
         target_link_libraries(mk9 PRIVATE CURL::libcurl_static android log)
         target_compile_definitions(mk9 PRIVATE MK9_CURL_STATIC=1 CURL_STATICLIB)
+        if(ANDROID_ABI STREQUAL "arm64-v8a")
+            # mk9-lauta (2026-12-16): libadrenotools (thirdparty/libadrenotools, BSD-2-Clause): Mesa's Turnip
+            # (android/prebuilt, tools/android/build_turnip.sh) on an Adreno whose own Vulkan driver falls short
+            # (src/mk9_gpu_driver_android.cpp). Its hooks are libraries of their own, packaged beside libmain.so
+            # (tools/android/build_apk.ps1): the driver's loader finds them in the app's native library folder.
+            add_subdirectory(thirdparty/libadrenotools)
+            target_link_libraries(mk9 PRIVATE adrenotools)
+            add_dependencies(mk9 main_hook file_redirect_hook gsl_alloc_hook hook_impl)
+            target_compile_definitions(mk9 PRIVATE MK9_ADRENOTOOLS=1)
+        endif()
     else()
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(MK9_CURL REQUIRED libcurl)

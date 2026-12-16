@@ -1,6 +1,7 @@
 // mk9-lauta (2026-11-11): the renderer's start, watched (mk9_renderer_start.h).
 
 #include "mk9_renderer_start.h"
+#include "mk9_gpu_driver_android.h"
 
 #include "mk9_platform.h"
 
@@ -235,6 +236,7 @@ const char* FallbackAfterVulkan() {
 
 void FramesDone() {
   if (g_presented.load(std::memory_order_relaxed) || g_presented.exchange(true)) return;
+  mk9::gpu_driver::FramesDone();  // mk9-lauta (2026-12-16): a start on Turnip that got here counts as good
   std::lock_guard lock(g_mutex);
   if (!g_api.empty()) Write(g_api, 0, "ok", g_api);
 }

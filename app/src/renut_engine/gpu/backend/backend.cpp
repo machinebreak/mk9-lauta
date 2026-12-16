@@ -372,13 +372,15 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
   // (buffer device addresses, above; descriptor indexing, here): the game's 19,094 shaders are SPIR-V 1.0 (the
   // shader cache, every module's header; the 173 that read by address declare SPV_KHR_physical_storage_buffer), valid
   // on Vulkan 1.1 (spirv-val --target-env vulkan1.1). Phones of 2019-2021 ship such drivers (an Adreno 618's 1.1.128).
-  if (!device->getCapabilities().descriptorIndexing) {
-    if (why)
-      *why = "Vulkan " + std::to_string(major) + "." + std::to_string(minor) +
-             " without descriptor indexing (VK_EXT_descriptor_indexing)";
-    return false;
-  }
+  // (on 1.2 and later descriptor indexing is core: plume's capability, which looks for the extension's name, can be
+  // false there with the renderer working, as on the emulator's Vulkan 1.3)
   if (!vulkan12) {
+    if (!device->getCapabilities().descriptorIndexing) {
+      if (why)
+        *why = "Vulkan " + std::to_string(major) + "." + std::to_string(minor) +
+               " without descriptor indexing (VK_EXT_descriptor_indexing)";
+      return false;
+    }
     RGPU_INFO("Vulkan {}.{}: used as it is (its buffer device addresses and descriptor indexing are extensions)", major,
               minor);
     return true;

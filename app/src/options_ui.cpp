@@ -1,6 +1,7 @@
 // mk9-nx (2026-11-08): the game's options for the players (options_ui.h).
 
 #include "options_ui.h"
+#include "mk9_gpu_driver_android.h"
 
 #include "mk9_platform.h"
 
@@ -94,6 +95,17 @@ struct Option {
   const char* help;
   bool restart = false;  // the game reads it only when it starts
 };
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-16): an Adreno's Vulkan driver (mk9_gpu_driver_android.h), F2 > Gráficos on such a phone
+const Option kGpuDriverOption = {
+    "mk9_gpu_driver",
+    "Driver de la GPU",
+    {{"auto", "Automático"}, {"system", "El del celular"}, {"turnip", "Turnip (Mesa)"}},
+    "Automático usa el driver del celular y, si no le alcanza al juego, Turnip: un driver libre para los Adreno que trae "
+    "el juego. En algunos celulares uno anda mejor que el otro: probá los dos.",
+    true};
+#endif
 
 const std::vector<Option>& GraphicsOptions() {
   static const std::vector<Option> options = {
@@ -505,6 +517,9 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
         DrawPresets();
         ImGui::Separator();
         for (const Option& o : GraphicsOptions()) DrawOption(o);
+#if defined(__ANDROID__)
+        if (mk9::gpu_driver::IsAdreno()) DrawOption(kGpuDriverOption);
+#endif
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(Tid("Controles").c_str(), nullptr, TabFlags("Controles"))) {

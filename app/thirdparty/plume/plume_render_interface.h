@@ -67,6 +67,11 @@ namespace plume {
     struct RenderDevice;
     bool VulkanPipelineRobustnessAvailable(const RenderDevice *device);
 
+    // mk9-lauta (2026-12-16): the Vulkan interfaces made from now on load their functions through this
+    // vkGetInstanceProcAddr (a PFN_vkGetInstanceProcAddr, as void*) instead of the system's Vulkan library: a driver the
+    // app brings (Android: Mesa's Turnip through libadrenotools). nullptr: the system's again.
+    void SetVulkanGetInstanceProcAddr(void *getInstanceProcAddr);
+
     // Interfaces.
 
     struct RenderBufferFormattedView {

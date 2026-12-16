@@ -5419,6 +5419,9 @@ namespace plume {
 
     // VulkanInterface
 
+    // mk9-lauta (2026-12-16): SetVulkanGetInstanceProcAddr's driver (nullptr: the system's Vulkan library)
+    static PFN_vkGetInstanceProcAddr VulkanGetInstanceProcAddrOverride = nullptr;
+
 #if PLUME_SDL_VULKAN_ENABLED
     VulkanInterface::VulkanInterface(RenderWindow sdlWindow) {
 #else
@@ -5445,7 +5448,17 @@ namespace plume {
         }
         VkResult res = VK_SUCCESS;
 #else
-        VkResult res = volkInitialize();
+        VkResult res = VK_SUCCESS;
+        if (VulkanGetInstanceProcAddrOverride != nullptr) {
+            // mk9-lauta (2026-12-16): a driver the app brings (SetVulkanGetInstanceProcAddr)
+            volkInitializeCustom(VulkanGetInstanceProcAddrOverride);
+            if (vkCreateInstance == nullptr || vkEnumerateInstanceExtensionProperties == nullptr) {
+                fprintf(stderr, "plume: the given Vulkan driver has no vkCreateInstance.\n");
+                return;
+            }
+        } else {
+            res = volkInitialize();
+        }
         if (res != VK_SUCCESS) {
             fprintf(stderr, "volkInitialize failed with error code 0x%X.\n", res);
             return;
@@ -5639,6 +5652,10 @@ namespace plume {
         return createdInterface->isValid() ? std::move(createdInterface) : nullptr;
     }
 #endif
+
+    void SetVulkanGetInstanceProcAddr(void *getInstanceProcAddr) {
+        VulkanGetInstanceProcAddrOverride = reinterpret_cast<PFN_vkGetInstanceProcAddr>(getInstanceProcAddr);
+    }
 
     // banjo-nx (2026-10-17): see SetVulkanPipelineRobustnessOff.
     bool VulkanPipelineRobustnessAvailable(const RenderDevice *device) {

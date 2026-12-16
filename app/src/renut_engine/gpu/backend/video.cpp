@@ -4,6 +4,7 @@
  *          list management for the native renderer.
  */
 #include "mk9_renderer_start.h"  // mk9-lauta (2026-11-11): the renderer's start, watched
+#include "mk9_gpu_driver_android.h"  // mk9-lauta (2026-12-16): Turnip on an Adreno that needs it
 #include "renut_engine/gpu/backend/video.h"
 
 #include <cstdio>
@@ -969,6 +970,40 @@ bool Video::CreateHostDevice() {
     RGPU_ERROR("Vulkan on {}: {}", s.device->getDescription().name, vulkan_why);
     s.device.reset();
   }
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-16): an Adreno whose own driver cannot draw this game (or mk9_gpu_driver = turnip): Mesa's
+  // Turnip, which the APK brings (mk9_gpu_driver_android.h); if it makes no usable device either, the system's again
+  if (mk9::gpu_driver::WantTurnip(s.device != nullptr)) {
+    const bool system_usable = s.device != nullptr;
+    std::string turnip_why;
+    s.device.reset();
+    s.render_interface.reset();
+    if (mk9::gpu_driver::LoadTurnip(&turnip_why)) {
+      s.render_interface = CreateRenderInterface();
+      if (s.render_interface)
+        s.device = s.render_interface->createDevice(REXCVAR_GET(renut_gpu_adapter));
+      if (!s.device)
+        turnip_why = s.render_interface ? "no device" : "no Vulkan instance";
+      else if (!VulkanCanDraw(s.device.get(), &turnip_why))
+        s.device.reset();
+    }
+    if (s.device) {
+      RGPU_INFO("Turnip on {}: the renderer runs on Mesa's driver", s.device->getDescription().name);
+      vulkan_why.clear();
+    } else {
+      RGPU_ERROR("Turnip: {}", turnip_why);
+      vulkan_why += (vulkan_why.empty() ? "" : "; ") + std::string("Turnip: ") + turnip_why;
+      mk9::gpu_driver::UnloadTurnip();
+      s.render_interface.reset();
+      if (system_usable) {
+        // Turnip asked for (mk9_gpu_driver = turnip) and not working: the system's driver, which could
+        s.render_interface = CreateRenderInterface();
+        if (s.render_interface)
+          s.device = s.render_interface->createDevice(REXCVAR_GET(renut_gpu_adapter));
+      }
+    }
+  }
+#endif
 #if defined(_WIN32)
   // mk9-lauta (2026-11-15): Vulkan chosen (by the player, or by mk9_hardware for this PC) and not usable here: Direct3D
   // 12 instead, kept for the next starts (mk9_renderer_start.h VulkanUnusable)

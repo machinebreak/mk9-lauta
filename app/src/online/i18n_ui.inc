@@ -859,3 +859,13 @@
       {"La pausa", {"Pause", "A pausa"}},
       {"Deslizar el dedo", {"Swipe", "Deslizar o dedo"}},
       {"Ver más en una ventana", {"See more of a window", "Ver mais de uma janela"}},
+      // --- Android: an Adreno's driver (F2 > Gráficos)
+      {"Driver de la GPU", {"GPU driver", "Driver da GPU"}},
+      {"El del celular", {"The phone's", "O do celular"}},
+      {"Turnip (Mesa)", {"Turnip (Mesa)", "Turnip (Mesa)"}},
+      {"Automático usa el driver del celular y, si no le alcanza al juego, Turnip: un driver libre para los Adreno que "
+       "trae el juego. En algunos celulares uno anda mejor que el otro: probá los dos.",
+       {"Automatic uses the phone's driver and, if it is not enough for the game, Turnip: a free driver for Adreno GPUs "
+        "that comes with the game. On some phones one runs better than the other: try both.",
+        "Automático usa o driver do celular e, se não for suficiente para o jogo, o Turnip: um driver livre para os "
+        "Adreno que vem com o jogo. Em alguns celulares um roda melhor que o outro: teste os dois."}},
