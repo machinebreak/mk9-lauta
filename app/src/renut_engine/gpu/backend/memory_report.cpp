@@ -13,6 +13,9 @@
 #include <windows.h>
 #include <psapi.h>
 #endif
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 #if defined(__SWITCH__)
 #include <malloc.h>
 #include <switch.h>
@@ -58,6 +61,15 @@ ProcessMemory QueryProcessMemory() {
     memory.valid = true;
     memory.private_bytes = counters.PrivateUsage;
     memory.resident_bytes = counters.WorkingSetSize;
+  }
+#elif defined(__APPLE__)
+  // macOS: the physical footprint (what Activity Monitor shows as Memory) and the resident size.
+  task_vm_info_data_t info{};
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+    memory.private_bytes = info.phys_footprint;
+    memory.resident_bytes = info.resident_size;
+    memory.valid = true;
   }
 #elif defined(__linux__)
   // RssAnon: resident anonymous memory, the closest to Windows' private bytes.

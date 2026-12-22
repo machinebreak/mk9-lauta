@@ -25,6 +25,10 @@
 extern char** environ;
 #endif
 
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#endif
 #if defined(__ANDROID__)
 #include <jni.h>
 
@@ -120,6 +124,21 @@ std::filesystem::path LaunchPath() { return ExePath(); }
 // executable's (rex::filesystem::GetExecutablePath: Android/data/<package>/files/mk9), asked for when first needed:
 // SDL's JNI is not ready yet while the library loads (no static evaluation as below).
 std::filesystem::path ExePath() { return rex::filesystem::GetExecutablePath(); }
+#elif defined(__APPLE__)
+// macOS: dyld's path of the executable, resolved once (as Linux's, before the updater can rename it).
+std::filesystem::path ExePath() {
+  static const std::filesystem::path path = [] {
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string buf(size, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) != 0) return std::filesystem::path();
+    std::error_code ec;
+    std::filesystem::path p = std::filesystem::canonical(buf.c_str(), ec);
+    return ec ? std::filesystem::path(buf.c_str()) : p;
+  }();
+  return path;
+}
+const bool kExePathRead = !ExePath().empty();
 #else
 // Read once (at the latest before main, below): /proc/self/exe follows the running file, which the updater renames to
 // mk9.old before the game starts again; the new program would not be found by it then.
@@ -257,6 +276,16 @@ bool StartDetached(const std::filesystem::path&, const std::vector<std::string>&
   return ok;
 }
 #else
+#if defined(__APPLE__)
+std::vector<std::string> OwnArguments() {
+  // macOS: no /proc; dyld keeps the process's argv
+  std::vector<std::string> out;
+  const int argc = *_NSGetArgc();
+  char** argv = *_NSGetArgv();
+  for (int i = 1; i < argc; ++i) out.emplace_back(argv[i]);
+  return out;
+}
+#else
 std::vector<std::string> OwnArguments() {
   // /proc/self/cmdline: the arguments as the process got them, each ended by a NUL
   std::ifstream in("/proc/self/cmdline", std::ios::binary);
@@ -273,6 +302,7 @@ std::vector<std::string> OwnArguments() {
   }
   return out;
 }
+#endif
 
 bool StartDetached(const std::filesystem::path& exe, const std::vector<std::string>& args,
                    const std::filesystem::path& dir) {

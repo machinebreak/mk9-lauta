@@ -1279,7 +1279,7 @@ void FlushTextureFillsLocked() {
       std::memset(f.dst, 0, size_t(f.slice_pitch) * f.depth);
       NoteGoneGuestRead("a texture", f.src.base, f.row_pitch * f.blocks_h, 0);
     }
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-13): Linux: the same guard (guest/guarded_read.h)
     if (!detail::GuardedRead([&] {
           ReadLevel(f.info, f.fetch, f.src, f.blocks_w, f.blocks_h, f.depth, f.dst, f.row_pitch, f.slice_pitch);

@@ -170,8 +170,15 @@ class Pipe {
           if (path.size() >= sizeof(addr.sun_path)) continue;
           addr.sun_family = AF_UNIX;
           std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+#if defined(SOCK_CLOEXEC)
           const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
           if (fd < 0) return false;
+#else
+          // macOS: no SOCK_CLOEXEC; the same flag set right after
+          const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+          if (fd < 0) return false;
+          ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
           if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
             fd_ = fd;
             return true;

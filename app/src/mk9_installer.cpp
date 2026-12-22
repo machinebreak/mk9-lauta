@@ -208,7 +208,9 @@ class Disc {
     } else
 #endif
     fd_ = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+#if defined(POSIX_FADV_SEQUENTIAL)
     if (fd_ >= 0) posix_fadvise(fd_, 0, 0, POSIX_FADV_SEQUENTIAL);
+#endif
     if (fd_ < 0) {
 #endif
       error = T("No se pudo abrir el archivo.");

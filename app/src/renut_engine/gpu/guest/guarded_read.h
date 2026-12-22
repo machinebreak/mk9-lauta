@@ -10,7 +10,7 @@
  */
 #pragma once
 
-#if defined(__linux__) && !defined(__SWITCH__)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
 
 #include <csetjmp>
 #include <mutex>

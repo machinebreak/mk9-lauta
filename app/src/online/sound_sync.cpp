@@ -78,7 +78,8 @@ extern "C" REX_FUNC(__imp__sub_82E46E28);  // FMOD::Event::stop(event, immediate
 constexpr uint32_t kSourceEvent = 0x108;
 
 uint32_t Load32(const uint8_t* base, uint32_t address) {
-  const uint8_t* p = base + address;
+  // GuestPtr: FMOD's objects in the sound's arena above 0xE0000000 are 4 KB further on Windows and macOS arm64
+  const uint8_t* p = rex::memory::GuestPtr(const_cast<uint8_t*>(base), address);
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
 }
 

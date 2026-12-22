@@ -34,6 +34,26 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
         },
         {
+            "name": "mac-pc",
+            "displayName": "macOS Apple silicon, clang, RelWithDebInfo",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/../out/mac",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_C_FLAGS": "-mcpu=apple-m1",
+                "CMAKE_CXX_FLAGS": "-mcpu=apple-m1",
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
+                "REXGLUE_ENABLE_TRACY": "OFF",
+                "REXGLUE_USE_VULKAN": "ON",
+                "REXGLUE_VERSION_OVERRIDE": "1.0.4",
+                "SA2_GLSLANG_VALIDATOR": "${sourceDir}/../out/glslang-mac/StandAlone/glslangValidator"
+            },
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+        },
+        {
             "name": "android-base",
             "hidden": true,
             "description": "Android (docs/android/plan.md), built on Windows with the NDK of tools\\android\\env.ps1",
@@ -76,6 +96,7 @@
     "buildPresets": [
         { "name": "win-pc", "configurePreset": "win-pc" },
         { "name": "linux-pc", "configurePreset": "linux-pc" },
+        { "name": "mac-pc", "configurePreset": "mac-pc" },
         { "name": "android-arm64", "configurePreset": "android-arm64" },
         { "name": "android-x86_64", "configurePreset": "android-x86_64" }
     ]
