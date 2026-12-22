@@ -196,6 +196,11 @@ Run it from `out/mac` with the Vulkan loader beside it:
 as 6 channels). Shaders the build lacks are captured while playing (`out/mac/shader_capture`) and compiled in by the
 next build, as on the other platforms.
 
+The player's app: `tools/release/make_release_macos.sh --zip` makes `MK9 by Lauta.app` and its .zip from `out/mac`
+(no game files: the first start's installer asks for the player's ISO, as on Windows and Linux). The game keeps its
+files beside its program, so the app's launcher copies the program into `~/Library/Application Support/MK9 by Lauta`
+and runs it there. The .tar.gz it also makes is the in-game updater's package (`-macos-arm64.tar.gz`).
+
 What the macOS build does in its own way (the Windows and Linux code is unchanged):
 
 - **MoltenVK**: the renderer points the Vulkan loader at the MoltenVK manifest the build stages

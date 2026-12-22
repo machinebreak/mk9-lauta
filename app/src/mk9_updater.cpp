@@ -91,6 +91,10 @@ constexpr std::string_view kPackageSuffix = "-windows-x64.zip";
 #elif defined(__ANDROID__)
 // mk9-lauta (2026-12-15): the APK, installed by Android's own installer (platform::InstallPackage)
 constexpr std::string_view kPackageSuffix = "-android-arm64.apk";
+#elif defined(__APPLE__)
+// mk9-lauta (2026-12-21): macOS' own (the Linux package would unpack Linux programs over the game): the program's
+// files at the root, as Linux's, for the copy the app runs from (tools/release/make_release_macos.sh)
+constexpr std::string_view kPackageSuffix = "-macos-arm64.tar.gz";
 #else
 constexpr std::string_view kPackageSuffix = "-linux-x64.tar.gz";
 #endif
