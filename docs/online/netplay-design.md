@@ -877,9 +877,12 @@ rechaza con su motivo.
   lenta: los menús responden con retraso": los menús esperan los botones del otro, el juego no se trabó.
 - **Sin noticias del otro** (C5): `SessionInfo` lleva los segundos desde la última palabra del otro y los del corte
   (`mk9_net_timeout_s`, 20). A los 10 s un aviso en el medio de la pantalla dice cuántos quedan antes de que la sesión
-  termine (el log lo anota una vez). Probado matando al invitado: aviso a los 10 s, fin a los 20.
+  termine (el log lo anota una vez). Probado matando al invitado: aviso a los 10 s, fin a los 20. (2026-12-22: el log lo
+  decía, pero el aviso no llegaba a la pantalla porque el juego parado no presentaba nada: ver la interfaz en README.md.)
 - **El cartel en la pelea** (F4, `mk9_online_badge`: F2 > Online): completo, sólo la señal u oculto; los avisos
-  (conexión inestable, esperando al otro, desync) se ven siempre, y en los menús completo.
+  (conexión inestable, esperando al otro, desync) se ven siempre, y en los menús completo. (2026-12-22: vale para toda
+  la sesión, menús incluidos, y las escenas quedan limpias: las entradas de los peleadores, el FINISH HIM, la fatality y
+  la pose del ganador sólo muestran los avisos.)
 - Los tres se prueban con `tools/online/dev/silent_peer.ps1` (una sala del lobby local: el cartel es de las sesiones de
   sala, no de las de UDP directo).
 
@@ -1016,7 +1019,7 @@ la pelea) y en la selección cada uno mueve su cursor y elige su luchador. En la
 relevo (LB) lo pide el que está peleando. Con 3 JUGADORES, el que queda solo en su equipo elige dos luchadores, como en
 el tag de a dos. Sólo hacía falta que la sesión lleve dos mandos por máquina:
 
-- **`mk9_net_local_players` (1 o 2).** La sala lo marca ("Somos dos en esta PC"), y el juego de la sesión lo recibe
+- **`mk9_net_local_players` (1 o 2).** La sala lo marca ("Somos dos acá"), y el juego de la sesión lo recibe
   (`--mk9_net_local_players=2`). El HELLO lo dice (bit 4 de los ajustes) y cada máquina sabe cuántos hay en la otra.
 - **Los paquetes.** Una máquina con dos manda 30 bytes por cuadro en vez de 18: el pad de siempre y los 12 bytes del
   `X_INPUT_GAMEPAD` del segundo (`Pad::bytes2`); hasta 40 cuadros por paquete. La predicción y las comparaciones usan

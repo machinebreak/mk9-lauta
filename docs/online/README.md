@@ -176,8 +176,9 @@ CPU con rollbacks hondos (cada cuadro re-simulado cuesta ~2,5 ms acá) y la plac
 
 ### Los textos de la versión de PC (2026-11-09)
 
-La opción "Xbox LIVE" del menú principal dice **ONLINE (F1)** y su mensaje ("tu perfil no tiene permisos para Xbox
-LIVE") explica que el online se abre con F1, en los seis idiomas (`mk9_localization.h`, `mk9_pc_texts`). Al arrancar,
+La opción "Xbox LIVE" del menú principal dice **ONLINE (F1)**, en los seis idiomas (`mk9_localization.h`,
+`mk9_pc_texts`), y desde 2026-12-22 abre el menú del online en el momento: `sub_82510220` (el pedido de sesión de esa
+opción) termina ahí y llama a `online_ui::Show()`, sin el aviso que tenía el juego. Al arrancar,
 los `Coalesced.*` del jugador se reescriben con esos textos en `cache\localization` y esa carpeta se monta sobre
 `Localization`: el sistema de archivos del SDK ahora toma el montaje más específico
 (`virtual_file_system.cpp`). No se reparten archivos del juego.
@@ -250,7 +251,7 @@ quien reporta.
   `run_game.ps1 -Set "mk9_first_run_done=false;mk9_first_run_test_cycle_s=6;renut_capture_overlay=true" -Snapshots
   "4,10,16,22,28,34"`.
 - **Con el mando** (F2 del plan): LT / RT pasan de a una página las listas largas (`overlay_input::PageScroll`).
-- **Las entradas en pantalla** (H2, `mk9_input_display.h`, F2 > Controles): las direcciones y botones del jugador en
+- **Las entradas en pantalla** (H2, `mk9_input_display.h`, F2 > Interfaz): las direcciones y botones del jugador en
   una pelea, lo último arriba, con los cuadros de cada uno, en notación MK (1-4, BL, TH, SS, TAG). Salen del
   `XINPUT_STATE` crudo que el juego lee por usuario (la interfaz de captura, tag `0x00FF0002` de **16 bytes**: el
   mismo tag trae también un bloque de 20 bytes de cada usuario que no es un mando, y el bloque "procesado"
@@ -285,6 +286,62 @@ quien reporta.
     tarda; la lista de salas dice hace cuánto está abierta cada una. Un espectador que entró 120 s tarde alcanzó el
     vivo en ~40 s sin diferencias; un replay con los cuadros mostrados: 0 de 7800 cuadros distintos.
   - F1 > Perfil muestra el cartel de la pelea con tu foto ("Así te ven en la pelea"); `mk9_plates_test` acepta `me`.
+    (Desde 2026-12-22 la muestra está en F2 > Interfaz.)
+
+### La interfaz con el estilo del juego (2026-12-22)
+
+F1 y F2 son un solo menú, con las letras, los marcos y los adornos de los menús de MK9, y lo que se dibuja arriba de la
+pelea es poco, chico y se puede apagar cosa por cosa.
+
+- **El arte sale de los archivos del jugador** (`ui/mk_art.h`): el programa no trae ninguno. Al arrancar, un hilo lee
+  los paquetes de los menús (`ui_ps_ladder`, `ui_s_mainmenu`, `ui_i_tower_hud`, `ui_o_lan_chatroom`, `ui_c_buttonLib`,
+  `ui_i_recorder`...) con `mk9_package.h`, que descomprime el paquete, busca el `Texture2D` y deshace el orden en mosaico
+  de la Xbox 360. De ahí salen las letras (el atlas de "Birch Std", con el lugar de cada letra según la película de
+  Scaleform), el marco dorado, el selector, los botones del mando, las caras de los luchadores y las ilustraciones de los
+  escenarios. Si algo falta o todavía no cargó, se dibuja con formas simples y Barlow: nada depende de que estén.
+- **El estilo** (`ui/mk_style.h`): los colores, las letras (`Words`), los botones, los interruptores, los selectores, los
+  marcos. Todo se mide en "unidades" (`U(x)`: 1 píxel en 720p y 1080p con el tamaño automático) y por debajo de
+  1120×600 unidades (un celular, una ventana chica) la disposición es la angosta (`NarrowScreen`).
+- **El menú** (`ui/hub.h`): la columna de páginas, el recuadro del jugador siempre arriba a la derecha y los botones que
+  se usan abajo. Las páginas las dibujan `online_ui.cpp` (jugar, sala, chat, perfil, replays) y `options_ui.cpp`
+  (opciones, acerca de, apoyar). En una sesión es un panel a la derecha que deja ver la pelea.
+- **Sobre la pelea** (`online/online_hud.h`): los nombres debajo de las barras, la conexión abajo al centro, los mensajes
+  a la izquierda arriba de la barra de súper, el renglón para escribir (`mk9_chat_key`, T) y las frases del mando
+  (BACK + la cruceta, `mk9_chat_phrases`). Las escenas quedan limpias: los nombres y la conexión entran con las barras del
+  primer round (`fight_state::RoundStarted`) y se van en el FINISH HIM; hasta ahí y desde ahí, sólo los avisos de
+  problemas. En Práctica, la frame data en un renglón debajo del reloj y la grabación en una barra abajo. Los avisos
+  (versión nueva, API cambiada) están en `ui/notices.h` y sólo salen en los menús.
+- **F2 > Interfaz** junta los interruptores: `mk9_online_badge`, `mk9_plates_names`, `mk9_plates_avatars`,
+  `mk9_plates_record`, `mk9_chat_fight`, `mk9_chat_key`, `mk9_chat_phrases`, `mk9_notice_room`, `mk9_notice_focus`,
+  `mk9_online_notify`, `mk9_frame_data`, `mk9_practice_panel`, `mk9_input_display`, `mk9_show_fps`, `mk9_menu_card` y
+  `mk9_brand_menu`.
+- **Verlo sin el juego** (`tools/ui_preview`): dibuja las pantallas de verdad en un PNG, con jugadores y salas
+  inventados. `tools\ui_preview\build.ps1` lo compila (necesita `out\pc`); después
+  `out\ui_preview\ui_preview.exe play salida.png --size 1920x1080` (`--list` da las escenas; `--size 2400x1080 --scale
+  2.5` es un celular; `--lang 1` inglés y `9` portugués; `--back foto.png` pone una captura de fondo; `--press DOWN,RIGHT,A`
+  aprieta botones y dice dónde quedó el foco).
+- **Los textos**: la clave es el texto en español. `python tools\i18n_missing.py` dice cuáles no están en inglés y
+  portugués.
+- **En el juego con guion**: `UI:A` o `UI:BACK+Y` en `mk9_script` es un mando que sólo ven estas pantallas; el del juego
+  va aparte (para las dos cosas, los dos: `46 A;46 UI:A`).
+
+Tres arreglos que salieron de probarlo:
+
+- **Los avisos con el juego esperando** (`Video::PresentOverlayOnly`): si el juego del rival se cerraba, el de acá esperaba
+  sus botones 20 s sin presentar un solo cuadro. El aviso "Sin noticias de…", su "Salir ahora" y el menú se armaban pero
+  no llegaban a la pantalla, en PC y en Android. Ahora, con el juego parado, se presenta el último cuadro con lo nuestro
+  encima cada vez que cambia algo (`overlay::HasNews`); quieto, no se presenta nada. Y los mandos (y en el celular el
+  botón del menú) se siguen leyendo durante la espera (`ScreensDuring` en `netplay.cpp`): se leían una vez por cuadro.
+- **La imagen entera** (`FitFrame`): en una pantalla más ancha que 16:9 (los celulares, un monitor 21:9) se recortaba
+  hasta un 15 % de alto, medias barras de vida y el reloj. Ahora no se recorta nada de alto y sobran bandas a los
+  costados; en 16:10 se sigue llenando la pantalla como antes.
+- **Por qué no pueden pelear** (`State::content_why`): si uno tiene a Kratos o los trajes de PS Vita y el otro no, el
+  motivo queda a la vista en la sala de los dos; al host sólo se lo decía el chat.
+
+Medido con esto puesto (build de Windows, D3D12): pareja de 150 s con 50 ms de lag y 40 de variación, 3.485 cuadros
+comparados, 220 rollbacks (hasta 4 cuadros), 0 desincronizaciones y 60 fps; rey de la colina de tres, ~5.110 cuadros
+comparados en cada uno, 0 desincronizaciones; una sala entre la PC y el emulador de Android jugada con el dedo, 836 cuadros
+comparados, 85 rollbacks, 0 desincronizaciones.
 
 ## Estado
 

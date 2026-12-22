@@ -60,7 +60,7 @@ the ninjas, Mileena and Skarlet, and Kenshi's and Skarlet's alternate ones), eac
 few seconds at the first start from your own game files (about 600 MB in `cache/costumes`; the game files are not
 touched), nine of them with the PS Vita's own models and textures, from a separate pack of about 15 MB the game
 downloads by itself ([mk9-lauta-vita-costumes](https://github.com/machinebreak/mk9-lauta-vita-costumes)), and
-**F2 > Controls** turns them off. If you like, the character select shows the fighters in 3D (**F2 > Controls**): in
+**F2 > Game** turns them off. If you like, the character select shows the fighters in 3D (**F2 > Game**): in
 the costume you choose, in their stance, and when picked each one taunts its rival, looking at it, with one of its
 Story lines (in the game's language) or its pre-fight intro. In
 Practice each attack shows its frame data (startup and advantage on hit or on block),
@@ -181,7 +181,7 @@ server running (the rooms, quick match and the connections between players) and 
 - **[Ko-fi](https://ko-fi.com/lautatwt)**: from any country.
 
 Donations are voluntary and unlock nothing: the game is and will stay free for everyone. In the game, all of this is in
-**F2 > Apóyame** (or the main menu's **Support** button).
+**Support**, at the bottom left of the F1 and F2 menu (or the main menu's **Support** button).
 
 **Thank you, Irrit8!** Their donation brought the opponent's recording in Practice, now there for everyone.
 

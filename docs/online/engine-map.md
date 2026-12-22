@@ -278,7 +278,7 @@ de después.
 
 ## La selección en 3D (2026-11-24, `mk9_select_preview.cpp`)
 
-F2 > Controles, "Personajes en 3D en la selección" (`mk9_select_preview`, apagada de fábrica, se prende y se apaga en
+F2 > Juego, "Personajes en 3D en la selección" (`mk9_select_preview`, apagada de fábrica, se prende y se apaga en
 vivo): en la selección de personaje (estado 7) cada lado muestra a su luchador en 3D en vez de su ilustración, con el
 traje que se está eligiendo, en guardia, y al elegirlo se burla de su rival. Sólo offline.
 

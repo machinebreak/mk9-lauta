@@ -24,19 +24,21 @@ corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versió
    la versión correcta y se copian ~7 GB a la carpeta del juego (tarda unos minutos; no cierres la app).
 4. Listo: el juego arranca. Las próximas veces abre directo.
 
-Si ya tenés el juego instalado y sale una beta nueva, **F2 > Acerca de > Buscar ahora** la encuentra y la instala sin
-perder nada (Android pide confirmar).
+Si ya tenés el juego instalado y sale una beta nueva, el menú (el botón de arriba a la izquierda) la encuentra en
+**Acerca de > Buscar ahora** y la instala sin perder nada (Android pide confirmar).
 
 ## Controles
 
 - **Táctiles**: palanca a la izquierda; a la derecha 1-2-3-4 (golpe y patada, adelante y atrás), bloqueo, agarre,
-  postura, X-Ray y pareja (tag). Arriba a la derecha la pausa y arriba a la izquierda el menú de opciones.
+  postura, X-Ray y pareja (tag). Arriba a la derecha la pausa y arriba a la izquierda el menú (si estás en una sala, abre en su página).
 - **Mandos**: cualquier mando Bluetooth o USB (Xbox, PlayStation, 8BitDo y similares). Al tocar el mando, los botones
   de la pantalla se esconden; al tocar la pantalla, vuelven.
-- **Acomodar los botones**: F2 > Controles > **Mover los botones**. Arrastrá cada botón a donde te quede cómodo;
-  tocá uno y cambiá su tamaño con la barra de arriba. **Listo** guarda; **Restablecer** vuelve a la posición de fábrica.
+- **Acomodar los botones**: en el menú, Opciones > Controles > **Mover los botones**. Arrastrá cada botón a donde te quede cómodo;
+  tocá uno y cambiá su tamaño con la barra de arriba. **Guardar** termina; **Restablecer** vuelve a la posición de fábrica.
   En la misma pestaña están el tamaño y la opacidad de todos juntos, la vibración y los nombres debajo de los botones.
-- Los menús de opciones (F1 online y F2 opciones en la PC) se usan con el dedo.
+- El menú (el online, el chat, tu perfil y las opciones) se usa con el dedo; el botón Atrás de Android lo cierra.
+- **Escribir en la pelea**: en una sala, el botón del globito (arriba) abre un renglón con frases ya hechas y el
+  teclado del celular, sin salir de la pelea.
 
 ## Online
 
@@ -45,12 +47,12 @@ jugar con Wi-Fi; con datos móviles anda, pero el rollback se nota más.
 
 ## Cómo reportar
 
-1. Tocá el ícono **MK9 logs** (aparece junto al del juego) o **F2 > Acerca de > Mandar los logs**.
+1. Tocá el ícono **MK9 logs** (aparece junto al del juego) o, en el menú, **Acerca de > Mandar los logs**.
 2. Elegí Discord (o WhatsApp, o el mail) y mandalos al canal de la beta.
 3. Escribí en el mensaje:
    - **el modelo del celular** (por ejemplo, Samsung Galaxy A54 o Redmi Note 12);
    - **qué pasó** (no abre, pantalla negra, se cerró en tal momento, gráficos rotos, lento);
-   - **cómo anda**: los FPS en el menú y en una pelea (F2 > Pantalla e idioma > Mostrar los FPS), y si se calienta.
+   - **cómo anda**: los FPS en el menú y en una pelea (Opciones > Interfaz > Cuadros por segundo), y si se calienta.
 
 Los logs no tienen datos personales: dicen qué hizo el juego, el modelo de la GPU y su driver.
 

@@ -11,7 +11,8 @@ pelea, el borde en reposo, el sonido afuera) está en `netplay-design.md`.
 | Camino propio | `ice_link.h` (libjuice 1.7.4) | ICE entre las dos PCs: directo, por los NAT, o por el TURN del lobby; el apretón de manos va por el relay de la sala |
 | Sala | `room.h` | Una sala de dos: crear (pública o privada), unirse (lista, código o partida rápida), chat de la sala, listos, arranque |
 | Sesión | `session.h` | Al arrancar la sala, cada juego se vuelve a abrir ya unido, con un perfil nuevo |
-| Pantallas online | `online_ui.h` (F1) | Nombre, lobby, salas, chats; en la sesión, la insignia del rival y el fin de la sesión |
+| Pantallas online | `online_ui.h` (F1) | Las páginas del menú: jugar, sala, chat, perfil, replays; el fin de la sesión |
+| Sobre la pelea | `online_hud.h` | Los nombres, la conexión, los mensajes, el renglón para escribir y las frases del mando |
 | Opciones | `../../app/src/options_ui.h` (F2) | Presets gráficos y opciones en castellano; el retraso de entrada de las peleas |
 | Perfil del P2 | `../../app/src/mk9_profile_prompt.cpp` | El jugador sin perfil de Xbox sigue sin guardar, sin la pregunta del juego |
 
@@ -123,16 +124,15 @@ a los 10 s (o con su botón): `session::Back` abre el juego de nuevo sin la sesi
 
 ## Las pantallas (F1)
 
-Sin nombre guardado, la ventana se abre sola: el nombre es obligatorio para jugar online (`online_name.txt` junto al
-ejecutable; `mk9_online_name` lo pisa). Pestañas: **Salas** (partida rápida, crear sala pública o privada, unirse con
-código, lista de salas abiertas con "Entrar"), **Sala** (código y "Copiar código", host y rival, listo, salir, chat de
-la sala), **Chat global** (hora, nombre, insignia de staff, errores del servidor: lento, links, silenciado). En la
-sesión: arriba a la derecha "vs Rival - N ms" (y "Esperando a Rival... N s" si el juego espera sus entradas), la
-pestaña Sala con el ping y "Terminar la sesión y volver al lobby"; con la ventana cerrada, un aviso arriba con cada
-mensaje nuevo de la sala.
+Son páginas del menú del overlay (`ui/hub.h`; README.md, "La interfaz con el estilo del juego"). Sin nombre guardado se
+abre solo: el nombre es obligatorio para jugar online (`online_name.txt` junto al ejecutable; `mk9_online_name` lo pisa).
+**Jugar online** (partida rápida, 2 contra 2, Rey de la colina, crear sala, entrar con un código, salas abiertas), **Sala**
+(código y "Copiar", los dos frente a frente, listo, salir, chat de la sala), **Chat** (el global: hora, nombre, insignia de
+staff, errores del servidor: lento, links, silenciado), **Perfil** y **Replays**. En la sesión, `online_hud.h` dibuja la
+conexión abajo al centro (y "Esperando a Rival... N s" si el juego espera sus entradas), los nombres debajo de las barras
+y los mensajes a la izquierda; F1 abre un panel a la derecha con el ping, el chat y "Terminar la sesión".
 
-El overlay se queda con el teclado mientras un campo de texto lo tiene (no llega al juego) y dibuja con Segoe UI
-(acentos y eñes).
+El overlay se queda con el teclado mientras un campo de texto lo tiene (no llega al juego; los mandos siguen).
 
 ## Pruebas
 

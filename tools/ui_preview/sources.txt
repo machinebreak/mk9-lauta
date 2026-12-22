@@ -1,0 +1,14 @@
+# The app's own sources the preview builds besides app/src/ui (one a line).
+app\src\online\i18n.cpp
+app\src\online\flags.cpp
+app\src\online\online_buttons.cpp
+app\src\online\online_ui.cpp
+app\src\online\online_hud.cpp
+app\src\options_ui.cpp
+app\src\mk9_brand.cpp
+app\src\mk9_platform.cpp
+app\src\mk9_frame_data.cpp
+app\src\mk9_practice_record.cpp
+app\src\mk9_input_display.cpp
+app\src\first_run_ui.cpp
+app\src\mk9_touch.cpp
