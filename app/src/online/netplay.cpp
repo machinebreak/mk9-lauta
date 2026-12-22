@@ -93,6 +93,7 @@
 // second players).
 
 #include "mk9_kratos.h"
+#include "mk9_overlay_input.h"
 #include "mk9_vita_costumes.h"
 #include "mk9_platform.h"
 #include "online/netplay.h"
@@ -1788,6 +1789,17 @@ void RevivePaths() {
   });
 }
 
+// mk9-lauta (2026-12-22): the controllers for the overlay's windows are read as each frame starts, on this thread: a wait
+// long enough to notice goes on reading them, or the menu (its way out) and the warning about a silent player had no
+// controller, and on a phone no menu button, until the other player came back or the session ended.
+void ScreensDuring(uint64_t wait_start) {
+  static uint64_t read_at = 0;
+  const uint64_t now = NowUs();
+  if (now - wait_start < 100000 || now - read_at < 16000) return;
+  read_at = now;
+  mk9::overlay_input::OnFrame();
+}
+
 // Waits until done() (receiving, resending this side's inputs every 4 ms) or a machine goes quiet for the timeout.
 template <typename Done>
 void WaitFor(Done done) {
@@ -1801,6 +1813,7 @@ void WaitFor(Done done) {
     if (g.ended) break;
     if (NowUs() - OldestSentUs() > 4000) SendInputs();
     RevivePaths();
+    ScreensDuring(wait_start);
     if (const int quiet = Quietest(); quiet >= 0 && NowUs() - g.peers[quiet].last_heard_us > TimeoutUs()) {
       REXLOG_ERROR("[net] no word from player {} for {} s", quiet + 1, TimeoutUs() / 1000000);
       EndSession(EndReason::kPeerLost, false);
@@ -2170,6 +2183,7 @@ bool Handshake() {
     Receive();
     TakeEndRequest();
     if (g.ended) return false;
+    ScreensDuring(start);
     bool other_version = false, other_count = false;
     ForPeers([&](int, Peer& peer) {
       if (peer.version < 0) return;
@@ -2246,6 +2260,7 @@ bool WaitAtBarrier() {
     Receive();
     TakeEndRequest();
     if (g.ended) break;
+    ScreensDuring(start);
     const int quiet = Quietest();
     if ((quiet >= 0 && NowUs() - g.peers[quiet].last_heard_us > TimeoutUs()) || NowUs() - start > TimeoutUs() * 3) {
       REXLOG_ERROR("[net] player {} never reached the barrier of epoch {}", missing() + 1, next);

@@ -724,7 +724,10 @@ void Video::PresentOverlayOnly() {
   // new image's memory is not cleared (Vulkan's came zeroed), a full-screen frame of other data. With the overlay up
   // the last frame is presented under it, but only from a texture a resolve wrote (else the overlay on black).
   // banjo_renut_stall_present = true: as before.
-  if (s.guest_ready && !banjo::renut_gpu::StallPresentOn() && !OverlayDrawer::HasLatest())
+  // mk9-lauta (2026-12-22): that looked only at the SDK's own menus. In a session, the game waiting for a player whose
+  // game had closed left the picture still for 20 s: neither the "no word from" warning with its way out nor the menu
+  // (F1) was ever on the display. Our overlay's frame is presented too, each time it is not the one already there.
+  if (s.guest_ready && !banjo::renut_gpu::StallPresentOn() && !OverlayDrawer::HasLatest() && !overlay::HasNews())
     return;
   PresentImage image =
       s.guest_ready && s.last_front_buffer ? FrontBufferImageLocked(s.last_front_buffer) : PresentImage{};

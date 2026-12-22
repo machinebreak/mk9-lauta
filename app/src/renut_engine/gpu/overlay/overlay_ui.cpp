@@ -158,7 +158,23 @@ struct Frame {
   std::vector<ImDrawVert> vertices;
   std::vector<ImDrawIdx> indices;
   std::vector<Command> commands;
+  uint64_t serial = 0;  // mk9-lauta (2026-12-22): the same while the builds draw the same (HasNews)
 };
+
+// Whether two builds draw the same picture.
+bool SamePicture(const Frame &a, const Frame &b) {
+  const auto same = [](const auto &x, const auto &y) {
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
+  };
+  return a.width == b.width && a.height == b.height &&
+         std::equal(a.commands.begin(), a.commands.end(), b.commands.begin(), b.commands.end(),
+                    [](const Command &x, const Command &y) {
+                      return x.texture == y.texture && x.index_offset == y.index_offset &&
+                             x.index_count == y.index_count && x.vertex_offset == y.vertex_offset &&
+                             x.clip.x == y.clip.x && x.clip.y == y.clip.y && x.clip.z == y.clip.z && x.clip.w == y.clip.w;
+                    }) &&
+         same(a.vertices, b.vertices) && same(a.indices, b.indices);
+}
 // What ImGui asked of its textures (font atlas pages) since the renderer last
 // looked: the whole texture again for a creation or an update.
 struct TextureRequest {
@@ -173,6 +189,7 @@ struct TextureRequest {
 // thread (building) and the presenting thread (drawing) take it.
 std::mutex g_frame_mutex;
 Frame g_frame;
+uint64_t g_drawn_serial = 0;  // the frame the last present drew
 std::vector<TextureRequest> g_texture_requests;
 ImTextureID g_next_texture = 1;
 std::chrono::steady_clock::time_point g_last_build;
@@ -347,6 +364,7 @@ void BuildFrame(float width, float height) {
       frame.commands.push_back(command);
     }
   }
+  frame.serial = SamePicture(frame, g_frame) ? g_frame.serial : g_frame.serial + 1;
   g_frame = std::move(frame);
 }
 
@@ -1196,8 +1214,14 @@ void SetFingerHandler(FingerHandler handler) {
 #endif
 }
 
+bool HasNews() {
+  std::lock_guard lock(g_frame_mutex);
+  return g_frame.serial != g_drawn_serial || !g_texture_requests.empty();
+}
+
 void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) {
   std::lock_guard lock(g_frame_mutex);
+  g_drawn_serial = g_frame.serial;
   if (!g_texture_requests.empty())
     ApplyTextureRequests();
   const Frame &frame = g_frame;
