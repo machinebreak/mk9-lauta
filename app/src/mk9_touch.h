@@ -6,12 +6,14 @@
 // menus, every mode and the online (with "Botones en el online") work as with one.
 //
 // Left: an 8-way stick. Right: 1-4 (front punch, back punch, front kick, back kick: X, Y, A, B), block (RT), throw
-// (RB), flip stance (LT), tag (LB), X-Ray (LT + RT). Top: pause (START) and the menu (BACK + START: the options, F2).
+// (RB), flip stance (LT), tag (LB), X-Ray (LT + RT). Top: pause (START), the menu (BACK + START: the options, F2) and,
+// in a session, a message to the room.
 // A finger may slide from one button to the next. They hide while an overlay window is open (F1, F2, the first
 // start's steps: those take the finger as a mouse) and, in "auto", while a real controller is connected.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 union SDL_Event;
@@ -37,9 +39,15 @@ bool Visible();
 // (mk9_overlay_input.cpp), as the game does through the synthetic pad.
 uint16_t Buttons();
 
+// mk9-lauta (2026-12-22): the chat's button, on the screen while a session offers it (online_hud.cpp, each frame); and
+// whether it was touched since this was last asked.
+void OfferChat(bool offered);
+bool TakeChat();
+
 // mk9-lauta (2026-12-16): the layout editor: each control dragged where the player wants it (kept in
-// touch_layout.txt in the app's folder), until its bar's "Listo"; the game gets no touch input meanwhile.
-void StartEditing();
+// touch_layout.txt in the app's folder), until its bar's "Guardar"; the game gets no touch input meanwhile.
+// `done` runs once the player saves (UI thread).
+void StartEditing(std::function<void()> done = {});
 bool Editing();
 
 }  // namespace mk9::touch

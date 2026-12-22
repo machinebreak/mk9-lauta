@@ -5,6 +5,7 @@
 #include "imgui_internal.h"  // ImGui::RegisterUserTexture
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -18,12 +19,17 @@
 #include "first_run_ui.h"
 #include "mk9_kratos.h"
 #include "mk9_overlay_input.h"
+#include "mk9_touch.h"
 #include "mk9_updater.h"
 #include "options_ui.h"
 #include "online/fight_state.h"
 #include "online/i18n.h"
 #include "online/netplay.h"
+#include "online/online_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#include "ui/hub.h"
+#include "ui/mk_art.h"
+#include "ui/mk_style.h"
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -32,8 +38,11 @@
 #include "../../sdk/thirdparty/stb/stb_image.h"
 
 REXCVAR_DEFINE_BOOL(mk9_brand_menu, true, "MK9",
-                    "The game's main menu shows MK9 Online by Lauta and Lauta's social networks at the bottom right "
+                    "The game's main menu shows MK9 By Lauta and Lauta's social networks at the bottom right "
                     "(mk9_brand.h)");
+REXCVAR_DEFINE_BOOL(mk9_menu_card, true, "MK9",
+                    "The game's main menu shows the player's card (picture, flag, name, record) and how many are online "
+                    "at the top right (mk9_brand.h)");
 
 namespace mk9::brand {
 namespace {
@@ -141,23 +150,6 @@ ImU32 Mix(ImU32 a, ImU32 b, float t) {
   return channel(IM_COL32_R_SHIFT) | channel(IM_COL32_G_SHIFT) | channel(IM_COL32_B_SHIFT) | channel(IM_COL32_A_SHIFT);
 }
 
-// A light color behind (Kick's green, X's white): the icon and the words in black on it.
-bool Light(ImU32 color) {
-  const float r = float((color >> IM_COL32_R_SHIFT) & 0xFF), g = float((color >> IM_COL32_G_SHIFT) & 0xFF),
-              b = float((color >> IM_COL32_B_SHIFT) & 0xFF);
-  return 0.299f * r + 0.587f * g + 0.114f * b > 160.0f;
-}
-
-ImFont* Strong() {
-  ImFont* font = renut::gpu::overlay::StrongFont();
-  return font ? font : ImGui::GetFont();
-}
-
-ImFont* Title() {
-  ImFont* font = renut::gpu::overlay::TitleFont();
-  return font ? font : ImGui::GetFont();
-}
-
 }  // namespace
 
 const Link& LinkOf(Social social) { return kLinks[int(social)]; }
@@ -206,12 +198,13 @@ bool SocialButton(Social social, const ImVec2& size, bool solid, const char* lab
   ImGui::PushID(int(social));
   ImGui::PushID(text);
   const ImVec2 at = ImGui::GetCursorScreenPos();
-  const bool pressed = ImGui::InvisibleButton("##social", size);
+  const bool pressed = ui::Pressable("##social", size);
   const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
   const bool held = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
   if (ImGui::IsItemHovered()) {
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    if (*link.url) ImGui::SetTooltip("%s", link.url);
+    if (!*text) ImGui::SetTooltip("%s", T(link.label));  // the icon alone: what it is
+    else if (*link.url) ImGui::SetTooltip("%s", link.url);
     else if (link.copy) ImGui::SetTooltip("%s", T("Copiar el alias de Mercado Pago"));
   }
   // mk9-lauta (2026-11-17): a button that copies (Mercado Pago's alias) says so for two seconds instead of its words
@@ -222,48 +215,45 @@ bool SocialButton(Social social, const ImVec2& size, bool solid, const char* lab
     REXLOG_INFO("[brand] {}'s alias copied", link.name);
   }
   const bool copied = link.copy && ImGui::GetTime() - copied_at[int(social)] < 2.0;
-  const char* shown = copied ? T("¡Copiado!") : text;
   ImDrawList* list = ImGui::GetWindowDrawList();
   const ImVec2 end(at.x + size.x, at.y + size.y);
-  const float rounding = size.y * 0.24f;
-  const ImU32 text_color = IM_COL32(236, 236, 240, 255);
-  ImU32 fill, border, icon, words;
+  const ImU32 black = IM_COL32(0, 0, 0, 255);
+  ImU32 top, bottom, border, icon;
+  ui::Ink ink = ui::kInkButton;
   if (solid) {
-    fill = held ? Mix(link.color, IM_COL32(0, 0, 0, 255), 0.30f)
-         : hovered ? Mix(link.color, IM_COL32(0, 0, 0, 255), 0.18f)
-                   : link.color;
-    border = fill;
-    icon = words = Light(link.color) ? IM_COL32(10, 10, 12, 255) : IM_COL32_WHITE;
+    const ImU32 fill = held ? Mix(link.color, black, 0.45f) : hovered ? Mix(link.color, black, 0.12f) : Mix(link.color, black, 0.30f);
+    top = fill;
+    bottom = Mix(fill, black, 0.42f);
+    border = Mix(link.color, IM_COL32_WHITE, hovered ? 0.55f : 0.20f);
+    icon = IM_COL32_WHITE;
+    ink.outline = Mix(link.color, black, 0.80f);
+    ink.top = IM_COL32_WHITE;
+    ink.bottom = IM_COL32(244, 236, 226, 255);
   } else {
-    const ImU32 base = IM_COL32(16, 13, 14, 236);
-    fill = held ? Mix(base, link.color, 0.22f) : hovered ? Mix(base, link.color, 0.11f) : base;
-    border = hovered ? link.color : IM_COL32(58, 44, 46, 255);
+    const float lit = held ? 0.34f : hovered ? 0.20f : 0.0f;
+    top = Mix(IM_COL32(44, 22, 18, 240), link.color, lit);
+    bottom = Mix(IM_COL32(22, 10, 8, 240), link.color, lit * 0.6f);
+    border = hovered ? link.color : IM_COL32(112, 78, 42, 210);
     icon = link.color;
-    words = text_color;
   }
-  list->AddRectFilled(at, end, Faded(fill), rounding);
-  list->AddRect(at, end, Faded(border), rounding, 0, std::max(1.0f, size.y / 40.0f));
-  const float icon_size = std::round(size.y * 0.46f);
-  const float pad = size.y * 0.34f;
-  const ImVec2 icon_at(std::round(at.x + pad), std::round(at.y + (size.y - icon_size) * 0.5f));
-  IconAt(list, social, icon_at, icon_size, icon);
-  // the words, then a chevron at the right end while there is room for it
-  ImFont* font = Strong();
-  const float font_size = std::round(size.y * 0.40f);
-  const ImVec2 extent = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, shown);
-  const float text_x = icon_at.x + icon_size + size.y * 0.26f;
-  const float chevron = size.y * 0.13f;
-  const bool room = text_x + extent.x + pad + chevron * 2.0f < end.x;
-  list->PushClipRect(at, ImVec2(end.x - pad * 0.5f, end.y), true);
-  list->AddText(font, font_size, ImVec2(std::round(text_x), std::round(at.y + (size.y - extent.y) * 0.5f)),
-                Faded(words), shown);
-  list->PopClipRect();
-  if (room) {
-    const float cx = end.x - pad - (hovered ? 0.0f : chevron * 0.5f), cy = at.y + size.y * 0.5f;
-    const ImU32 c = solid ? Faded(Mix(words, fill, 0.30f)) : Faded(hovered ? text_color : IM_COL32(108, 104, 112, 255));
-    const float t = std::max(1.2f, size.y / 26.0f);
-    list->AddLine(ImVec2(cx - chevron, cy - chevron), ImVec2(cx, cy), c, t);
-    list->AddLine(ImVec2(cx, cy), ImVec2(cx - chevron, cy + chevron), c, t);
+  list->AddRectFilledMultiColor(at, end, Faded(top), Faded(top), Faded(bottom), Faded(bottom));
+  list->AddRect(at, end, Faded(border), 0.0f, 0, std::max(1.0f, std::round(size.y / 40.0f)));
+  const float icon_size = std::round(size.y * 0.50f);
+  const std::string words = ui::Upper(copied ? T("¡Copiado!") : text);
+  if (words.empty()) {  // the icon alone, in the middle
+    IconAt(list, social, ImVec2(std::round(at.x + (size.x - icon_size) * 0.5f), std::round(at.y + (size.y - icon_size) * 0.5f)), icon_size, icon);
+  } else {
+    // the icon and the words, centered as one
+    const float gap = std::round(size.y * 0.24f), room = size.x - size.y * 0.5f - icon_size - gap;
+    float cap = std::round(size.y * 0.35f), width = ui::WordsWidth(words, cap, ink);
+    if (width > room) {
+      cap *= std::max(0.62f, room / width);
+      width = std::min(room, ui::WordsWidth(words, cap, ink));
+    }
+    const float x = std::round(at.x + (size.x - icon_size - gap - width) * 0.5f);
+    IconAt(list, social, ImVec2(x, std::round(at.y + (size.y - icon_size) * 0.5f)), icon_size, icon);
+    ui::Words(list, ImVec2(x + icon_size + gap, std::round(at.y + (size.y - cap) * 0.5f)), words, cap,
+              ImGui::GetStyle().Alpha < 1.0f ? ui::Fade(ink, ImGui::GetStyle().Alpha) : ink);
   }
   if (pressed && *link.url) {
     REXLOG_INFO("[brand] {} opened", link.name);
@@ -295,198 +285,232 @@ void SocialButtons(float width, int columns, float height) {
   }
 }
 
-void SupportPanel(float width, float scale) {
-  // the title: the heart in its red and "Apóyame" in the logo's gold, centered
+void SupportPanel(float width) {
+  using ui::U;
+  ImDrawList* list = ImGui::GetWindowDrawList();
+  // what a donation keeps going and the way to give, in the game's frame, the heart at its left
   {
-    ImFont* title = Title();
-    const float size = std::round(30.0f * scale);
-    const char* heading = T("Apóyame");
-    const ImVec2 extent = title->CalcTextSizeA(size, FLT_MAX, 0.0f, heading);
-    const float icon = std::round(size * 0.92f), gap = std::round(10.0f * scale);
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float x = start.x + std::max(0.0f, (width - (icon + gap + extent.x)) * 0.5f);
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    IconAt(list, Social::kHeart, ImVec2(std::round(x), std::round(start.y + (extent.y - icon) * 0.5f)), icon,
-           LinkOf(Social::kHeart).color);
-    list->AddText(title, size, ImVec2(std::round(x + icon + gap), start.y), Faded(IM_COL32(255, 196, 64, 255)),
-                  heading);
-    ImGui::Dummy(ImVec2(width, extent.y));
-  }
-  ImGui::Spacing();
-  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-  ImGui::TextUnformatted(T("MK9 Online by Lauta es gratis y lo hago en mi tiempo libre. Con tu donación ayudás a mantener "
-                           "el servidor del online activo y las actualizaciones constantes."));
-  ImGui::PopTextWrapPos();
-  ImGui::Spacing();
-  // the ways, side by side when they fit (else one under the other), each with who it is for under it. mk9-lauta
-  // (2026-11-17): Ko-fi alone for now (Mercado Pago's alias and Patreon off: the user's call; their links stay in
-  // kLinks), its button centered
-  struct Way {
-    Social social;
-    const char* who;
-  };
-  static const Way kWays[] = {{Social::kKofi, "Desde cualquier país"}};
-  const int count = int(std::size(kWays));
-  const int columns = count > 1 && width >= 540.0f * scale ? count : 1;
-  const float height = std::round(46.0f * scale);
-  const float table_w = count == 1 ? std::min(width, std::round(340.0f * scale)) : width;
-  if (table_w < width) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::round((width - table_w) * 0.5f));
-  if (ImGui::BeginTable("##support_ways", columns, ImGuiTableFlags_SizingStretchSame, ImVec2(table_w, 0))) {
-    for (const Way& way : kWays) {
-      ImGui::TableNextColumn();
-      SocialButton(way.social, ImVec2(ImGui::GetContentRegionAvail().x, height), true);
-      ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(170, 166, 176, 255));
-      ImGui::TextWrapped("%s", T(way.who));
-      ImGui::PopStyleColor();
+    const float pad = std::round(U(34.0f)), heart = std::round(U(92.0f)), size = U(18.0f), button_h = std::round(U(50.0f));
+    const char* why = T("MK9 Online by Lauta es gratis y lo hago en mi tiempo libre. Con tu donación ayudás a mantener "
+                        "el servidor del online activo y las actualizaciones constantes.");
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const float left = pad + heart + U(26.0f), room = width - left - pad;
+    const float text_h = ui::Paragraph(nullptr, ui::Face::kRegular, size, ImVec2(), room, 0, why);
+    const float h = std::round(std::max(pad * 2.0f + heart, pad * 2.0f + text_h + U(20.0f) + button_h));
+    const ImVec2 b(a.x + width, a.y + h);
+    ui::OrnateFrame(list, a, b);
+    const float beat = 1.0f + 0.03f * std::sin(float(ImGui::GetTime()) * 3.0f), size_h = heart * beat;
+    const ImVec2 c(a.x + pad + heart * 0.5f, (a.y + b.y) * 0.5f);
+    ui::Draw(list, ui::Art::kLight, ImVec2(c.x - heart * 1.15f, c.y - heart * 0.95f), ImVec2(c.x + heart * 1.15f, c.y + heart * 0.95f), IM_COL32(255, 70, 40, 170));
+    IconAt(list, Social::kHeart, ImVec2(c.x - size_h * 0.5f, c.y - size_h * 0.5f), size_h, LinkOf(Social::kHeart).color);
+    const float y = a.y + (h - text_h - U(20.0f) - button_h) * 0.5f;
+    ui::Paragraph(list, ui::Face::kRegular, size, ImVec2(a.x + left, y), room, ui::color::kText, why);
+    // mk9-lauta (2026-11-17): Ko-fi alone for now (Mercado Pago's alias and Patreon off: the user's call; their links
+    // stay in kLinks), and who it is for beside it
+    const float button_w = std::min(room, std::round(U(250.0f)));
+    ImGui::SetCursorScreenPos(ImVec2(a.x + left, y + text_h + U(20.0f)));
+    SocialButton(Social::kKofi, ImVec2(button_w, button_h), true);
+    const float small = U(16.0f);
+    if (room > button_w + U(140.0f)) {
+      ui::Text(list, ui::Face::kRegular, small, ImVec2(a.x + left + button_w + U(16.0f), y + text_h + U(20.0f) + (button_h - small * 1.24f) * 0.5f),
+               ui::color::kMuted, T("Desde cualquier país"));
     }
-    ImGui::EndTable();
+    ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + U(14.0f)));
   }
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-  ImGui::TextUnformatted(T("¿No podés donar? También me ayudás un montón siguiéndome en todas mis redes y compartiendo "
-                           "el proyecto:"));
-  ImGui::PopTextWrapPos();
-  ImGui::Spacing();
-  SocialButtons(width, 3, std::round(38.0f * scale));
+  ui::Heading(T("Mis redes"), width);
+  {
+    const char* follow = T("¿No podés donar? También me ayudás un montón siguiéndome en todas mis redes y compartiendo "
+                           "el proyecto:");
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = ui::Paragraph(list, ui::Face::kRegular, U(17.0f), at, width, ui::color::kMuted, follow);
+    ImGui::Dummy(ImVec2(width, h + U(4.0f)));
+  }
+  SocialButtons(width, 3, std::round(U(42.0f)));
 }
 
 namespace {
 
-// The game's main menu: "MK9 Online by Lauta" over the networks' buttons at the bottom right of the frame (at 1080
-// lines: the menu's prompts are at the bottom left, its item's description just above this corner's top).
+// The game's main menu is on a page with its prompts at the bottom right (OnMenuText).
+std::atomic<bool> g_prompts_right{false};
+
+// The game's main menu, out of its art's way: the player's card at the top right, where the menu of F1 has it too, how
+// many are online under it and the ways in; at the bottom right the logo and the networks' icons. (At 1280x720 the
+// game's items are at the left, its item's description at 490-790 across 612 and its prompts at the bottom left.)
 class MenuCorner : public renut::gpu::overlay::Dialog {
  public:
   void Draw() override {
-    const bool wanted = REXCVAR_GET(mk9_brand_menu) && !netplay::SessionGame() &&
-                        netplay::GameState() == fight_state::kStateMainMenu && !overlay_input::AnyOpen() &&
-                        !first_run_ui::Active();
+    const bool menu = !netplay::SessionGame() && netplay::GameState() == fight_state::kStateMainMenu &&
+                      !overlay_input::AnyOpen() && !first_run_ui::Active() && !touch::Editing();
     const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
-    alpha_ = wanted ? std::min(1.0f, alpha_ + dt / 0.35f) : std::max(0.0f, alpha_ - dt / 0.2f);
+    alpha_ = menu ? std::min(1.0f, alpha_ + dt / 0.35f) : std::max(0.0f, alpha_ - dt / 0.12f);
     if (alpha_ <= 0.0f) return;
-    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    if (!renut::gpu::overlay::FramePointToOutput(0, 0, &x0, &y0) ||
-        !renut::gpu::overlay::FramePointToOutput(1, 1, &x1, &y1)) {
-      const ImGuiIO& io = ImGui::GetIO();
-      x0 = y0 = 0;
-      x1 = io.DisplaySize.x;
-      y1 = io.DisplaySize.y;
-    }
-    const float frame_h = y1 - y0;
-    if (frame_h < 300.0f) return;
-    const float s = frame_h / 1080.0f;
-    // at 1080 lines: six buttons of 168 x 48, 8 apart; the caption above them; the logo at their left
-    const ImVec2 button(std::round(168.0f * s), std::round(48.0f * s));
-    const float gap = std::round(8.0f * s);
-    const float row_w = button.x * 6 + gap * 5;
-    const float right = x1 - std::round(28.0f * s), bottom = y1 - std::round(26.0f * s);
-    const float row_x = right - row_w, row_y = bottom - button.y;
-    const float caption = std::round(34.0f * s);
-    const float caption_y = row_y - std::round(10.0f * s) - caption;
-    // mk9-lauta (2026-11-16): on the caption's line, at the right (where the caption never reaches), "help keep it
-    // going" and the Apoyar button; above it the game draws its menu item's description
-    const ImVec2 support_button(std::round(150.0f * s), std::round(38.0f * s));
-    const float support_y = std::round(caption_y + (caption - support_button.y) * 0.5f);
-    const float logo_w = std::round(182.0f * s), logo_h = LogoHeight(logo_w);
-    const float logo_x = row_x - std::round(18.0f * s) - logo_w;
-    const float logo_y = std::round((caption_y + bottom) * 0.5f - logo_h * 0.5f);
-    const ImVec2 corner(logo_x - std::round(70.0f * s), caption_y - std::round(26.0f * s));
-
-    ImGui::GetStyle().FontScaleMain = 1.0f;  // the sizes here are in the frame's pixels
-    ImGui::SetNextWindowPos(corner, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(x1 - corner.x, y1 - corner.y), ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha_);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                                   ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav |
-                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse;
-    if (ImGui::Begin("##brand_corner", nullptr, flags)) {
-      // mk9-lauta (2026-11-16): the corner's buttons are the mouse's alone: a controller's A (the game's own menu,
-      // scripted in tests) never presses them (one test saw F2 > Apóyame open with no click)
-      ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-      ImDrawList* list = ImGui::GetWindowDrawList();
-      // a shade from nothing at the top and the left to dark at the bottom right, under the words and the buttons
-      const ImU32 none = Faded(IM_COL32(0, 0, 0, 0));
-      list->AddRectFilledMultiColor(corner, ImVec2(x1, y1), none, none, Faded(IM_COL32(0, 0, 0, 200)),
-                                    Faded(IM_COL32(0, 0, 0, 70)));
-      LogoAt(list, ImVec2(logo_x, logo_y), logo_w);
-      // "MK9 ONLINE" in the logo's gold, "by Lauta" lighter
-      ImFont* title = Title();
-      const char* first = "MK9 ONLINE";
-      const ImVec2 first_size = title->CalcTextSizeA(caption, FLT_MAX, 0.0f, first);
-      const float d = std::max(1.0f, std::round(2.0f * s));
-      list->AddText(title, caption, ImVec2(row_x + d, caption_y + d), Faded(IM_COL32(0, 0, 0, 200)), first);
-      list->AddText(title, caption, ImVec2(row_x, caption_y), Faded(IM_COL32(255, 196, 64, 255)), first);
-      const char* second = " by Lauta";
-      ImFont* strong = Strong();
-      const float second_size = std::round(caption * 0.78f);
-      const float second_y = caption_y + (first_size.y - strong->CalcTextSizeA(second_size, FLT_MAX, 0.0f, second).y);
-      list->AddText(strong, second_size, ImVec2(row_x + first_size.x + d, second_y + d), Faded(IM_COL32(0, 0, 0, 200)),
-                    second);
-      list->AddText(strong, second_size, ImVec2(row_x + first_size.x, second_y), Faded(IM_COL32(236, 232, 226, 255)),
-                    second);
-      // mk9-lauta (2026-11-16): what a donation keeps going, and the button to F2 > Apóyame
-      {
-        const float size = std::round(caption * 0.56f);
-        const char* line = T("Ayudá a mantener el servidor activo y las actualizaciones constantes");
-        const ImVec2 line_size = strong->CalcTextSizeA(size, FLT_MAX, 0.0f, line);
-        const float button_x = right - support_button.x;
-        const ImVec2 at(std::round(button_x - std::round(14.0f * s) - line_size.x),
-                        std::round(support_y + (support_button.y - line_size.y) * 0.5f));
-        list->AddText(strong, size, ImVec2(at.x + d, at.y + d), Faded(IM_COL32(0, 0, 0, 200)), line);
-        list->AddText(strong, size, at, Faded(IM_COL32(236, 232, 226, 255)), line);
-        ImGui::SetCursorScreenPos(ImVec2(button_x, support_y));
-        if (SocialButton(Social::kHeart, support_button, true, T("Apoyar"))) {
-          REXLOG_INFO("[brand] the main menu's Apoyar: F2 > Apóyame");
-          options_ui::OpenSupport();
-        }
-      }
-      // mk9-lauta (2026-11-12): Kratos on his way (mk9_kratos.h), right-aligned above the caption
-      const kratos::Fetch fetch = kratos::FetchStatus();
-      if (fetch.downloading || fetch.ready) {
-        const std::string line =
-            fetch.ready ? std::string(T("Kratos listo: aparece la próxima vez que abras el juego"))
-                        : fmt::format(fmt::runtime(T("Descargando a Kratos… {}%")),
-                                      int(std::clamp(fetch.progress, 0.0f, 1.0f) * 100.0f));
-        const float size = std::round(caption * 0.62f);
-        const ImVec2 line_size = strong->CalcTextSizeA(size, FLT_MAX, 0.0f, line.c_str());
-        const ImVec2 at(right - line_size.x, caption_y - line_size.y - std::round(6.0f * s));
-        ImDrawList* front = ImGui::GetForegroundDrawList();
-        front->AddText(strong, size, ImVec2(at.x + d, at.y + d), Faded(IM_COL32(0, 0, 0, 200)), line.c_str());
-        front->AddText(strong, size, at, Faded(fetch.ready ? IM_COL32(120, 230, 130, 255) : IM_COL32(236, 232, 226, 255)),
-                       line.c_str());
-        if (fetch.ready) {  // he comes with a restart: one click
-          const char* label = T("Reiniciar ahora");
-          const ImVec2 label_size = strong->CalcTextSizeA(size, FLT_MAX, 0.0f, label);
-          const ImVec2 restart(label_size.x + std::round(24.0f * s), label_size.y + std::round(10.0f * s));
-          ImGui::SetCursorScreenPos(ImVec2(at.x - restart.x - std::round(12.0f * s), at.y - std::round(5.0f * s)));
-          ImGui::PushFont(strong, size);
-          if (ImGui::Button(label, restart)) updater::Restart();
-          ImGui::PopFont();
-        }
-      }
-      // the buttons: the networks' names alone
-      const Social order[] = {Social::kDiscord, Social::kWhatsApp, Social::kInstagram,
-                              Social::kKick,    Social::kYouTube,  Social::kX};
-      for (int i = 0; i < int(std::size(order)); ++i) {
-        ImGui::SetCursorScreenPos(ImVec2(row_x + float(i) * (button.x + gap), row_y));
-        const Link& link = LinkOf(order[i]);
-        SocialButton(order[i], button, order[i] == Social::kDiscord, order[i] == Social::kX ? "Twitter" : link.name);
-      }
-      ImGui::PopItemFlag();
-    }
-    ImGui::End();
-    ImGui::PopStyleVar(3);
+    ui::ApplyStyle();
+    ui::PadInUse();
+    if (REXCVAR_GET(mk9_menu_card)) Card();
+    const float step = dt / 0.18f;
+    networks_ = std::clamp(networks_ + (g_prompts_right.load(std::memory_order_relaxed) ? -step : step), 0.0f, 1.0f);
+    if (REXCVAR_GET(mk9_brand_menu) && networks_ > 0.0f) Networks();
+    Fetching();
   }
 
  private:
-  float alpha_ = 0.0f;
+  static constexpr ImGuiWindowFlags kFlags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav |
+      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse;
+
+  // mk9-lauta (2026-11-16): the mouse's (or a finger's) alone: a controller's A is the game's own menu's (one test saw
+  // F2 > Apóyame open with no click)
+  bool Begin(const char* id, const ImVec2& a, const ImVec2& b) {
+    ImGui::SetNextWindowPos(a, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(b.x - a.x, b.y - a.y), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const bool shown = ImGui::Begin(id, nullptr, kFlags);
+    ImGui::PopStyleVar(2);
+    if (shown) ImGui::GetWindowDrawList()->PushClipRectFullScreen();
+    return shown;
+  }
+  void End(bool shown, float alpha) {
+    if (shown) {
+      ImGui::SetCursorScreenPos(ImGui::GetWindowPos());
+      ImGui::Dummy(ImVec2(1, 1));  // (an item after the last thing drawn by hand: ImGui asks for one)
+      ImGui::GetWindowDrawList()->PopClipRect();
+      ui::FadeWindow(alpha);
+    }
+    ImGui::End();
+  }
+
+  void Card() {
+    using ui::U;
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const bool touch = touch::Visible();
+    if (touch && ui::NoticeUp()) return;  // a phone: the notice takes the room
+    const ImVec2 top = ui::InFrame(0, 0), bottom = ui::InFrame(1, 1);
+    // a phone or a small window: to the frame's size, clear of the pause button above
+    const bool own = touch || ui::NarrowScreen(screen);
+    const ui::UnitScope units(own ? (bottom.y - top.y) / 1080.0f * (touch ? 1.45f : 1.2f) : ui::Units());
+    ImVec2 a, b;
+    ui::CardPlace(screen, &a, &b);
+    if (own) {
+      const ImVec2 size(std::round(U(400.0f)), std::round(U(112.0f)));
+      b = ImVec2(std::min(bottom.x - U(18.0f), screen.x - (touch ? screen.y * 0.13f : 0.0f)), top.y + U(16.0f) + size.y);
+      a = ImVec2(b.x - size.x, b.y - size.y);
+    }
+    const float row = std::round(U(30.0f)), under = std::round(U(8.0f));
+    const bool shown = Begin("##menu_card", a, ImVec2(b.x, b.y + under + row));
+    if (shown) {
+      ImDrawList* list = ImGui::GetWindowDrawList();
+      ImGui::SetCursorScreenPos(a);
+      if (online_ui::DrawCard(ImVec2(b.x - a.x, b.y - a.y))) ui::hub::Open(ui::hub::Page::kProfile);
+      const float y = b.y + under;
+      ui::Shade(list, ImVec2(a.x - U(60.0f), y), ImVec2(b.x, y + row), false, b.x - a.x - U(10.0f), 0.86f);
+      ImGui::SetCursorScreenPos(ImVec2(a.x + U(12.0f), y + (row - U(20.0f)) * 0.5f));
+      online_ui::DrawLink(b.x - a.x);
+      if (!touch) {  // (a phone: the game's ONLINE item and the touch menu button)
+        const float key = std::round(U(25.0f)), gap = U(18.0f);
+        const auto prompts = [&](ImDrawList* on, float x) {
+          x += ui::Prompt(on, ImVec2(x, y + (row - key) * 0.5f), key, {ui::Art::kPadBack, ui::Art::kPadY}, "F1", T("Online")) + gap;
+          x += ui::Prompt(on, ImVec2(x, y + (row - key) * 0.5f), key, {ui::Art::kPadBack, ui::Art::kPadStart}, "F2", T("Opciones"));
+          return x;
+        };
+        const float width = prompts(nullptr, 0.0f);
+        prompts(list, b.x - U(12.0f) - width);
+      }
+    }
+    End(shown, alpha_);
+    if (!touch) ui::NoticesFrom(b.y + under + row + U(14.0f));
+  }
+
+  void Networks() {
+    using ui::U;
+    const ImVec2 top = ui::InFrame(0, 0), bottom = ui::InFrame(1, 1);
+    const float frame = (bottom.y - top.y) / 1080.0f;
+    if (frame * 1080.0f < 300.0f) return;
+    const bool touch = touch::Visible();
+    const ui::UnitScope units(std::max(frame * (touch ? 1.7f : 1.0f), touch ? 0.0f : 0.86f));
+    ImVec2 card_a, card_b;
+    ui::CardPlace(ImGui::GetIO().DisplaySize, &card_a, &card_b);
+    const Social order[] = {Social::kDiscord, Social::kWhatsApp, Social::kInstagram, Social::kKick, Social::kYouTube, Social::kX};
+    const int count = int(std::size(order));
+    const float h = std::round(U(40.0f)), gap = std::round(U(7.0f)), logo = std::round(U(132.0f)), logo_h = LogoHeight(logo);
+    const float support = std::round(h * 1.5f + ui::WordsWidth(ui::Upper(T("Apoyar")), std::round(h * 0.35f), ui::kInkButton));
+    const float width = support + (gap + h) * float(count) + U(16.0f) + logo;
+    const float right = touch || ui::NarrowScreen(ImGui::GetIO().DisplaySize) ? bottom.x - U(18.0f) : std::min(card_b.x, bottom.x - U(18.0f));
+    const float low = bottom.y - std::round(U(24.0f));
+    const ImVec2 a(std::round(right - width), std::round(low - logo_h)), b(right, low);
+    const bool shown = Begin("##menu_networks", a, b);
+    if (shown) {
+      ImDrawList* list = ImGui::GetWindowDrawList();
+      ui::Shade(list, ImVec2(a.x - U(110.0f), a.y - U(8.0f)), ImVec2(bottom.x, b.y + U(8.0f)), false, bottom.x - a.x - U(10.0f), 0.72f);
+      float x = a.x;
+      const float y = std::round((a.y + b.y - h) * 0.5f);
+      ImGui::SetCursorScreenPos(ImVec2(x, y));
+      if (SocialButton(Social::kHeart, ImVec2(support, h), false, T("Apoyar"))) {
+        REXLOG_INFO("[brand] the main menu's Apoyar: its page");
+        options_ui::OpenSupport();
+      }
+      x += support;
+      for (const Social social : order) {
+        x += gap;
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        SocialButton(social, ImVec2(h, h), false, "");
+        x += h;
+      }
+      LogoAt(list, ImVec2(x + U(16.0f), a.y), logo);
+    }
+    End(shown, alpha_ * networks_);
+  }
+
+  // mk9-lauta (2026-11-12): Kratos on his way (mk9_kratos.h): a line over the networks, and his restart once he is here.
+  void Fetching() {
+    using ui::U;
+    const kratos::Fetch fetch = kratos::FetchStatus();
+    if (!fetch.downloading && !fetch.ready) return;
+    const float size = U(16.0f), h = std::round(U(34.0f)), pad = U(12.0f);
+    const std::string line = fetch.ready ? std::string(T("Kratos listo: aparece la próxima vez que abras el juego"))
+                                         : fmt::format(fmt::runtime(T("Descargando a Kratos… {}%")),
+                                                       int(std::clamp(fetch.progress, 0.0f, 1.0f) * 100.0f));
+    const float text = ui::TextWidth(ui::Face::kStrong, size, line);
+    const float button = fetch.ready ? ui::ButtonWidth(T("Reiniciar ahora"), h) + pad : 0.0f;
+    const ImVec2 end = ui::InFrame(1, 0.905f);
+    ImVec2 card_a, card_b;
+    ui::CardPlace(ImGui::GetIO().DisplaySize, &card_a, &card_b);
+    const float right = std::min(card_b.x, end.x - U(18.0f));
+    const ImVec2 b(right, std::round(end.y)), a(std::round(right - text - button), b.y - h);
+    const bool shown = Begin("##menu_fetch", a, b);
+    if (shown) {
+      ImDrawList* list = ImGui::GetWindowDrawList();
+      ui::Shade(list, ImVec2(a.x - U(70.0f), a.y), ImVec2(end.x, b.y), false, end.x - a.x, 0.86f);
+      ui::Text(list, ui::Face::kStrong, size, ImVec2(a.x, a.y + (h - size * 1.24f) * 0.5f), fetch.ready ? ui::color::kGood : ui::color::kText, line);
+      if (fetch.ready) {  // he comes with a restart: one click
+        ImGui::SetCursorScreenPos(ImVec2(b.x - button + pad, a.y));
+        if (ui::Button("##restart", T("Reiniciar ahora"), ImVec2(button - pad, h))) updater::Restart();
+      }
+    }
+    End(shown, alpha_);
+  }
+
+  float alpha_ = 0.0f, networks_ = 1.0f;
 };
 
 }  // namespace
+
+void OnMenuText(std::string_view key) {
+  constexpr std::string_view kDescription = "Desc";
+  if (key.size() <= kDescription.size() || key.substr(key.size() - kDescription.size()) != kDescription) return;
+  key.remove_suffix(kDescription.size());
+  // the pages with the items and the prompts at the left: 1-4 PLAYERS and their lists (Kombat, Training, Versus)
+  static constexpr std::string_view kLeft[] = {
+      "Fight", "Story", "ChallengeTower", "Training", "XboxLIVE", "XboxLIVE2Player", "Online", "Online2Player", "Extras",
+      "Options", "Ladder", "TagLadder", "TeamLadder", "SlotMachine", "TestYourMight", "TestYourSight", "TestYourStrike",
+      "Tutorial", "FatalityTraining", "PracticeMode", "TagPractice", "Versus2Mode", "Versus3Mode", "Versus4Mode",
+      "VersusOneOnOne", "VersusTwoOnTwo"};
+  const bool right = std::find(std::begin(kLeft), std::end(kLeft), key) == std::end(kLeft);
+  if (g_prompts_right.exchange(right, std::memory_order_relaxed) != right) {
+    REXLOG_INFO("[brand] the game's menu is on {}: {}", right ? "Extras or Options" : "its first pages", key);
+  }
+}
 
 void Install() {
   static std::once_flag once;

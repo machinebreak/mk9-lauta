@@ -16,9 +16,7 @@
 #include <vector>
 
 #include "imgui.h"
-#if defined(__ANDROID__)
-#include "imgui_internal.h"  // mk9-lauta (2026-12-15): a finger's scroll (the hovered window, its scroll)
-#endif
+#include "imgui_internal.h"  // mk9-lauta: a finger's scroll (the hovered window), the text field's place
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/log.h"
@@ -245,6 +243,10 @@ void ApplyQueuedInput(ImGuiIO &io);
 // mk9-nx online (2026-11-08): a text field of the overlay has the keyboard (the online lobby's chat, a name): the
 // window's key presses and characters go to it only, not on to the game (its releases still go, so no key stays down).
 std::atomic<bool> g_wants_keyboard{false};
+// mk9-lauta (2026-12-22): where that field is (its text line, in the window's pixels), and one the player left by putting
+// the phone's keyboard away. UI thread.
+ImGuiPlatformImeData g_text_field;
+bool g_leave_text_field = false;
 
 // mk9-lauta: the controller for the overlay's navigation, and the window's close.
 std::atomic<PadReader> g_pad_reader{nullptr};
@@ -306,6 +308,10 @@ void BuildFrame(float width, float height) {
   ApplyPad(io);
 
   ImGui::NewFrame();
+  if (g_leave_text_field) {
+    ImGui::ClearActiveID();
+    g_leave_text_field = false;
+  }
 #if defined(__ANDROID__)
   // mk9-lauta (2026-12-15): a finger dragged over a window scrolls it, unless an item took it (a slider, a button held):
   // ImGui scrolls only with a wheel or the thin scrollbar, and the first start's steps and the options are taller than
@@ -337,6 +343,7 @@ void BuildFrame(float width, float height) {
   }
   ImGui::Render();
   g_wants_keyboard.store(io.WantTextInput, std::memory_order_relaxed);
+  g_text_field = GImGui->PlatformImeData;
   ImDrawData *data = ImGui::GetDrawData();
 
   std::lock_guard lock(g_frame_mutex);
@@ -623,6 +630,7 @@ ImGuiKey KeyFromKeycode(SDL_Keycode key) {
   case SDLK_SPACE: return ImGuiKey_Space;
   case SDLK_RETURN:
   case SDLK_KP_ENTER: return ImGuiKey_Enter;
+  case SDLK_AC_BACK:  // mk9-lauta (2026-12-22): Android's back button closes the menu, as Esc
   case SDLK_ESCAPE: return ImGuiKey_Escape;
   default: return ImGuiKey_None;
   }
@@ -853,10 +861,21 @@ void BuildOnUIThread() {
   // the overlay's text field: SDL gives typed characters (text input events) only while its text input is on
   const bool typing = g_wants_keyboard.load(std::memory_order_relaxed);
   if (window && typing && !g_text_input_ours && !SDL_TextInputActive(window)) {
+    // (Android moves the game up when its keyboard would cover this: the line and, below it, the rest of the field)
+    const SDL_Rect area{int(g_text_field.InputPos.x), int(g_text_field.InputPos.y), 1,
+                        int(g_text_field.InputLineHeight * 1.75f)};
+    SDL_SetTextInputArea(window, &area, 0);
     g_text_input_ours = SDL_StartTextInput(window);
   } else if (window && !typing && g_text_input_ours) {
     SDL_StopTextInput(window);
     g_text_input_ours = false;
+#if defined(__ANDROID__)
+  } else if (window && g_text_input_ours && !SDL_TextInputActive(window)) {
+    // the back key put the keyboard away (SDL stopped the text input itself): the field goes with it, and a touch on it
+    // brings both back
+    g_text_input_ours = false;
+    g_leave_text_field = true;
+#endif
   }
   g_build_pending.store(false, std::memory_order_release);
 }
@@ -1053,6 +1072,9 @@ bool Start(UIThreadRunner run_on_ui_thread) {
     io.BackendPlatformName = "renut";
     io.BackendRendererName = "renut";
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
+    // mk9-lauta (2026-12-22): no list of windows to go through (Ctrl+Tab, the controller's X held): they are not that kind
+    GImGui->ConfigNavWindowingWithGamepad = false;
+    GImGui->ConfigNavWindowingKeyNext = GImGui->ConfigNavWindowingKeyPrev = 0;
 #if defined(__linux__) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-17): the system's clipboard through SDL's (Dear ImGui's own on Linux is a buffer of its own:
     // "Copiar código" and Apóyame's Mercado Pago alias never left the overlay). The build runs on SDL's main thread.

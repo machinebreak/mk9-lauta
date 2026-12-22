@@ -92,6 +92,12 @@ set(MK9_SOURCES
     # player, the pads), the screen and the language, the online fights' input delay.
     src/options_ui.cpp
     src/first_run_ui.cpp
+    # mk9-lauta (2026-12-22): the one menu (F1 and F2) in the game's style, with its art read from the player's packages.
+    src/mk9_package.cpp
+    src/ui/mk_art.cpp
+    src/ui/mk_style.cpp
+    src/ui/hub.cpp
+    src/ui/notices.cpp
     # The release's logo and Lauta's networks: the welcome, F2, the main menu's corner (mk9_brand.h).
     src/mk9_brand.cpp
     # mk9-lauta (2026-12-15): the on-screen touch controls (Android; a PC with mk9_touch_controls = on)
@@ -143,6 +149,7 @@ set(MK9_SOURCES
     src/online/room.cpp
     src/online/session.cpp
     src/online/online_ui.cpp
+    src/online/online_hud.cpp
     src/online/flags.cpp
     src/online/avatars.cpp
     src/online/profiles.cpp

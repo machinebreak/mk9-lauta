@@ -12,7 +12,8 @@
 // Buttons: A B X Y START BACK LB RB LT RT UP DOWN LEFT RIGHT LS RS (stick clicks), LS_UP LS_DOWN LS_LEFT LS_RIGHT,
 // RS_UP RS_DOWN RS_LEFT RS_RIGHT. mk9-lauta (2026-11-13): "P2:" before them (P2:A, P3:LEFT, P4:X+Y) is the second,
 // third or fourth scripted pad, a device each, on players 2-4 the way pads are (mk9_controls.cpp); none is the
-// first, on player 1. '#' starts a comment. Times count from the creation of the input system, which is
+// first, on player 1. mk9-lauta (2026-12-22): "UI:" (UI:A, UI:BACK+Y) is a pad only the overlay's windows see (F1 and
+// F2: mk9_overlay_input.cpp), as a real one's buttons reach them. '#' starts a comment. Times count from the creation of the input system, which is
 // within a second of the process start (the snapshot times of mk9_snapshot_s count from about the same point).
 // Every press and release is logged ("[script] ..."), so the log lines up with snapshots.
 //
@@ -72,6 +73,7 @@ using rex::input::DeviceInfo;
 
 constexpr DeviceId kScriptDevice = static_cast<DeviceId>(0x55534634);  // "MK9": pad 1; pad N is this + N - 1
 constexpr int kScriptPads = 4;
+constexpr int kOverlayPad = kScriptPads;  // mk9-lauta (2026-12-22): "UI:", no device of the game's
 
 // The scripted pad a device is (0-3), or -1 when it is not one.
 int PadOf(DeviceId id) {
@@ -82,7 +84,7 @@ int PadOf(DeviceId id) {
 struct Event {
   std::string anchor;  // lower case: its time counts from that anchor's ("": from the start)
   std::string until;   // lower case: it does not start once that anchor came ("": always)
-  int pad = 0;  // 0-3: P1 (none), P2:, P3:, P4:
+  int pad = 0;  // 0-3: P1 (none), P2:, P3:, P4:; kOverlayPad: UI:
   double start_s = 0;
   double hold_s = 0.15;
   uint16_t buttons = 0;
@@ -203,6 +205,9 @@ void ParseLine(std::string line, std::vector<Event>& out) {
   if (names.size() > 3 && (names[0] == 'P' || names[0] == 'p') && names[1] >= '1' && names[1] <= '4' &&
       names[2] == ':') {
     e.pad = names[1] - '1';
+    names = names.substr(3);
+  } else if (names.compare(0, 3, "UI:") == 0) {
+    e.pad = kOverlayPad;
     names = names.substr(3);
   }
   std::istringstream parts(names);
@@ -481,6 +486,13 @@ class ScriptInputDriver final : public rex::input::InputDriver {
     g_start = std::chrono::steady_clock::now();
     used_[0] = true;  // pad 1 always (the tests' player 1)
     for (const Event& e : events_) used_[e.pad] = true;
+    if (used_[kOverlayPad]) g_overlay_driver.store(this, std::memory_order_relaxed);
+  }
+
+  // mk9-lauta (2026-12-22): the script's "UI:" pad now (the overlay's: mk9_overlay_input.cpp OnFrame).
+  static bool OverlayPad(rex::input::X_INPUT_STATE* out) {
+    ScriptInputDriver* driver = g_overlay_driver.load(std::memory_order_relaxed);
+    return driver && driver->Read(kOverlayPad, out) == X_ERROR_SUCCESS;
   }
 
   X_STATUS Setup() override { return X_STATUS_SUCCESS; }
@@ -501,6 +513,10 @@ class ScriptInputDriver final : public rex::input::InputDriver {
     const int pad = PadOf(id);
     if (pad < 0 || !used_[pad]) return X_ERROR_DEVICE_NOT_CONNECTED;
     if (!out_state) return X_ERROR_SUCCESS;
+    return Read(pad, out_state);
+  }
+
+  X_RESULT Read(int pad, rex::input::X_INPUT_STATE* out_state) {
     const double now = Now();
     uint16_t buttons = 0;
     uint8_t lt = 0, rt = 0;
@@ -532,11 +548,10 @@ class ScriptInputDriver final : public rex::input::InputDriver {
       // 0 = not yet, 1 = pressed, 2 = released: log each transition once.
       if (active && logged_[i] == 0) {
         logged_[i] = 1;
-        REXLOG_INFO("[script] {:.2f} s: press {}{} (for {:.2f} s)", now, e.pad ? fmt::format("P{}:", e.pad + 1) : "",
-                    e.text, e.hold_s);
+        REXLOG_INFO("[script] {:.2f} s: press {}{} (for {:.2f} s)", now, PadName(e.pad), e.text, e.hold_s);
       } else if (!active && now >= start + e.hold_s && logged_[i] < 2) {
         logged_[i] = 2;
-        REXLOG_INFO("[script] {:.2f} s: release {}{}", now, e.pad ? fmt::format("P{}:", e.pad + 1) : "", e.text);
+        REXLOG_INFO("[script] {:.2f} s: release {}{}", now, PadName(e.pad), e.text);
       }
     }
     // mk9-lauta (2026-12-11, tests): MK9_TEST_CHAOS: player 1's pad plays by itself once the first fight came
@@ -554,7 +569,7 @@ class ScriptInputDriver final : public rex::input::InputDriver {
       const char* v = std::getenv("MK9_TEST_STICK_NOISE");
       return v ? std::max(0, std::atoi(v)) : 0;
     }();
-    if (noise > 0) Tremble(pad, noise, lx, ly, rx, ry, lt, rt);
+    if (noise > 0 && pad < kScriptPads) Tremble(pad, noise, lx, ly, rx, ry, lt, rt);
     const uint64_t key = uint64_t(buttons) | uint64_t(lt) << 16 | uint64_t(rt) << 24 |
                          uint64_t(uint16_t(lx)) << 32 | uint64_t(uint16_t(ly)) << 48;
     PadState& last = last_[pad];
@@ -610,8 +625,13 @@ class ScriptInputDriver final : public rex::input::InputDriver {
     uint64_t key = 0;
     int16_t rx = 0, ry = 0;
   };
-  PadState last_[kScriptPads];
-  bool used_[kScriptPads] = {};
+  static std::string PadName(int pad) {
+    return pad == kOverlayPad ? std::string("UI:") : pad ? fmt::format("P{}:", pad + 1) : std::string();
+  }
+
+  static inline std::atomic<ScriptInputDriver*> g_overlay_driver{nullptr};
+  PadState last_[kScriptPads + 1];
+  bool used_[kScriptPads + 1] = {};
   chaos::Player chaos_{chaos::Seed()};
 };
 
@@ -632,6 +652,8 @@ std::vector<Event> LoadScript() {
 
 void NotePackage(const std::string& name) { Reach(name); }
 
+bool OverlayPad(rex::input::X_INPUT_STATE* out) { return ScriptInputDriver::OverlayPad(out); }
+
 void OnFrame(uint8_t* base) {
   if (chaos::Seed()) chaos::g_base.store(base, std::memory_order_relaxed);
   if (!g_has_anchors.load(std::memory_order_relaxed)) return;
@@ -649,7 +671,7 @@ std::unique_ptr<rex::system::IInputSystem> CreateInputSystem(bool tool_mode) {
     auto events = LoadScript();
     if (!events.empty() || chaos::Seed()) {
       int pads = 1;
-      for (const Event& e : events) pads = std::max(pads, e.pad + 1);
+      for (const Event& e : events) pads = std::max(pads, e.pad == kOverlayPad ? 1 : e.pad + 1);
       REXLOG_INFO("[script] scripted gamepad on player 1{}: {} events, last at {:.1f} s",
                   pads > 1 ? fmt::format(" (and pads 2-{} on the next players)", pads) : std::string(), events.size(),
                   events.empty() ? 0.0 : events.back().start_s);

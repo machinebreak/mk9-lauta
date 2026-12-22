@@ -1,5 +1,5 @@
 // mk9-lauta: the in-game updater. At start (not in an online session's game) it asks GitHub for the newest release of
-// mk9-lauta (mk9_update_repo); a newer one is announced in a banner over the game, and "Actualizar ahora" downloads it
+// mk9-lauta (mk9_update_repo); a newer one is announced at the game's menu (ui/notices.h), and "Actualizar ahora" downloads it
 // in the background, checks its signature (an ECDSA P-256 signature of the zip, made with the release key, whose
 // public half is in the program: tools/release/sign_release.py) and unpacks it beside the program, in update\. On
 // "Reiniciar ahora" the program's files are replaced (the old ones are kept as .old until the next start, and put back
@@ -15,8 +15,8 @@
 
 namespace mk9::updater {
 
-// Once (any thread, after the cvars are read): the old files of an update installed before go, the banner goes into
-// the overlay, and the check starts (mk9_update_check).
+// Once (any thread, after the cvars are read): the old files of an update installed before go, and the check starts
+// (mk9_update_check).
 void Install();
 
 enum class Phase { kIdle, kChecking, kUpToDate, kAvailable, kDownloading, kReady, kFailed };
@@ -28,8 +28,11 @@ struct Status {
   std::string notes;     // ... and its notes
   double progress = 0;   // kDownloading: 0-1
   std::string message;   // what happened (kFailed: why)
+  bool installable = false;  // the release has a signed package for this system
+  bool dismissed = false;    // "Más tarde": no notice until the next start
 };
 Status GetStatus();
+void Dismiss();
 
 // The options' "Acerca de" tab: check again now; start the download; install and start the new version.
 void CheckNow();

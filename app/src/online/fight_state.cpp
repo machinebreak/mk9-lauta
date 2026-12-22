@@ -17,6 +17,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -139,11 +140,13 @@ std::string DisplayName(const std::string& game_name) {
   std::string key = game_name;
   if (key.rfind("CHAR_", 0) == 0) key = key.substr(5);
   if (const size_t under = key.find('_'); under != std::string::npos) key = key.substr(0, under);  // a costume
+  std::erase_if(key, [](char c) { return !std::isalnum(static_cast<unsigned char>(c)); });  // ("Sub-Zero" stays itself)
   for (char& c : key) c = char(std::toupper(static_cast<unsigned char>(c)));
   static const struct {
     const char* key;
     const char* name;
   } kNames[] = {{"SUBZERO", "Sub-Zero"},       {"CYBERSUBZERO", "Cyber Sub-Zero"}, {"NOOBSAIBOT", "Noob Saibot"},
+                {"CYBERZERO", "Cyber Sub-Zero"}, {"NOOB", "Noob Saibot"},  // the game's own names for the two
                 {"LIUKANG", "Liu Kang"},       {"KUNGLAO", "Kung Lao"},            {"JOHNNYCAGE", "Johnny Cage"},
                 {"SHANGTSUNG", "Shang Tsung"}, {"QUANCHI", "Quan Chi"},            {"SHAOKAHN", "Shao Kahn"},
                 {"FREDDY", "Freddy Krueger"},  {"FREDDYKRUEGER", "Freddy Krueger"}};
@@ -221,6 +224,36 @@ bool ReadFighter(uint8_t* base, int player, FighterFrame* out) {
   std::memcpy(&out->health, &health, 4);
   return true;
 }
+
+namespace {
+std::atomic<bool> g_paused{false};
+}
+
+void Watch(uint8_t* base) {
+  static FighterFrame last[2];
+  static int same = 0;
+  FighterFrame now[2];
+  if (State(base) != kStatePlay || !ReadFighter(base, 0, &now[0]) || !ReadFighter(base, 1, &now[1])) {
+    same = 0;
+    g_paused.store(false, std::memory_order_relaxed);
+    return;
+  }
+  bool still = true;
+  for (int i = 0; i < 2; ++i) {
+    still &= now[i].animation == last[i].animation && now[i].action == last[i].action;
+    last[i] = now[i];
+  }
+  same = still ? std::min(same + 1, 1000) : 0;
+  g_paused.store(same >= 20, std::memory_order_relaxed);
+}
+
+bool Paused() { return g_paused.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_round_started{false};
+}
+void SetRoundStarted(bool started) { g_round_started.store(started, std::memory_order_relaxed); }
+bool RoundStarted() { return g_round_started.load(std::memory_order_relaxed); }
 
 // (diagnostic, MK9_TEST_TAG_DUMP: the players' blocks around their fighter's pointer, twice a second; the second fighter
 // of a tag match)

@@ -33,7 +33,7 @@ REXCVAR_DEFINE_STRING(mk9_online_test, "", "MK9 Online",
                       "'joink' joins the first one in the list");
 REXCVAR_DEFINE_INT32(mk9_online_test_players, 1, "MK9 Online",
                      "Tests: with mk9_online_test, the people at this PC the room says before it is ready (2: the "
-                     "\"Somos dos en esta PC\" box)");
+                     "\"Somos dos acá\" box)");
 REXCVAR_DEFINE_INT32(mk9_online_test_start, 4, "MK9 Online",
                      "Tests: the host of a room of four (mk9_online_test=host4) starts the fight once this many "
                      "machines are in it, all of them ready")
@@ -265,7 +265,10 @@ void SyncOther() {
     g.s.other_ready = o->ready;
     g.s.other_mods = o->mods;
   }
-  if (Four()) g.s.content_differs = differs;
+  if (Four()) {
+    g.s.content_differs = differs;
+    if (!differs) g.s.content_why.clear();
+  }
   Touch();
 }
 
@@ -278,6 +281,7 @@ void TakeMods(const json& d, const std::string& who) {
     if (mods == g.s.other_mods && differs == g.s.content_differs) return;
     g.s.other_mods = mods;
     g.s.content_differs = differs;
+    g.s.content_why.clear();
   }
   Touch();
   if (!differs) return;
@@ -291,11 +295,11 @@ void TakeMods(const json& d, const std::string& who) {
                                   "derecha del menú). Cuando termine, reiniciá el juego.",
                                   other);
   } else if (CostumesIn(Mods()).empty()) {
-    line = Tf("{} tiene los trajes de PS Vita y vos no (F2 > Controles, y reiniciá el juego): para pelear online "
+    line = Tf("{} tiene los trajes de PS Vita y vos no (Opciones > Juego, y reiniciá el juego): para pelear online "
               "tienen que tener lo mismo.",
               other);
   } else if (CostumesIn(mods).empty()) {
-    line = Tf("{} no tiene los trajes de PS Vita (una versión anterior de mk9-lauta, o los apagó en F2): para pelear "
+    line = Tf("{} no tiene los trajes de PS Vita (una versión anterior de mk9-lauta, o los apagó en las opciones): para pelear "
               "online tienen que tener lo mismo.",
               other);
   } else if (HasVitaPack(mods) != HasVitaPack(Mods())) {
@@ -309,11 +313,11 @@ void TakeMods(const json& d, const std::string& who) {
                     other);
   } else {
     line = Tf("{} tiene otra versión de los trajes de PS Vita: para pelear online tienen que tener la misma versión "
-              "de mk9-lauta (F2 > Acerca de).",
+              "de mk9-lauta (menú > Acerca de).",
               other);
   }
   AddLine("", line, true);
-  g.s.status = line;
+  g.s.status = g.s.content_why = line;
   REXLOG_WARN("[room] {}'s game has content \"{}\", this one \"{}\": the fight cannot start", other, mods, Mods());
 }
 
@@ -438,6 +442,9 @@ void OtherGoneLocked(const char* why) {
     g.s.other_country.clear();
     g.s.other_avatar.clear();
     g.s.my_ready = g.s.other_ready = false;
+    g.s.other_mods.clear();  // the next rival's are told again, with their name
+    g.s.content_differs = false;
+    g.s.content_why.clear();
     g.guest_id.clear();
     g.s.members = {MeNow()};
     g.s.status = T("Esperando un rival");
@@ -1268,11 +1275,11 @@ std::string WatchModsWhy(const std::string& match_mods) {
   }
   if (CostumesIn(match).empty()) {
     return T("La partida se juega sin los trajes de PS Vita y vos los tenés: para mirarla hay que tener lo mismo que "
-             "los jugadores (F2 > Controles, y reiniciá el juego).");
+             "los jugadores (Opciones > Juego, y reiniciá el juego).");
   }
   if (CostumesIn(Mods()).empty()) {
     return T("La partida se juega con los trajes de PS Vita y vos no los tenés: para mirarla hay que tener lo mismo "
-             "que los jugadores (F2 > Controles, y reiniciá el juego).");
+             "que los jugadores (Opciones > Juego, y reiniciá el juego).");
   }
   if (HasVitaPack(match) && !HasVitaPack(Mods())) {
     return T("La partida se juega con los trajes de PS Vita que se descargan aparte y vos todavía no los tenés: cerrá "
@@ -1283,7 +1290,7 @@ std::string WatchModsWhy(const std::string& match_mods) {
              "tiene): para mirarla hay que tener lo mismo que los jugadores.");
   }
   return T("La partida se juega con otra versión de los trajes de PS Vita: para mirarla hay que tener la misma "
-           "versión de mk9-lauta (F2 > Acerca de).");
+           "versión de mk9-lauta (menú > Acerca de).");
 }
 
 std::string ContentMods() { return Mods(); }

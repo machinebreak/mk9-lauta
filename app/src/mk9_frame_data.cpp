@@ -15,7 +15,6 @@
 // An attack that never touches is a whiff (its startup and total). A fighter hit while attacking drops its measure. While the
 // game is paused nothing moves: a frame where both fighters' animations stand still is not counted.
 
-#include "mk9_touch.h"
 #include "mk9_frame_data.h"
 
 #include <algorithm>
@@ -24,6 +23,7 @@
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "imgui.h"
 
@@ -31,15 +31,17 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "mk9_overlay_input.h"
 #include "online/fight_state.h"
 #include "online/i18n.h"
 #include "online/netplay.h"
-#include "options_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#include "ui/mk_art.h"
+#include "ui/mk_style.h"
 
 REXCVAR_DEFINE_BOOL(mk9_frame_data, true, "MK9",
-                    "Practice: each attack's startup and its advantage on hit or on block, in a panel at the right "
-                    "(F2 > Controles)");
+                    "Practice: each attack's startup and its advantage on hit or on block, in a line under the clock "
+                    "(F2 > Interfaz)");
 REXCVAR_DEFINE_BOOL(mk9_frame_data_log, false, "MK9", "Tests: each measured attack in the log ([frame data])");
 REXCVAR_DEFINE_BOOL(mk9_frame_data_any_mode, false, "MK9",
                     "Tests: the frame data in every offline fight, not only in Practice");
@@ -177,7 +179,9 @@ void Leave() {
   g_result = Result{};
 }
 
-// The panel: at the right, where the inputs on screen are at the left (mk9_input_display).
+// mk9-lauta (2026-12-22): one line under the fight's clock (it was a box at the right, over the fighters): the last
+// attack measured, bright when it comes, quieter after a few seconds, out of the way while the fight is paused or a menu
+// is open. Nothing until the first attack.
 class Panel : public renut::gpu::overlay::Dialog {
  public:
   void Draw() override {
@@ -190,54 +194,66 @@ class Panel : public renut::gpu::overlay::Dialog {
       r = g_result;
       age = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_result_at).count();
     }
-    const float scale = options_ui::UiScale();
-    const ImGuiIO& io = ImGui::GetIO();
-    // mk9-lauta (2026-12-15): on the left with the touch controls on the screen (the buttons are on the right)
-    if (mk9::touch::Visible()) {
-      ImGui::SetNextWindowPos(ImVec2(12.0f * scale, io.DisplaySize.y * 0.18f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
+    const bool shown = r.attacker >= 0 && !fight_state::Paused() && !overlay_input::AnyOpen();
+    alpha_ = std::clamp(alpha_ + (shown ? dt / 0.10f : -dt / 0.15f), 0.0f, 1.0f);
+    if (alpha_ <= 0.0f || r.attacker < 0) return;
+    using namespace ui;
+    struct Piece {
+      std::string label, value;
+      ImU32 color;
+    };
+    std::vector<Piece> pieces;
+    pieces.push_back({Upper(T("Arranque")), r.startup ? std::to_string(r.startup) : std::string("-"), IM_COL32(255, 246, 226, 255)});
+    if (r.touched) {
+      pieces.push_back({Upper(T(r.blocked ? "Al bloquear" : "Al golpear")), fmt::format("{:+d}", r.advantage),
+                        r.advantage > 0 ? IM_COL32(150, 232, 104, 255) : r.advantage < 0 ? IM_COL32(255, 112, 88, 255) : IM_COL32(255, 246, 226, 255)});
     } else {
-      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * scale, io.DisplaySize.y * 0.32f), ImGuiCond_Always,
-                              ImVec2(1.0f, 0.0f));
+      pieces.push_back({Upper(T("No tocó")), {}, 0});
     }
-    ImGui::SetNextWindowBgAlpha(0.55f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoNav;
-    if (ImGui::Begin("##frame_data", nullptr, flags)) {
-      const ImVec4 grey(0.68f, 0.66f, 0.66f, 1.0f), gold(1.0f, 0.80f, 0.30f, 1.0f), text(0.93f, 0.91f, 0.89f, 1.0f);
-      ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-      ImGui::TextColored(gold, "%s", r.attacker == 1 ? T("FRAME DATA · RIVAL") : T("FRAME DATA"));
-      ImGui::PopFont();
-      const float column = 120.0f * scale;
-      auto row = [&](const char* label, const std::string& value, const ImVec4& color) {
-        ImGui::TextColored(grey, "%s", label);
-        ImGui::SameLine(column);
-        ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-        ImGui::TextColored(color, "%s", value.c_str());
-        ImGui::PopFont();
-      };
-      // a new result flashes white for a moment, then takes its colour
-      const float flash = std::clamp(1.0f - age / 0.35f, 0.0f, 1.0f);
-      auto lit = [&](ImVec4 c) {
-        return ImVec4(c.x + (1.0f - c.x) * flash, c.y + (1.0f - c.y) * flash, c.z + (1.0f - c.z) * flash, 1.0f);
-      };
-      if (r.attacker < 0) {
-        ImGui::TextColored(grey, "%s", T("Pegá un golpe"));
-      } else if (!r.touched) {
-        row(T("Arranque"), r.startup ? std::to_string(r.startup) : std::string("-"), lit(text));
-        row(T("Total"), std::to_string(r.total), lit(text));
-        ImGui::TextColored(grey, "%s", T("No tocó"));
-      } else {
-        const ImVec4 plus(0.45f, 0.85f, 0.45f, 1.0f), minus(0.95f, 0.40f, 0.35f, 1.0f);
-        row(T("Arranque"), std::to_string(r.startup), lit(text));
-        row(T(r.blocked ? "Al bloquear" : "Al golpear"), fmt::format("{:+d}", r.advantage),
-            lit(r.advantage > 0 ? plus : r.advantage < 0 ? minus : text));
-        row(T("Total"), std::to_string(r.total), lit(text));
+    pieces.push_back({Upper(T("Total")), std::to_string(r.total), IM_COL32(255, 246, 226, 255)});
+
+    const float h = std::round(U(34.0f)), number = U(25.0f), size = U(16.0f), close = U(8.0f), apart = U(30.0f);
+    const std::string rival = r.attacker == 1 ? Upper(T("Rival")) : std::string();
+    const float tag_h = std::round(U(20.0f)), tag = rival.empty() ? 0.0f : TagWidth(tag_h, rival) + U(16.0f);
+    float width = tag + apart * float(pieces.size() - 1);
+    for (const Piece& p : pieces) {
+      width += TextWidth(Face::kCondensed, size, p.label) + (p.value.empty() ? 0.0f : close + TextWidth(Face::kCondensed, number, p.value));
+    }
+    const ImVec2 at = InFrame(0.5f, 0.162f);  // the clock's dagger ends at 0.158
+    const float alpha = alpha_ * std::clamp(1.0f - (age - 6.0f) / 1.0f * 0.45f, 0.55f, 1.0f);
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    const float x0 = std::round(at.x - width * 0.5f), y = std::round(at.y);
+    Strip(list, ImVec2(x0 - U(60.0f), y), ImVec2(x0 + width + U(60.0f), y + h), std::min(1.0f, alpha * 1.15f));
+    // a new one: the menus' light under it for a moment
+    if (const float flash = std::clamp(1.0f - age / 0.35f, 0.0f, 1.0f); flash > 0.0f) {
+      ui::Draw(list, Art::kLight, ImVec2(x0 - U(90.0f), y + h * 0.45f), ImVec2(x0 + width + U(90.0f), y + h * 1.55f),
+               IM_COL32(255, 120, 40, int(220 * flash * alpha)));
+    }
+    float x = x0;
+    if (!rival.empty()) {
+      Tag(list, ImVec2(x, y + std::round((h - tag_h) * 0.5f)), tag_h, rival, Fade(color::kBad, alpha));
+      x += tag;
+    }
+    for (size_t i = 0; i < pieces.size(); ++i) {
+      const Piece& p = pieces[i];
+      if (i) {  // a gold diamond between two
+        const ImVec2 c(x - apart * 0.5f, y + h * 0.5f);
+        const float d = U(3.0f);
+        list->AddQuadFilled(ImVec2(c.x, c.y - d), ImVec2(c.x + d, c.y), ImVec2(c.x, c.y + d), ImVec2(c.x - d, c.y),
+                            Fade(color::kGoldDim, alpha));
       }
+      x += Text(list, Face::kCondensed, size, ImVec2(x, y + (h - size * 1.2f) * 0.5f), Fade(IM_COL32(206, 190, 172, 255), alpha), p.label, 0, true);
+      if (!p.value.empty()) {
+        x += close;
+        x += Text(list, Face::kCondensed, number, ImVec2(x, y + (h - number * 1.2f) * 0.5f), Fade(p.color, alpha), p.value, 0, true);
+      }
+      x += apart;
     }
-    ImGui::End();
   }
+
+ private:
+  float alpha_ = 0.0f;
 };
 
 }  // namespace

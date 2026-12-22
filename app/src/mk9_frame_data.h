@@ -2,8 +2,8 @@
 // (its frames up to the first that touches, that one included), its advantage on hit or on block (how many frames
 // before the other fighter the attacker can act: + or -) and its total frames, measured each frame from the two
 // fighters' state (fight_state::ReadFighter). The measure was checked against the community's MK9 tables (Scorpion's
-// 1, 2, 3 and d3, on hit and on block: startup, total and advantage, all equal). Shown in a small panel at the right
-// (mk9_frame_data, F2 > Controles); nothing of it reaches the game.
+// 1, 2, 3 and d3, on hit and on block: startup, total and advantage, all equal). Shown in a line under the fight's
+// clock (mk9_frame_data, F2 > Interfaz); nothing of it reaches the game.
 
 #pragma once
 

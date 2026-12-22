@@ -374,7 +374,7 @@ void ApplyDefaults() {
     if (const char* reason = VulkanReason(info)) {
       if (VulkanPresent()) {
         rex::cvar::SetFlagByName("renut_gpu_backend", "vulkan");
-        REXLOG_INFO("[hardware] Vulkan for this PC ({}): F2 > Pantalla e idioma > API gráfica changes it", reason);
+        REXLOG_INFO("[hardware] Vulkan for this PC ({}): F2 > Sistema > API gráfica changes it", reason);
       } else {
         REXLOG_WARN("[hardware] {}, where Vulkan would be better, but no Vulkan on this PC: Direct3D 12", reason);
       }

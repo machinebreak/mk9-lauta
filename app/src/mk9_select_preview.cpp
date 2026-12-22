@@ -65,6 +65,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "mk9_brand.h"
 #include "mk9_guest_call.h"
 #include "online/fight_state.h"
 #include "online/loading.h"
@@ -1651,11 +1652,16 @@ REX_HOOK_RAW(sub_82A3B6C0) {
 extern "C" REX_FUNC(__imp__sub_82A235B0);
 REX_HOOK_RAW(sub_82A235B0) {
   const uint32_t section = ctx.r3.u32, key = ctx.r4.u32;
-  if (section && key && CString(base, section, 16) == "PlayerSelect") {
-    const std::string k = CString(base, key, 64);
-    if (StartsNoCase(k, "char_")) {
-      g_costume_key = k;
-      g_costume_frame = g_frame;
+  if (section && key) {
+    const std::string s = CString(base, section, 16);
+    if (s == "PlayerSelect") {
+      const std::string k = CString(base, key, 64);
+      if (StartsNoCase(k, "char_")) {
+        g_costume_key = k;
+        g_costume_frame = g_frame;
+      }
+    } else if (s == "MainMenu") {
+      mk9::brand::OnMenuText(CString(base, key, 48));  // mk9-lauta (2026-12-22)
     }
   }
   __imp__sub_82A235B0(ctx, base);

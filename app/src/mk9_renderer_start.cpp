@@ -14,7 +14,6 @@
 #endif
 
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -26,11 +25,9 @@
 #include <rex/logging.h>
 #include <rex/system.h>
 
-#include "imgui.h"
 #include "online/i18n.h"
 #include "options_ui.h"
 #include "renut_engine/gpu/backend/backend.h"
-#include "renut_engine/gpu/overlay/overlay_ui.h"
 
 REXCVAR_DECLARE(std::string, renut_gpu_backend);
 REXCVAR_DEFINE_STRING(mk9_renderer_test_fail, "", "MK9",
@@ -113,37 +110,6 @@ std::string NextApi(const std::string& current) {
   return current == "d3d11" ? "d3d12" : "d3d11";
 }
 
-class Notice : public renut::gpu::overlay::Dialog {
- public:
-  void Draw() override {
-    std::string text;
-    {
-      std::lock_guard lock(g_mutex);
-      text = g_notice;
-    }
-    if (text.empty()) return;
-    const auto now = std::chrono::steady_clock::now();
-    if (since_ == std::chrono::steady_clock::time_point{}) since_ = now;
-    if (now - since_ > std::chrono::seconds(20)) return;
-    const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12), ImGuiCond_Always, ImVec2(0.5f, 0));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(360, 0), ImVec2(std::min(760.0f, io.DisplaySize.x - 24), 400));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoFocusOnAppearing;
-    if (ImGui::Begin("##renderer_start", nullptr, flags)) {
-      ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1), "%s", mk9::i18n::T("API gráfica"));
-      ImGui::PushTextWrapPos(std::min(740.0f, io.DisplaySize.x - 40));
-      ImGui::TextUnformatted(text.c_str());
-      ImGui::PopTextWrapPos();
-    }
-    ImGui::End();
-  }
-
- private:
-  std::chrono::steady_clock::time_point since_{};
-};
-
 }  // namespace
 
 // mk9-lauta (2026-11-11): this start is "pending" from here, before the device is made, so a start that dies or hangs
@@ -184,11 +150,11 @@ void BeforeDevice() {
     g_notice = chosen_failed
                    ? fmt::format(fmt::runtime(mk9::i18n::T(
                                      "El juego no pudo arrancar con {} en esta PC: volvió a {}, que sí anda. Si querés "
-                                     "probar de nuevo, está en F2 > Pantalla e idioma > API gráfica.")),
+                                     "probar de nuevo, está en Opciones > Sistema > API gráfica.")),
                                  Name(current), Name(other))
                    : fmt::format(fmt::runtime(mk9::i18n::T(
                                      "El juego no llegó a mostrar imagen en los últimos {} arranques con {}: ahora usa "
-                                     "{}. Si querés volver, está en F2 > Pantalla e idioma > API gráfica.")),
+                                     "{}. Si querés volver, está en Opciones > Sistema > API gráfica.")),
                                  failed, Name(current), Name(other));
     failed = 0;
     current = other;
@@ -225,7 +191,7 @@ void VulkanUnusable(const std::string& why, const char* api) {
   g_notice = fmt::format(
       fmt::runtime(mk9::i18n::T("El driver de tu placa de video no tiene lo que el juego necesita de Vulkan (Vulkan "
                                 "1.2 con direcciones de buffer): ahora usa {}. Si actualizás el driver, Vulkan se puede "
-                                "volver a elegir en F2 > Pantalla e idioma > API gráfica.")),
+                                "volver a elegir en Opciones > Sistema > API gráfica.")),
       Name(api));
 }
 
@@ -280,12 +246,9 @@ void DeviceLost() {
 #endif
 }
 
-void Install() {
-  static bool installed = false;
-  if (installed) return;
-  installed = true;
-  static Notice notice;
-  renut::gpu::overlay::AddDialog(&notice);
+std::string SwappedText() {
+  std::lock_guard lock(g_mutex);
+  return g_notice;
 }
 
 }  // namespace mk9::renderer_start

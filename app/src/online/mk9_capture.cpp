@@ -75,13 +75,14 @@
 #include "mk9_input_display.h"
 #include "online/online_ui.h"
 #include "options_ui.h"
+#include "ui/hub.h"
+#include "ui/notices.h"
 #include "online/quiesce.h"
 #include "online/seed.h"
 #include "online/snapshot.h"
 #include "online/virtual_time.h"
 #include "mk9_frame_budget.h"
 #include "mk9_overlay_input.h"
-#include "mk9_renderer_start.h"
 #include "mk9_updater.h"
 
 #define XXH_INLINE_ALL
@@ -93,7 +94,7 @@ REXCVAR_DEFINE_STRING(mk9_input_replay, "", "MK9 Online",
                       "Replay a mk9_input_record file: its blocks replace the controllers' frame by frame");
 REXCVAR_DEFINE_BOOL(mk9_skip_logos, false, "MK9",
                     "The boot's logo movies (WB, NetherRealm: 16 s) skipped: START tapped for player 1 while one plays "
-                    "(F2 > Pantalla e idioma; a game started again from a session always skips them)");
+                    "(F2 > Sistema; a game started again from a session always skips them)");
 REXCVAR_DEFINE_STRING(mk9_check_log, "", "MK9 Online",
                       "Write the game's own per-frame sync checks (sub_82A1C5C0: tag and value) to this file, one line "
                       "per frame");
@@ -701,6 +702,7 @@ void RoundStart(uint8_t* base) {
   const uint32_t mode = GameMode(base);
   const bool both = fight_state::Health(base, 0) >= 0.0f && fight_state::Health(base, 1) >= 0.0f;
   const uint64_t since = g_stage_start_frame ? g_frame - g_stage_start_frame : 0;
+  if (since && fight_state::State(base) == fight_state::kStatePlay) fight_state::SetRoundStarted(true);
   REXLOG_INFO("[capture] the AI starts at frame {}, {} after the stage's (game mode {}, state {}, fighters: '{}' and "
               "'{}')",
               g_frame, since, mode, fight_state::State(base), fight_state::CharacterName(base, 0),
@@ -712,6 +714,7 @@ void RoundStart(uint8_t* base) {
 
 void StageStarts(uint8_t* base) {
   g_stage_start_frame = g_frame;
+  fight_state::SetRoundStarted(false);
   REXLOG_INFO("[capture] a fight starts at frame {} (game mode {})", g_frame, GameMode(base));
 }
 
@@ -725,6 +728,7 @@ REX_HOOK_RAW(sub_829D5230) {
   const auto boundary_start = std::chrono::steady_clock::now();
   mk9::virtual_time::BoundaryStart(base);  // the frame before's logic is over (its clock reads, virtual_time.h)
   mk9::fight_state::DumpFighters(base);    // tests: the fighters' state after it (mk9_fighter_dump)
+  if (!mk9::netplay::SessionGame()) mk9::fight_state::Watch(base);  // Practice's panels hide while it is paused
   mk9::frame_data::OnFrame(base);          // Practice: each attack's frames measured from it (mk9_frame_data.h)
   mk9::practice_record::OnFrame(base);     // Practice: the opponent's recording (mk9_practice_record.h)
   mk9::select_preview::OnFrame(ctx, base);  // the character select's fighters in 3D (mk9_select_preview.h)
@@ -734,13 +738,14 @@ REX_HOOK_RAW(sub_829D5230) {
   mk9::brand::Install();         // once: the main menu's corner (mk9_brand.h), under the windows
   mk9::touch::Install();         // once: the on-screen touch controls (mk9_touch.h), under the windows
   mk9::first_run_ui::Install();  // once: the first start's steps (before the online window, which waits for them)
-  mk9::online_ui::Install();   // once: the online screens (F1)
+  mk9::online_ui::Install();   // once: the online screens (F1) and what a session draws over the game
   mk9::options_ui::Install();  // and the options (F2)
+  mk9::ui::hub::Install();     // and the menu both are pages of
   mk9::input_display::Install();  // and the inputs on screen (mk9_input_display)
   mk9::frame_data::Install();     // and Practice's frame data (mk9_frame_data)
   mk9::practice_record::Install();  // and its recording of the opponent (mk9_practice_record)
-  mk9::updater::Install();     // and the updater's banner (a newer release on GitHub)
-  mk9::renderer_start::Install();  // and the notice of a graphics API swapped at this start
+  mk9::updater::Install();     // and the updater (a newer release on GitHub)
+  mk9::ui::notices::Install();  // and its notice, with that of a graphics API swapped at this start
   mk9::online::FrameBegin(base);
   mk9::quiesce::Observe(base, mk9::online::CurrentFrame());
   mk9::snapshot::OnFrame(ctx, base, mk9::online::CurrentFrame());

@@ -12,6 +12,7 @@
 #include <rex/logging.h>
 
 #include "online/avatars.h"
+#include "online/fight_state.h"
 #include "online/flags.h"
 #include "online/lobby.h"
 #include "online/session.h"
@@ -131,7 +132,7 @@ Card ReadCard(const json& d) {
   if (const auto it = d.find("ch"); it != d.end() && it->is_array()) {
     for (const json& e : *it) {
       if (!e.is_array() || c.characters.size() >= 3) continue;
-      const std::string name = StrAt(e, 0, 32);
+      const std::string name = fight_state::DisplayName(StrAt(e, 0, 32));
       if (!name.empty()) c.characters.emplace_back(name, int(std::clamp<int64_t>(IntAt(e, 1), 0, 1000000)));
     }
   }
@@ -142,8 +143,8 @@ Card ReadCard(const json& d) {
       m.at = IntAt(e, 0);
       m.rival = StrAt(e, 1, 24);
       m.rival_country = StrAt(e, 2, 2);
-      m.mine = StrAt(e, 3, 32);
-      m.theirs = StrAt(e, 4, 32);
+      m.mine = fight_state::DisplayName(StrAt(e, 3, 32));
+      m.theirs = fight_state::DisplayName(StrAt(e, 4, 32));
       m.result = int(std::clamp<int64_t>(IntAt(e, 5), -1, 1));
       c.recent.push_back(std::move(m));
     }

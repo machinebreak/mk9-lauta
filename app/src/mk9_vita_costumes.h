@@ -31,7 +31,7 @@ void AtStart();
 
 // With the game's image loaded and before its first file: the costumes made (the first time, a few seconds; again
 // only when a release changes one) and registered, their folder mounted over the game's. Nothing when off
-// (mk9_vita_costumes = false, F2 > Controles), or for a costume whose source files are not the ones the patches were
+// (mk9_vita_costumes = false, F2 > Juego), or for a costume whose source files are not the ones the patches were
 // made for (it is left out; the log says which). Online, both games must have the same set (room.cpp's Mods).
 void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& game_root);
 

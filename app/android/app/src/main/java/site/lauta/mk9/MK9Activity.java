@@ -16,6 +16,7 @@ import android.os.PowerManager;
 import android.util.Log;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 /**
  * MK9 by Lauta: SDL's activity with the port's native libraries (docs/android/plan.md). The game itself is
@@ -208,6 +209,15 @@ public class MK9Activity extends SDLActivity {
             Log.e(TAG, "no browser for " + url, e);
             return false;
         }
+    }
+
+    /** The game's surface, without the outline Android draws around the focused view once a key or a controller's button
+        is pressed (here, a line around the whole screen). */
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        SDLSurface surface = super.createSDLSurface(context);
+        surface.setDefaultFocusHighlightEnabled(false);
+        return surface;
     }
 
     @Override

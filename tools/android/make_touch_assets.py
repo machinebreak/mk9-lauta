@@ -256,6 +256,18 @@ def menu():
     return m
 
 
+def bubble():
+    m = mask()
+    d = ImageDraw.Draw(m)
+    c = G / 2
+    d.rounded_rectangle([c - G * .22, c - G * .19, c + G * .22, c + G * .10], radius=G * .06, fill=255)
+    d.polygon([(c - G * .13, c + G * .08), (c + G * .01, c + G * .08), (c - G * .13, c + G * .22)], fill=255)
+    for k in (-1, 0, 1):
+        x = c + k * G * .11
+        d.ellipse([x - G * .032, c - G * .077, x + G * .032, c - G * .013], fill=0)
+    return m
+
+
 def chevron(direction):
     m = mask()
     d = ImageDraw.Draw(m)
@@ -308,6 +320,10 @@ def build():
     base[inside, :3] = base[inside, :3] * 0.35
     base[inside, 3] = 0.35
     cells.append(('stick_base', to_image(base)))
+    # the session's chat (after the rest: the cells' order is mk9_touch.cpp's)
+    for pressed in (False, True):
+        cells.append(('chat_on' if pressed else 'chat',
+                      to_image(control(bubble(), pressed=pressed, ring_width=.10, rivets=8, seed=213))))
     cols = 8
     rows = math.ceil(len(cells) / cols)
     atlas = Image.new('RGBA', (cols * SIZE, rows * SIZE), (0, 0, 0, 0))

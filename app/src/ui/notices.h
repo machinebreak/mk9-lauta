@@ -1,0 +1,14 @@
+// mk9-lauta (2026-12-22): what the player is told out of a fight, at the right of the screen under their card
+// (mk_style.h BeginNotice): a newer release with its download and its restart (mk9_updater.h), and a graphics API
+// swapped at this start (mk9_renderer_start.h). Only before the game's menu and in it: never over a fight, a movie or
+// the menu of F1 / F2, whose "Acerca de" page has the update too.
+
+#pragma once
+
+namespace mk9::ui::notices {
+
+// Once: they go into the overlay, over the game's menu's corner (mk9_brand.h: drawn before them, it says where they
+// begin).
+void Install();
+
+}  // namespace mk9::ui::notices

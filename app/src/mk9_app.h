@@ -39,6 +39,7 @@
 #include "mk9_kratos.h"
 #include "mk9_old_nro.h"
 #include "mk9_plugins.h"
+#include "ui/mk_art.h"
 #include "profiler/sa2_cpu_profile_pc.h"
 #include "thorhax_intro.h"  // app/thorhax_intro (from usf4-nx)
 
@@ -313,6 +314,8 @@ class Mk9App : public rex::ReXApp {
     // mk9-lauta (2026-11-21): the PS Vita costumes, made from these game files and mounted over them
     // (mk9_vita_costumes.h)
     mk9::vita_costumes::Install(runtime()->file_system(), game_data_root());
+    // mk9-lauta (2026-12-22): the menu's art, read from these files while the logos play (ui/mk_art.h)
+    mk9::ui::Start(game_data_root());
     const char* path = std::getenv("MK9_DUMP_IMAGE");
     if (!path) {
       return;

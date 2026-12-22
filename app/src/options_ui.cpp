@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <string_view>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -32,6 +33,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <SDL3/SDL_video.h>
 #include <fmt/format.h>
@@ -47,9 +49,19 @@
 #include "mk9_updater.h"
 #include "mk9_vita_costumes.h"
 #include "online/i18n.h"
+#include "online/avatars.h"
+#include "online/flags.h"
+#include "online/netplay.h"
 #include "online/online_buttons.h"
+#include "online/online_hud.h"
+#include "online/online_shared.h"
+#include "online/session.h"
+#include "online/stats.h"
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#include "ui/hub.h"
+#include "ui/mk_art.h"
+#include "ui/mk_style.h"
 
 #if defined(MK9_BUILTIN_CONFIG)
 #include "mk9_builtin_config.h"  // the PC build's defaults (app/mk9_pc_defaults.toml): the keyboard's keys
@@ -62,8 +74,8 @@ REXCVAR_DEFINE_STRING(mk9_ui_scale, "auto", "MK9",
                       "a factor (1, 1.25, 1.5, 2)");
 extern std::atomic<uint32_t> g_mk9_fps_game, g_mk9_fps_shown;  // mk9_frame_counter.cpp
 REXCVAR_DEFINE_STRING(mk9_options_tab, "", "MK9",
-                      "The options window's tab shown first (Gráficos, Controles, Pantalla e idioma, Online); empty = "
-                      "the first");
+                      "The options' tab shown first (Gráficos, Sistema, Controles, Juego, Interfaz, Online), or Acerca de or "
+                      "Apóyame; empty = the first");
 REXCVAR_DEFINE_STRING(mk9_options_test_preset, "", "MK9",
                       "Tests: this quality preset (Baja, Consola, Alta, Ultra) is chosen at start, as with its button");
 REXCVAR_DEFINE_DOUBLE(mk9_options_test_cycle_s, 0.0, "MK9",
@@ -96,6 +108,7 @@ struct Option {
   std::vector<Choice> choices;
   const char* help;
   bool restart = false;  // the game reads it only when it starts
+  bool toggle = false;   // on or off ("true" / "false"): a switch
 };
 
 #if defined(__ANDROID__)
@@ -114,7 +127,7 @@ const std::vector<Option>& GraphicsOptions() {
       {"renut_resolution", "Resolución interna",
        {{"480p", "480p (la más liviana)"}, {"720p", "720p (la de la consola)"}, {"1080p", "1080p"}, {"1440p", "1440p"},
         {"4K", "4K"}},
-       "La resolución a la que se dibuja el juego. Bajarla es lo que más ayuda en una PC con poca placa de video."},
+       "La resolución a la que se dibuja el juego. Bajarla es lo que más ayuda si no llega a 60."},
       {"renut_shadow_resolution", "Sombras",
        {{"Resolution", "Según la resolución"}, {"1x", "Consola (1x)"}, {"2x", "Nítidas (2x)"}, {"3x", "Muy nítidas (3x)"},
         {"4x", "Máximas (4x)"}},
@@ -129,24 +142,24 @@ const std::vector<Option>& GraphicsOptions() {
        {{"Game", "Como en la consola"}, {"High", "Más precisos"}},
        "La precisión del brillo (bloom), la profundidad de campo y la oclusión ambiental."},
       {"mk9_draw_mode", "Cuadros dibujados",
-       {{"all", "Todos (60 por segundo)"}, {"auto", "Automático (la mitad si la PC no llega)"},
+       {{"all", "Todos (60 por segundo)"}, {"auto", "Automático (la mitad si no llega)"},
         {"half", "Uno de cada dos (30 por segundo)"}},
        "Con poca placa de video: el juego sigue a su velocidad (la pelea a 60 cuadros por segundo) y se dibuja uno de "
-       "cada dos, la mitad de trabajo para la placa. \"Automático\" lo hace sólo mientras la PC no llega a 60."},
+       "cada dos, la mitad de trabajo para la placa. \"Automático\" lo hace sólo mientras no llega a 60."},
       {"renut_vsync", "Sincronización vertical",
        {{"true", "Activada (sin cortes de imagen)"}, {"false", "Desactivada"}},
-       "Activada, la imagen no se corta. Desactivada puede bajar un poco la latencia en monitores de más de 60 Hz."},
+       "Activada, la imagen no se corta. Desactivada puede bajar un poco la latencia en monitores de más de 60 Hz.", false, true},
       {"mk9_dynamic_resolution", "Resolución dinámica",
        {{"false", "Apagada"}, {"true", "Activada"}},
-       "Si la PC no llega a 60 (un X-Ray, muchos efectos), baja la resolución interna un escalón (1080p, 720p, "
-       "480p) y la vuelve a subir cuando sobra tiempo; nunca pasa de la que elegiste arriba."},
+       "Si el juego no llega a 60 (un X-Ray, muchos efectos), baja la resolución interna un escalón (1080p, 720p, "
+       "480p) y la vuelve a subir cuando sobra tiempo; nunca pasa de la que elegiste arriba.", false, true},
       {"banjo_renut_memory_policy", "Ahorro de memoria",
-       {{"false", "Apagado"}, {"true", "Activado (PCs con 4-6 GB de RAM)"}},
+       {{"false", "Apagado"}, {"true", "Activado (con 4-6 GB de RAM)"}},
        "Suelta las texturas que no se usan y guarda menos copias: menos memoria a cambio de volver a armarlas cuando "
-       "hacen falta. Se activa solo en PCs con 6 GB o menos."},
+       "hacen falta. Se activa solo con 6 GB o menos.", false, true},
       {"sa2_renut_msaa", "Antialiasing (MSAA)",
        {{"0", "Apagado (el del juego)"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}},
-       "Bordes más suaves; cada paso cuesta más placa de video. Se aplica al volver a abrir el juego."},
+       "Bordes más suaves; cada paso cuesta más placa de video.", true},
   };
   return options;
 }
@@ -173,9 +186,11 @@ const Option* GpuOption() {
 
 const std::vector<Option>& DisplayOptions() {
   static const std::vector<Option> options = {
+#if !defined(__ANDROID__)  // (a phone: always the whole screen)
       {"fullscreen", "Pantalla",
        {{"true", "Pantalla completa"}, {"false", "Ventana"}},
        "F11 o Alt+Enter cambian entre pantalla completa y ventana en cualquier momento."},
+#endif
 #if defined(_WIN32)  // mk9-lauta (2026-11-13): Linux has Vulkan only
       {"renut_gpu_backend", "API gráfica",
        {{"d3d12", "DirectX 12"}, {"vulkan", "Vulkan"}, {"d3d11", "DirectX 11 (placas o drivers viejos)"}},
@@ -184,10 +199,7 @@ const std::vector<Option>& DisplayOptions() {
        "juego.",
        true},
 #endif
-      {"mk9_show_fps", "Mostrar FPS",
-       {{"false", "No"}, {"true", "Sí, arriba a la izquierda"}},
-       "Los cuadros por segundo que se ven y, si se saltean, los que se dibujan."},
-      {"mk9_ui_scale", "Tamaño de los menús F1 y F2",
+      {"mk9_ui_scale", "Tamaño de los menús",
        {{"auto", "Automático (según la pantalla)"}, {"1", "100 %"}, {"1.25", "125 %"}, {"1.5", "150 %"},
         {"2", "200 %"}},
 #if defined(_WIN32)
@@ -197,10 +209,27 @@ const std::vector<Option>& DisplayOptions() {
        "El tamaño del texto de estas ventanas. Automático lo agranda en pantallas de más de 1080 líneas (1440p, 4K) y "
        "sigue la escala del escritorio (125 %, 150 %)."},
 #endif
-      {"mk9_brand_menu", "Redes en el menú principal",
-       {{"true", "Mostrar"}, {"false", "Ocultar"}},
-       "MK9 Online by Lauta y los botones de Discord, WhatsApp, Instagram, Kick, YouTube y X, abajo a la derecha del "
-       "menú principal."},
+      {"user_language", "Idioma del juego",
+       {{"5", "Español"}, {"1", "English"}, {"9", "Português"}, {"4", "Français"}, {"3", "Deutsch"},
+        {"6", "Italiano"}},
+       "Los textos del juego y de estas ventanas (estas cambian al momento; el juego, al volver a abrirlo). Si no "
+       "elegís uno, es el del sistema. En español el Modo Historia está doblado.",
+       true},
+      // mk9-lauta (2026-11-22): the game's 5.1 folded to stereo whatever the device says (the SDK's audio_output): a
+      // player heard no announcer and no intros, and low voices in the fights
+      {"audio_output", "Sonido",
+       {{"auto", "Automático (según la placa de sonido)"}, {"stereo", "Estéreo (parlantes o auriculares)"}},
+       "Si no se escuchan el locutor ni las presentaciones de los personajes, o las voces suenan bajas, elegí "
+       "Estéreo: el sistema dice tener parlantes 5.1 o 7.1 y el juego manda las voces al parlante del centro. Se aplica al "
+       "volver a abrir el juego.",
+       true},
+  };
+  return options;
+}
+
+// mk9-lauta (2026-12-22): the cutscenes and the start (F2 > Juego)
+const std::vector<Option>& GameOptions() {
+  static const std::vector<Option> options = {
       // mk9-lauta (2026-11-17, issue #10): the boot logos (mk9_capture.cpp SkipLogosBlock)
       {"mk9_skip_logos", "Logos al iniciar",
        {{"false", "Mostrar"}, {"true", "Saltear"}},
@@ -216,20 +245,6 @@ const std::vector<Option>& DisplayOptions() {
       {"mk9_skip_cutscenes", "Cinemáticas",
        {{"true", "Se saltean con START o A"}, {"false", "Como el original"}},
        "Las del Modo Historia: START o A las saltean, también la primera vez (el original no deja)."},
-      {"user_language", "Idioma del juego",
-       {{"5", "Español"}, {"1", "English"}, {"9", "Português"}, {"4", "Français"}, {"3", "Deutsch"},
-        {"6", "Italiano"}},
-       "Los textos del juego y de estas ventanas (estas cambian al momento; el juego, al volver a abrirlo). Si no "
-       "elegís uno, es el idioma de tu PC. En español el Modo Historia está doblado.",
-       true},
-      // mk9-lauta (2026-11-22): the game's 5.1 folded to stereo whatever the device says (the SDK's audio_output): a
-      // player heard no announcer and no intros, and low voices in the fights
-      {"audio_output", "Sonido",
-       {{"auto", "Automático (según la placa de sonido)"}, {"stereo", "Estéreo (parlantes o auriculares)"}},
-       "Si no se escuchan el locutor ni las presentaciones de los personajes, o las voces suenan bajas, elegí "
-       "Estéreo: tu PC dice tener parlantes 5.1 o 7.1 y el juego manda las voces al parlante del centro. Se aplica al "
-       "volver a abrir el juego.",
-       true},
   };
   return options;
 }
@@ -258,6 +273,58 @@ const Option kPracticeResetOption = {
     "Dónde quedan los dos al apretar BACK en Práctica. BACK + izquierda o derecha elige esa esquina para ese "
     "reinicio, sin cambiar esta opción."};
 
+// mk9-lauta (2026-12-22): what is drawn over the game (F2 > Interfaz): over an online fight, then the messages and the
+// notices.
+const std::vector<Option>& FightOptions() {
+  static const std::vector<Option> options = {
+      {"mk9_online_badge", "Conexión con el rival",
+       {{"full", "Completa (rival, señal y ping)"}, {"bars", "Sólo la señal"}, {"off", "Oculta"}},
+       "Una línea abajo, entre las dos barras de súper; en los menús de la sesión, arriba a la derecha. Los problemas "
+       "(conexión inestable, esperando al rival) se avisan siempre."},
+      // mk9-lauta (2026-11-11)
+      {"mk9_plates_names", "Nombres", {},
+       "El nombre y la bandera de cada jugador debajo de su barra de vida, y en la selección de personajes.", false, true},
+      {"mk9_plates_avatars", "Fotos de perfil", {},
+       "La foto de cada jugador al lado de su nombre. Se cargan antes de la pelea: no cuestan nada mientras se juega.", false,
+       true},
+      // mk9-lauta (2026-11-17)
+      {"mk9_plates_record", "Récord y racha", {},
+       "Al lado del nombre, sus victorias y derrotas online y, si viene ganando, cuántas seguidas.", false, true},
+  };
+  return options;
+}
+
+const std::vector<Option>& NoticeOptions() {
+  static const std::vector<Option> options = {
+      {"mk9_chat_fight", "Mensajes de la sala",
+       {{"all", "Siempre"}, {"menus", "Sólo en los menús"}, {"off", "Nunca"}},
+       "Lo que te escriben aparece unos segundos a la izquierda, arriba de la barra de súper, y se va solo."},
+      {"mk9_chat_key", "Tecla para escribir",
+       {{"T", "T"}, {"Y", "Y"}, {"C", "C"}, {"V", "V"}, {"B", "B"}, {"G", "G"}, {"H", "H"}, {"N", "N"}, {"M", "M"}, {"F3", "F3"},
+        {"F4", "F4"}, {"", "Ninguna"}},
+       "Abre un renglón para escribirle a la sala sin salir de la pelea: Enter manda y Esc cancela. Mientras escribís, las "
+       "teclas no llegan al juego (los mandos siguen). Si la tecla es de tu luchador, no hace nada."},
+      {"mk9_chat_phrases", "Frases rápidas con el mando", {},
+       "En una sesión, BACK + la cruz manda una frase: arriba \"¡Buena pelea!\", derecha \"¿Otra?\", abajo \"Un segundo\", "
+       "izquierda \"Me tengo que ir\".", false, true},
+      {"mk9_notice_room", "Novedades de la sala", {}, "Quién entra, quién se va y quién está listo, con los mensajes.", false, true},
+      {"mk9_notice_focus", "Aviso de teclado en otra ventana", {},
+       "Si jugás con teclado y otra ventana lo tiene, un renglón abajo lo dice unos segundos. Con mando no aparece.", false,
+       true},
+      {"mk9_online_notify", "Avisar con otra ventana adelante", {},
+       "El ícono del juego titila y suena un aviso cuando entra un rival, aparece una partida rápida o te escriben.", false,
+       true},
+  };
+  return options;
+}
+
+// Practice's recorder on the screen (mk9_practice_record.cpp)
+const Option kRecordPanelOption = {
+    "mk9_practice_panel", "Grabación del rival",
+    {{"compact", "Compacta"}, {"full", "Con las teclas"}, {"off", "Oculta"}},
+    "Abajo, al medio. Compacta: sólo mientras grabás o reproducís. Con las teclas: también cuáles son. Oculta, las teclas "
+    "siguen andando."};
+
 const std::vector<Option>& OnlineOptions() {
   static const std::vector<Option> options = {
       {"mk9_net_rollback_delay", "Retraso de entrada en las peleas",
@@ -266,30 +333,12 @@ const std::vector<Option>& OnlineOptions() {
        "Cuadros que espera cada golpe tuyo antes de verse. Con menos retraso tus golpes salen antes pero el rollback "
        "corrige más (los personajes \"saltan\"); con más, al revés. Automático: 2 cuadros con ping bajo y más con ping "
        "alto, ajustándose durante toda la pelea. Cada jugador elige el suyo."},
-      {"mk9_online_badge", "Cartel de la conexión en las peleas",
-       {{"full", "Completo (rival, señal, ping y retraso)"}, {"bars", "Sólo la señal"}, {"off", "Oculto"}},
-       "Lo que se ve abajo durante una pelea online. Los avisos (conexión inestable, esperando al rival) aparecen "
-       "siempre; en los menús se ve completo."},
-      // mk9-lauta (2026-11-11)
-      {"mk9_plates_names", "Nombres en la pelea",
-       {{"true", "Mostrar"}, {"false", "Ocultar"}},
-       "El nombre y la bandera de cada jugador debajo de su barra de vida en las peleas online (y en la selección de "
-       "personajes)."},
-      {"mk9_plates_avatars", "Fotos de perfil en la pelea",
-       {{"true", "Mostrar"}, {"false", "Ocultar"}},
-       "La foto de cada jugador al lado de su nombre. Se cargan antes de la pelea: no cuestan nada mientras se juega."},
-      // mk9-lauta (2026-11-17)
-      {"mk9_plates_record", "Récord y racha en la pelea",
-       {{"true", "Mostrar"}, {"false", "Ocultar"}},
-       "Al lado del nombre de cada jugador, sus victorias y derrotas online y, si viene ganando, cuántas seguidas."},
-      {"mk9_avatars_others", "Fotos de los otros jugadores",
-       {{"true", "Mostrar"}, {"false", "No mostrar ninguna"}},
+      {"mk9_avatars_others", "Fotos de los otros jugadores", {},
        "Las fotos de perfil de los demás, en la sala, en la pelea y en los perfiles. Las de los jugadores que "
-       "silenciaste no se ven nunca."},
-      {"mk9_net_record", "Grabar replays",
-       {{"false", "No"}, {"true", "Sí, mis sesiones online"}},
+       "silenciaste no se ven nunca.", false, true},
+      {"mk9_net_record", "Grabar replays", {},
        "Guarda las entradas de cada sesión online (unos 3 KB por segundo, en la carpeta logs; las últimas 10) para "
-       "verlas en F1 > Replays. No usa internet ni se nota en el juego. Vale desde la próxima sesión."},
+       "verlas en Replays. No usa internet ni se nota en el juego. Vale desde la próxima sesión.", false, true},
   };
   return options;
 }
@@ -303,12 +352,12 @@ struct Preset {
 const std::vector<Preset>& Presets() {
   static const std::vector<Preset> presets = {
       {"Muy baja",
-       "Para netbooks y PCs con gráficos integrados viejos o 4 GB de RAM: 480p, todo como en la consola y, si la PC no "
+       "Para equipos muy modestos (netbooks, celulares de gama baja, 4 GB de RAM): 480p, todo como en la consola y, si no "
        "llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a su velocidad).",
        {{"renut_resolution", "480p"}, {"renut_shadow_resolution", "1x"}, {"renut_ambient_occlusion", "Half"},
         {"renut_anisotropic_filtering", "Game"}, {"renut_post_process_precision", "Game"},
         {"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "false"}}},
-      {"Baja", "Para PCs con poca placa de video: 480p, sombras y efectos como en la consola.",
+      {"Baja", "Para equipos con poca placa de video: 480p, sombras y efectos como en la consola.",
        {{"renut_resolution", "480p"}, {"renut_shadow_resolution", "1x"}, {"renut_ambient_occlusion", "Half"},
         {"renut_anisotropic_filtering", "Game"}, {"renut_post_process_precision", "Game"},
         {"mk9_draw_mode", "all"}, {"mk9_dynamic_resolution", "false"}}},
@@ -444,35 +493,32 @@ bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values
 
 namespace {
 
-// mk9-lauta (2026-11-16): OpenSupport asked for the window on its Apóyame tab (the main menu's Apoyar, Acerca de's).
-std::atomic<bool> g_open_support{false};
+using namespace mk9::ui;
 
-// The tabs in order (LB / RB step through them).
-constexpr const char* kTabs[] = {"Gráficos", "Controles", "Pantalla e idioma", "Online", "Acerca de", "Apóyame"};
-constexpr int kTabCount = int(std::size(kTabs));
+// The tabs of the options' page.
+enum Tab { kTabGraphics, kTabDisplay, kTabControls, kTabGame, kTabScreen, kTabOnline, kTabCount };
+constexpr const char* kTabs[kTabCount] = {"Gráficos", "Sistema", "Controles", "Juego", "Interfaz", "Online"};
 
-class OptionsWindow : public renut::gpu::overlay::Dialog {
+class Options : public renut::gpu::overlay::Dialog {
  public:
+  // Each overlay frame, whatever is open: the keys of any moment, the counter and the tests.
   void Draw() override {
-    ImGui::GetStyle().FontScaleMain = UiScale();
     if (static bool tested = false; !tested) {
       tested = true;
       for (const Preset& p : Presets()) {
         if (REXCVAR_GET(mk9_options_test_preset) == p.label) Apply(p);
       }
+      const std::string& wanted = REXCVAR_GET(mk9_options_tab);
+      for (int i = 0; i < kTabCount; ++i) {
+        if (wanted == kTabs[i] || (i == kTabDisplay && wanted == "Pantalla e idioma")) tab_ = i;
+      }
+      if (REXCVAR_GET(mk9_options_show)) {
+        // (mk9-lauta, 2026-11-16: "Apoyame" without the accent names Apóyame too: a command line's accent may not arrive)
+        hub::Open(wanted == "Acerca de" ? hub::Page::kAbout
+                  : wanted == "Apóyame" || wanted == "Apoyame" ? hub::Page::kSupport : hub::Page::kOptions);
+      }
     }
     TestCycle();
-    if (ImGui::IsKeyPressed(ImGuiKey_F2, false) || overlay_input::ToggleOptionsPressed()) {
-      visible_ = !visible_;
-      if (visible_) ImGui::SetNextWindowFocus();  // over the online screens if they are open too
-      if (!visible_) StopCapture();
-    }
-    if (g_open_support.exchange(false)) {
-      if (!visible_) ImGui::SetNextWindowFocus();
-      visible_ = true;
-      tab_ = "Apóyame";
-      select_tab_ = true;
-    }
     // Full screen or a window, any time (on the window's thread, where the SDK changes the window)
     const ImGuiIO& keys = ImGui::GetIO();
     if (ImGui::IsKeyPressed(ImGuiKey_F11, false) || (keys.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
@@ -481,93 +527,705 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     }
     if (capturing_ >= 0) TakeKey();
     if (REXCVAR_GET(mk9_show_fps)) DrawFps();
-    overlay_input::SetOpen(overlay_input::kOptions, visible_);
-    if (!visible_) return;
-    const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowSize(ImVec2(760, 660), ImGuiCond_FirstUseEver);
-    // inside the window however small it is (1366x768, a small window)
-    ImGui::SetNextWindowSizeConstraints(ImVec2(320, 200),
-                                        ImVec2(std::max(320.0f, io.DisplaySize.x - 16), std::max(200.0f, io.DisplaySize.y - 16)));
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver,
-                            ImVec2(0.5f, 0.5f));
-    // the title in the titles' font (F1), the rest in the text's
-    ImGui::PushFont(renut::gpu::overlay::TitleFont(), 0.0f);
-    const bool open = ImGui::Begin((std::string(T("Opciones  (F2 para mostrar u ocultar)")) + "###mk9_options").c_str(),
-                                   &visible_, ImGuiWindowFlags_NoCollapse);
-    ImGui::PopFont();
-    if (!open) {
-      ImGui::End();
-      return;
-    }
-    overlay_input::PageScroll();  // LT / RT: a page of the window (F2 of the plan)
-    // the controller: B closes, LB / RB change tabs
-    if (overlay_input::ClosePressed()) {
-      visible_ = false;
-      StopCapture();
-    }
-    if (const int step = overlay_input::TabStep(); step && capturing_ < 0) {
-      int current = 0;
-      for (int i = 0; i < kTabCount; ++i) {
-        if (tab_ == kTabs[i]) current = i;
-      }
-      tab_ = kTabs[(current + step + kTabCount) % kTabCount];
-      select_tab_ = true;
-    }
-    if (ImGui::BeginTabBar("options_tabs")) {
-      if (ImGui::BeginTabItem(Tid("Gráficos").c_str(), nullptr, TabFlags("Gráficos"))) {
-        if (!select_tab_) tab_ = "Gráficos";
-        DrawPresets();
-        ImGui::Separator();
-        for (const Option& o : GraphicsOptions()) DrawOption(o);
-#if defined(__ANDROID__)
-        if (mk9::gpu_driver::IsAdreno()) DrawOption(kGpuDriverOption);
-#endif
-        ImGui::EndTabItem();
-      }
-      if (ImGui::BeginTabItem(Tid("Controles").c_str(), nullptr, TabFlags("Controles"))) {
-        if (!select_tab_) tab_ = "Controles";
-        DrawControls();
-        ImGui::EndTabItem();
-      } else {
-        StopCapture();
-      }
-      if (ImGui::BeginTabItem(Tid("Pantalla e idioma").c_str(), nullptr, TabFlags("Pantalla e idioma"))) {
-        if (!select_tab_) tab_ = "Pantalla e idioma";
-        for (const Option& o : DisplayOptions()) DrawOption(o);
-        if (const Option* gpu = GpuOption()) DrawOption(*gpu);
-        DrawMonitor();
-        DrawWindowSize();
-        ImGui::EndTabItem();
-      }
-      if (ImGui::BeginTabItem(Tid("Online").c_str(), nullptr, TabFlags("Online"))) {
-        if (!select_tab_) tab_ = "Online";
-        for (const Option& o : OnlineOptions()) DrawOption(o);
-        ImGui::EndTabItem();
-      }
-      if (ImGui::BeginTabItem(Tid("Acerca de").c_str(), nullptr, TabFlags("Acerca de"))) {
-        if (!select_tab_) tab_ = "Acerca de";
-        DrawAbout();
-        ImGui::EndTabItem();
-      }
-      // mk9-lauta (2026-11-16): the ways to support the project, and the networks for whoever cannot donate
-      if (ImGui::BeginTabItem(Tid("Apóyame").c_str(), nullptr, TabFlags("Apóyame"))) {
-        if (!select_tab_) tab_ = "Apóyame";
-        brand::SupportPanel(ImGui::GetContentRegionAvail().x, UiScale());
-        ImGui::EndTabItem();
-      }
-      ImGui::EndTabBar();
-      first_tabs_ = false;
-      select_tab_ = false;
-    }
-    ImGui::Separator();
-    if (!note_.empty()) ImGui::TextColored(note_ok_ ? ImVec4(0.45f, 0.9f, 0.5f, 1) : ImVec4(1, 0.45f, 0.4f, 1), "%s",
-                                           note_.c_str());
-    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.7f, 1), "%s",
-                       T("Los cambios se aplican al momento y quedan guardados en mk9.toml."));
-    ImGui::End();
   }
 
+  void DrawPage(hub::Page page) {
+    if (page == hub::Page::kAbout) {
+      DrawAbout();
+    } else if (page == hub::Page::kSupport) {
+      const float w = std::min(ImGui::GetContentRegionAvail().x, U(760.0f));
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - w) * 0.5f);
+      ImGui::BeginChild("##support", ImVec2(w, 0), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground);
+      brand::SupportPanel(ImGui::GetContentRegionAvail().x - (ImGui::GetScrollMaxY() > 0 ? U(6.0f) : 0.0f));
+      ImGui::EndChild();
+    } else {
+      DrawOptions();
+    }
+  }
+
+  void StopCapture() {
+    if (capturing_ < 0) return;
+    capturing_ = -1;
+    controls::CaptureNextKey(false);
+  }
+  bool capturing() const { return capturing_ >= 0; }
+
  private:
+  // --- the page ----------------------------------------------------------------------------------------------------------
+
+  void DrawOptions() {
+    const float w = ImGui::GetContentRegionAvail().x;
+    std::vector<std::string> labels;
+    for (const char* tab : kTabs) labels.push_back(T(tab));
+    if (Tabs("##tabs", labels, &tab_, w)) {
+      StopCapture();
+      help_.clear();
+      help_label_.clear();
+    }
+    const float foot = HelpHeight(w);
+    ImGui::PushID(tab_);
+    if (ImGui::BeginChild("##rows", ImVec2(w, ImGui::GetContentRegionAvail().y - foot - ImGui::GetStyle().ItemSpacing.y),
+                          ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground)) {
+      overlay_input::PageScroll();  // LT / RT: a page (F2 of the plan)
+      ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(U(8.0f), U(2.0f)));
+      row_ = 0;
+      switch (tab_) {
+        case kTabGraphics: DrawGraphics(); break;
+        case kTabDisplay: DrawDisplay(); break;
+        case kTabControls: DrawControls(); break;
+        case kTabGame: DrawGame(); break;
+        case kTabScreen: DrawScreen(); break;
+        default:
+          for (const Option& o : OnlineOptions()) DrawOption(o);
+          break;
+      }
+      ImGui::PopStyleVar();
+    }
+    ImGui::EndChild();
+    ImGui::PopID();
+    DrawHelp(w, foot);
+  }
+
+  // What the row under the cursor is, said once below the list, and what a change did.
+  float HelpHeight(float w) const {
+    const float text = Paragraph(nullptr, Face::kRegular, U(16.0f), ImVec2(), w - U(330.0f), 0, help_);
+    // (a phone: the room is the list's until there is something to say)
+    const bool says = !help_.empty() || restart_ || (!note_.empty() && ImGui::GetTime() - note_at_ < 4.0);
+    return std::round(std::clamp(text + U(14.0f), U(hub::Narrow() && !says ? 32.0f : 58.0f), U(hub::Narrow() ? 74.0f : 104.0f)));
+  }
+  void DrawHelp(float w, float h) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    GoldRule(list, at, w, 0.6f);
+    const float size = U(16.0f), y = at.y + (h < U(50.0f) ? U(8.0f) : U(12.0f));
+    if (!help_.empty()) {
+      Paragraph(list, Face::kRegular, size, ImVec2(at.x, y), w - U(330.0f), color::kMuted, help_);
+    } else {
+      Text(list, Face::kRegular, size, ImVec2(at.x, y), color::kFaint, T("Los cambios se aplican al momento y quedan guardados."), w - U(330.0f));
+    }
+    if (restart_ && !netplay::SessionGame()) {
+      const char* label = T("Reiniciar ahora");
+      const ImVec2 button(ButtonWidth(label, U(38.0f), ButtonKind::kPrimary), std::round(U(38.0f)));
+      ImGui::SetCursorScreenPos(ImVec2(at.x + w - button.x, y - U(2.0f)));
+      if (Button("##restart", label, button, ButtonKind::kPrimary)) updater::Restart();
+      const char* why = T("Hay cambios que esperan");
+      const float s = U(14.0f);
+      Text(list, Face::kRegular, s, ImVec2(at.x + w - TextWidth(Face::kRegular, s, why), y + button.y + U(2.0f)), color::kWarn, why);
+    } else if (!note_.empty() && ImGui::GetTime() - note_at_ < 4.0) {
+      const float s = U(15.0f), fit = U(310.0f), wide = std::min(fit, TextWidth(Face::kStrong, s, note_));
+      Text(list, Face::kStrong, s, ImVec2(at.x + w - wide, y), note_ok_ ? color::kGood : color::kBad, note_, fit);
+    }
+    ImGui::SetCursorScreenPos(at);
+    ImGui::Dummy(ImVec2(w, h));
+  }
+
+  // --- the rows ----------------------------------------------------------------------------------------------------------
+
+  // A row: its label at the left, its control at the right (drawn by `control`, `size` big). Under the cursor its help
+  // goes below the list. restart: it applies when the game opens again.
+  void Row(const char* id, const std::string& label, const std::string& help, bool restart,
+           const std::function<void(const ImVec2& size)>& control, const char* aside = nullptr, float control_w = 0) {
+    ImGui::PushID(id);
+    const float w = ImGui::GetContentRegionAvail().x - U(6.0f), h = std::round(U(46.0f)), ch = std::round(U(36.0f));
+    const float cw = std::round(control_w > 0 ? control_w : std::min(U(380.0f), w * 0.46f));
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const ImGuiID mine = ImGui::GetID("##row");
+    const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(a, b);
+    const bool lit = hovered || focused_ == mine;
+    if (row_++ % 2 == 0) list->AddRectFilled(a, b, IM_COL32(255, 214, 170, 9));
+    if (lit) {
+      const ImU32 light = IM_COL32(204, 80, 22, 105);
+      list->AddRectFilledMultiColor(a, b, light, Fade(light, 0.0f), Fade(light, 0.0f), light);
+      list->AddRectFilled(a, ImVec2(a.x + std::max(2.0f, U(3.0f)), b.y), color::kGold);
+    }
+    const float size = U(17.5f), x = a.x + U(14.0f), room = w - cw - U(34.0f);
+    const float tag_h = U(18.0f), tag_w = restart ? TagWidth(tag_h, T("AL REINICIAR")) + U(10.0f) : 0.0f;
+    const float text = Text(list, Face::kStrong, size, ImVec2(x, a.y + (h - size * 1.24f) * 0.5f), lit ? IM_COL32_WHITE : color::kText,
+                            label, room - tag_w);
+    if (restart) Tag(list, ImVec2(x + text + U(10.0f), a.y + (h - tag_h) * 0.5f), tag_h, T("AL REINICIAR"), color::kFaint);
+    if (aside) {
+      const float s = U(15.0f), aw = TextWidth(Face::kRegular, s, aside);
+      if (text + aw + U(24.0f) < room) Text(list, Face::kRegular, s, ImVec2(b.x - cw - U(24.0f) - aw, a.y + (h - s * 1.24f) * 0.5f), color::kFaint, aside);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(b.x - cw - U(8.0f), a.y + (h - ch) * 0.5f));
+    control(ImVec2(cw, ch));
+    const bool focus = ImGui::IsItemFocused() && GImGui->NavCursorVisible;
+    if (focus) focused_ = mine;
+    else if (focused_ == mine) focused_ = 0;
+    if (focus || hovered) help_ = help;
+    ImGui::SetCursorScreenPos(a);
+    ImGui::Dummy(ImVec2(w, h));
+    ImGui::PopID();
+  }
+
+  void ToggleRow(const char* key, const char* label, const char* help, bool restart = false,
+                 const std::function<void(bool)>& after = nullptr) {
+    if (!rex::cvar::GetFlagInfo(key)) return;  // not in this build
+    bool on = Current(key) == "true";
+    Row(key, T(label), T(help), restart, [&](const ImVec2& size) {
+      if (!Switch("##value", &on, size)) return;
+      Set({{key, on ? "true" : "false"}}, Tf(on ? "{}: sí" : "{}: no", T(label)));
+      if (after) after(on);
+    });
+  }
+
+  void DrawOption(const Option& o) {
+    if (!rex::cvar::GetFlagInfo(o.key)) return;  // not in this build
+    if (o.toggle) {
+      ToggleRow(o.key, o.label, o.help, o.restart);
+      return;
+    }
+    const std::string current = Current(o.key);
+    std::vector<std::string> labels;
+    int index = -1;
+    for (size_t i = 0; i < o.choices.size(); ++i) {
+      labels.push_back(T(o.choices[i].label));
+      if (current == o.choices[i].value) index = int(i);
+    }
+    if (index < 0) {  // a value of the file's own: shown as it is, until another is chosen
+      index = int(labels.size());
+      labels.push_back(current);
+    }
+    Row(o.key, T(o.label), T(o.help), o.restart, [&](const ImVec2& size) {
+      if (!Selector("##value", labels, &index, size) || index >= int(o.choices.size())) return;
+      Set({{o.key, o.choices[size_t(index)].value}}, Tf("{}: {}", T(o.label), labels[size_t(index)]));
+      // mk9-lauta (2026-12-16): a driver chosen by hand gets Turnip's crash guard back to zero
+      if (std::string_view(o.key) == "mk9_gpu_driver") mk9::gpu_driver::ResetFailedStarts();
+    });
+  }
+
+  // A choice of values made at run time (the monitors, the window's sizes).
+  void DrawChoices(const char* id, const char* label, const std::vector<std::pair<std::string, std::string>>& choices,
+                   const std::string& current, const char* help, bool restart, const std::function<void(const std::string&)>& set) {
+    std::vector<std::string> labels;
+    int index = 0;
+    for (size_t i = 0; i < choices.size(); ++i) {
+      labels.push_back(choices[i].second);
+      if (choices[i].first == current) index = int(i);
+    }
+    Row(id, T(label), T(help), restart, [&](const ImVec2& size) {
+      if (Selector("##value", labels, &index, size)) set(choices[size_t(index)].first);
+    });
+  }
+
+  void Section(const char* title, const char* note = nullptr) {
+    ImGui::Dummy(ImVec2(0, U(row_ ? 12.0f : 2.0f)));
+    Heading(T(title), ImGui::GetContentRegionAvail().x, note ? T(note) : nullptr);
+    row_ = 0;
+  }
+
+  // --- the tabs ----------------------------------------------------------------------------------------------------------
+
+  void DrawGraphics() {
+    // the quality, all at once: the preset every option is on lit
+    const float w = ImGui::GetContentRegionAvail().x - U(6.0f), gap = U(8.0f), h = std::round(U(44.0f));
+    const std::vector<Preset>& presets = Presets();
+    const float each = std::floor((w - gap * float(presets.size() - 1)) / float(presets.size()));
+    for (size_t i = 0; i < presets.size(); ++i) {
+      const Preset& p = presets[i];
+      bool active = true;  // every option as the preset has it
+      for (const auto& [key, value] : p.values) active &= Current(key) == value;
+      if (i) ImGui::SameLine(0, gap);
+      if (Button(p.label, T(p.label), ImVec2(each, h), active ? ButtonKind::kPrimary : ButtonKind::kNormal)) Apply(p);
+      if (ItemLit()) help_ = T(p.help);
+    }
+    ImGui::Dummy(ImVec2(0, U(8.0f)));
+    for (const Option& o : GraphicsOptions()) DrawOption(o);
+#if defined(__ANDROID__)
+    if (mk9::gpu_driver::IsAdreno()) DrawOption(kGpuDriverOption);
+#endif
+  }
+
+  void DrawDisplay() {
+    for (const Option& o : DisplayOptions()) DrawOption(o);
+    if (const Option* gpu = GpuOption()) DrawOption(*gpu);
+#if !defined(__ANDROID__)
+    DrawMonitor();
+    DrawWindowSize();
+#endif
+  }
+
+  // The monitor the game opens on (the SDK's monitor: 1-based in SDL's order, 0 the system's default).
+  void DrawMonitor() {
+    if (!rex::cvar::GetFlagInfo("monitor")) return;
+    int count = 0;
+    SDL_DisplayID* displays = SDL_GetDisplays(&count);
+    std::vector<std::pair<std::string, std::string>> choices = {{"0", T("Automático (el principal)")}};
+    for (int i = 0; i < count && displays; ++i) {
+      const char* name = SDL_GetDisplayName(displays[i]);
+      const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(displays[i]);
+      choices.emplace_back(std::to_string(i + 1), fmt::format("{}: {}{}", i + 1, name ? name : "monitor",
+                                                              mode ? fmt::format(" ({}x{})", mode->w, mode->h) : std::string()));
+    }
+    if (displays) SDL_free(displays);
+    if (count < 2) return;  // one monitor: nothing to choose
+    DrawChoices("monitor", "Monitor", choices, Current("monitor"),
+                "En qué monitor se abre el juego (en pantalla completa, ese). Se aplica al volver a abrir el juego.", true,
+                [&](const std::string& value) { Set({{"monitor", value}}, T("Monitor")); });
+  }
+
+  // The window's size at start (the SDK's window_width / window_height, 0 = 1280x720); dragging its border works too.
+  void DrawWindowSize() {
+    if (!rex::cvar::GetFlagInfo("window_width")) return;
+    std::vector<std::pair<std::string, std::string>> sizes = {
+        {"0x0", T("Automático (1280x720)")}, {"1280x720", "1280x720"}, {"1600x900", "1600x900"},
+        {"1920x1080", "1920x1080"},          {"2560x1440", "2560x1440"},
+    };
+    const std::string current = Current("window_width") + "x" + Current("window_height");
+    if (std::none_of(sizes.begin(), sizes.end(), [&](const auto& s) { return s.first == current; })) sizes.push_back({current, current});
+    DrawChoices("window_size", "Tamaño de la ventana", sizes, current,
+                "El tamaño con el que abre en ventana (también se puede arrastrar el borde). Se aplica al volver a abrir el "
+                "juego.", true, [&](const std::string& value) {
+                  const size_t x = value.find('x');
+                  Set({{"window_width", value.substr(0, x)}, {"window_height", value.substr(x + 1)}}, T("Tamaño de la ventana"));
+                });
+  }
+
+  void DrawGame() {
+    Section("Práctica");
+    ToggleRow("mk9_practice_record", "Grabar al rival en Práctica",
+#if defined(__ANDROID__)
+              "En Práctica, abajo al medio: el punto rojo graba, el triángulo reproduce y el tercero lo repite. Mientras "
+              "grabás, manejás al rival: tiene que estar en HUMANA (Pausa > Opciones de IA > Tipo de enemigo).");
+#else
+              "F5 (BACK + LB) graba, F6 (BACK + RB) reproduce y F7 (BACK + X) lo repite. Mientras grabás, tu mando maneja al "
+              "rival: tiene que estar en HUMANA (Pausa > Opciones de IA > Tipo de enemigo).");
+#endif
+    DrawOption(kRecordGuardOption);
+    DrawOption(kPracticeResetOption);
+    Section("Personajes");
+    // mk9-lauta (2026-11-23): the character select's fighters in 3D (mk9_select_preview.h)
+    ToggleRow("mk9_select_preview", "Personajes en 3D en la selección",
+              "Con su traje, animados y con voz, en vez del dibujo del juego.");
+    // mk9-lauta (2026-11-21): the PS Vita costumes (mk9_vita_costumes.h), at the next start
+    if (rex::cvar::GetFlagInfo("mk9_vita_costumes")) {
+      std::string help = T("Aparecen en la selección de personaje, con sus Babalities.");
+      if (rex::cvar::GetFlagByName("mk9_vita_costumes") != "false") {  // what this start has
+        help += " ";
+        help += vita_costumes::Installed()
+                    ? Tf("{} trajes listos.", vita_costumes::Summary())
+                    : std::string(T("No se pudieron armar desde los archivos del juego: la carpeta logs dice por qué."));
+        // the pack of the ones made of the Vita's own data, when its download at this start failed
+        if (vita_costumes::PackMissing()) {
+          help += std::string(" ") + T("Los hechos con datos de la PS Vita no se pudieron descargar: se descargan la próxima vez que abras el juego.");
+        }
+      }
+      bool vita = Current("mk9_vita_costumes") != "false";
+      Row("mk9_vita_costumes", T("Trajes extra de la versión de PS Vita"), help, true, [&](const ImVec2& size) {
+        if (Switch("##value", &vita, size)) {
+          Set({{"mk9_vita_costumes", vita ? "true" : "false"}}, T(vita ? "Trajes de PS Vita activados" : "Trajes de PS Vita desactivados"));
+        }
+      });
+    }
+    Section("Videos y arranque");
+    for (const Option& o : GameOptions()) DrawOption(o);
+  }
+
+  // mk9-lauta (2026-12-22): everything the overlay draws over the game, each with its switch, in one place.
+  void DrawScreen() {
+    Section("En las peleas online");
+    for (const Option& o : FightOptions()) DrawOption(o);
+    {
+      // how the fights show this player, on a piece of a stage
+      const float w = ImGui::GetContentRegionAvail().x - U(6.0f), h = std::round(U(66.0f)), plate = std::round(U(42.0f));
+      const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
+      ImDrawList* list = ImGui::GetWindowDrawList();
+      list->AddRectFilledMultiColor(a, b, IM_COL32(74, 58, 52, 255), IM_COL32(44, 44, 58, 255), IM_COL32(24, 26, 36, 255), IM_COL32(48, 34, 32, 255));
+      list->PushClipRect(a, b, true);
+      DrawStage(list, "pit", ImVec2(b.x - w * 0.42f, a.y - w * 0.16f), ImVec2(b.x + w * 0.02f, a.y + w * 0.28f), IM_COL32(255, 255, 255, 190));
+      list->PopClipRect();
+      list->AddRect(a, b, IM_COL32(126, 86, 44, 150));
+      const stats::Summary own = stats::Totals();
+      const bool names = Current("mk9_plates_names") != "false";
+      if (names) {
+        online_hud::DrawPlate(list, session::LoadName().empty() ? std::string(T("Tu nombre")) : session::LoadName(), flags::Mine(),
+                              Current("mk9_plates_avatars") != "false" ? avatars::MineHash() : std::string(),
+                              Current("mk9_plates_record") != "false" ? online_ui::RecordText(own.won, own.lost, own.streak) : std::string(),
+                              a.x + U(14.0f), a.y + (h - plate) * 0.5f, plate, false);
+      } else {
+        Text(list, Face::kRegular, U(16.0f), ImVec2(a.x + U(18.0f), a.y + h * 0.36f), color::kFaint, T("Sin nombres en la pelea"));
+      }
+      ImGui::Dummy(ImVec2(w, h));
+    }
+    Section("Mensajes y avisos");
+    for (const Option& o : NoticeOptions()) DrawOption(o);
+    Section("En Práctica");
+    ToggleRow("mk9_frame_data", "Frame data", "Arriba, al medio: el arranque de cada golpe y la ventaja que deja al golpear o al bloquear.");
+    DrawOption(kRecordPanelOption);
+    Section("En todas las peleas");
+    ToggleRow("mk9_input_display", "Tus botones en la pelea", "Las direcciones y los golpes como los recibió el juego, con los cuadros que duró cada uno: para practicar combos.");
+    ToggleRow("mk9_show_fps", "Cuadros por segundo", "Arriba a la izquierda: los que se ven y, si se saltean, los del juego.");
+    Section("En el menú del juego");
+    ToggleRow("mk9_menu_card", "Tu perfil", "Arriba a la derecha del menú principal: tu foto, tu bandera, tu récord y cuántos hay en línea.");
+    ToggleRow("mk9_brand_menu", "Redes y comunidad", "Abajo a la derecha del menú principal: el logo, los íconos de Discord, WhatsApp, Instagram, Kick, YouTube y X, y Apoyar.");
+  }
+
+  // --- the controls ------------------------------------------------------------------------------------------------------
+
+  // mk9-lauta (2026-12-15): Android's touch controls (mk9_touch.cpp): when they show, their size and opacity, the
+  // vibration and the buttons' names. They hide while the menu is open: the changes show when it closes.
+  void DrawTouch() {
+#if defined(__ANDROID__) || defined(MK9_UI_PREVIEW)
+    Section("Controles táctiles");
+    static const Option mode = {"mk9_touch_controls", "Botones en la pantalla",
+                                {{"auto", "Automático"}, {"on", "Siempre"}, {"off", "Nunca"}},
+                                "Automático: se esconden mientras usás un mando y vuelven al tocar la pantalla."};
+    DrawOption(mode);
+    const auto slider = [&](const char* label, const char* key, int lo, int hi, const char* help) {
+      int value = std::atoi(rex::cvar::GetFlagByName(key).c_str());
+      Row(key, T(label), T(help), false, [&](const ImVec2& size) {
+        bool done = false;
+        const bool changed = Slider("##value", &value, lo, hi, 5, size, &done);
+        if (done) Set({{key, std::to_string(value)}}, Tf("{}: {} %", T(label), value));
+        else if (changed) rex::cvar::SetFlagByName(key, std::to_string(value));
+      });
+    };
+    slider("Tamaño", "mk9_touch_scale", 60, 150, "El tamaño de todos los botones. Cada uno tiene el suyo en Mover los botones.");
+    slider("Opacidad", "mk9_touch_opacity", 20, 100, "Cuánto se ven los botones sobre la pelea.");
+    ToggleRow("mk9_touch_vibration", "Vibrar al tocar un botón", "Una vibración corta en cada toque.");
+    ToggleRow("mk9_touch_labels", "Nombres debajo de los botones", "Qué hace cada botón, escrito debajo.");
+    Row("touch_layout", T("Posición de los botones"), T("Arrastrá cada botón a donde te quede cómodo y cambiá su tamaño."), false,
+        [&](const ImVec2& size) {
+          if (Button("##move", T("Mover los botones"), size)) {
+            hub::Close();
+            mk9::touch::StartEditing([] { ui::hub::Open(ui::hub::Page::kOptions); });  // (and back here)
+          }
+        });
+#endif
+  }
+
+  void DrawControls() {
+    DrawTouch();
+    Section("Teclado");
+    bool keyboard = rex::cvar::GetFlagByName("mnk_mode") == "true";
+    Row("mnk_mode", T("Jugar con el teclado"), T("El teclado aprieta los botones de un mando: cada tecla, el que dice la tabla."), false,
+        [&](const ImVec2& size) {
+          if (Switch("##value", &keyboard, size)) {
+            Set({{"mnk_mode", keyboard ? "true" : "false"}}, T(keyboard ? "Teclado activado" : "Teclado desactivado"));
+          }
+        });
+    if (keyboard) {
+      int player = rex::cvar::GetFlagByName("mk9_keyboard_player") == "2" ? 1 : 0;
+      Row("mk9_keyboard_player", T("El teclado maneja al"),
+          T("Jugador 2: para un Versus en esta PC con el teclado y un mando (el mando es el Jugador 1). Online manejás a tu "
+            "luchador con el teclado y con cualquier mando conectado."), false, [&](const ImVec2& size) {
+            if (Selector("##value", {T("Jugador 1"), T("Jugador 2")}, &player, size)) {
+              Set({{"mk9_keyboard_player", player ? "2" : "1"}},
+                  T(player ? "El teclado maneja al Jugador 2" : "El teclado maneja al Jugador 1"));
+            }
+          });
+      // mk9-lauta (2026-11-22, issue #18): two players on one keyboard, each with keys of their own
+      bool second = rex::cvar::GetFlagByName("mnk_second_player") == "true";
+      Row("mnk_second_player", T("Dos jugadores en el mismo teclado"),
+          T("Una tecla es de un solo jugador: si la elegís para uno, se la saco al otro. Algunos teclados no registran muchas "
+            "teclas apretadas a la vez."), false, [&](const ImVec2& size) {
+            if (Switch("##value", &second, size)) SetSecondPlayer(second);
+          });
+      Section(second ? "Teclas del primero" : "Teclas");
+      DrawKeys(0);
+      if (second) {
+        Section("Teclas del segundo");
+        DrawKeys(kSecondBase);
+      }
+    }
+    Section("Mandos");
+    for (const controls::Device& d : controls::Devices()) {
+      if (d.keyboard) continue;
+      const ImVec2 at = ImGui::GetCursorScreenPos();
+      const float size = U(17.0f), h = std::round(U(34.0f));
+      ImDrawList* list = ImGui::GetWindowDrawList();
+      const float w = Tag(list, ImVec2(at.x + U(14.0f), at.y + U(5.0f)), U(24.0f), d.player > 0 ? Tf("JUGADOR {}", d.player) : std::string(T("SIN LUGAR")),
+                          d.player > 0 ? color::kGold : color::kFaint);
+      Text(list, Face::kStrong, size, ImVec2(at.x + w + U(28.0f), at.y + U(6.0f)), color::kText, d.name);
+      ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
+    }
+    if (const std::vector<controls::Device> all = controls::Devices();
+        std::all_of(all.begin(), all.end(), [](const controls::Device& d) { return d.keyboard; })) {
+      const ImVec2 at = ImGui::GetCursorScreenPos();
+      const float w = ImGui::GetContentRegionAvail().x - U(20.0f);
+      const float h = Paragraph(ImGui::GetWindowDrawList(), Face::kRegular, U(16.0f), ImVec2(at.x + U(14.0f), at.y + U(4.0f)), w, color::kMuted,
+                                T("Ninguno. Los de Xbox, PlayStation y Switch Pro andan apenas se conectan; el primero que se conecta es el Jugador 1."));
+      ImGui::Dummy(ImVec2(w, h + U(12.0f)));
+    }
+    DrawOption(kButtonIconsOption);
+    ToggleRow("input_rumble", "Vibración del mando", "Qué golpe hace cada botón se cambia en el menú del juego: OPCIONES > MANDO (para las peleas online, acá abajo).");
+    DrawOnlineButtons();
+  }
+
+  // mk9-lauta (2026-11-16): the buttons of the online fights (online_buttons.h): a session's game always plays with the
+  // game's own, so the player's go here and this machine's pad is turned into the game's before it is sent.
+  void DrawOnlineButtons() {
+    Section("Botones en el online");
+    const char* help = T("Las peleas online usan siempre los botones de fábrica del juego (cada una arranca con un perfil nuevo para que "
+                         "sea igual de los dos lados). Elegí acá qué botón hace cada golpe: tu rival no se entera y no cambia nada para él.");
+    online_buttons::Layout layout = online_buttons::Current();
+    bool changed = false;
+    std::vector<std::string> buttons;
+    for (int b = 0; b < online_buttons::kButtonCount; ++b) buttons.push_back(T(online_buttons::ButtonLabel(online_buttons::Button(b))));
+    for (int a = 0; a < online_buttons::kActionCount; ++a) {
+      const online_buttons::Button current = layout[size_t(a)];
+      int index = int(current);
+      ImGui::PushID(a);
+      Row("online_button", T(online_buttons::ActionLabel(a)), help, false, [&](const ImVec2& size) {
+        if (!Selector("##button", buttons, &index, size)) return;
+        const auto button = online_buttons::Button(index);
+        // the move that had it takes this one's, as OPCIONES > MANDO does (no button does two moves)
+        for (auto& other : layout) {
+          if (other == button) other = current;
+        }
+        layout[size_t(a)] = button;
+        changed = true;
+      });
+      ImGui::PopID();
+    }
+    if (layout != online_buttons::kGameLayout) {
+      const char* label = T("Volver a los botones de fábrica");
+      if (Button("##factory_buttons", label, ImVec2(ButtonWidth(label, U(38.0f)), std::round(U(38.0f))))) {
+        layout = online_buttons::kGameLayout;
+        changed = true;
+      }
+    }
+    if (changed) {
+      online_buttons::SetCurrent(layout);
+      const std::string text = online_buttons::Encode(layout);
+      Set({{"mk9_net_buttons", text}}, text.empty() ? std::string(T("Botones en el online: los de fábrica")) : Tf("Botones en el online: {}", text));
+    }
+  }
+
+  // mk9-lauta (2026-11-22, issue #18): the actions of the table at base 0 (the keyboard's) or kSecondBase (the second
+  // keyboard player's); capturing_ is base + the action's index.
+  static constexpr int kSecondBase = 100;
+  static const std::vector<controls::Action>& TableActions(int base) {
+    return base == kSecondBase ? controls::SecondPlayerActions() : controls::Actions();
+  }
+
+  // The second keyboard player on or off: on, the first player's keys lose the ones the second's use (the arrows)
+  void SetSecondPlayer(bool on) {
+    StopCapture();
+    std::vector<std::pair<std::string, std::string>> values{{"mnk_second_player", on ? "true" : "false"}};
+    if (on) {
+      std::vector<std::string> theirs;
+      for (const controls::Action& a : controls::SecondPlayerActions()) theirs.push_back(rex::cvar::GetFlagByName(a.cvar));
+      for (const controls::Action& a : controls::Actions()) {
+        const std::string bind = rex::cvar::GetFlagByName(a.cvar);
+        const std::string without = WithoutKeysOf(bind, theirs);
+        if (without != bind) values.emplace_back(a.cvar, without);
+      }
+    }
+    Set(values, T(on ? "Dos jugadores en el teclado" : "Un jugador en el teclado"));
+  }
+
+  void DrawKeys(int base) {
+    const auto& actions = TableActions(base);
+    for (int i = 0; i < int(actions.size()); ++i) {
+      const controls::Action& a = actions[size_t(i)];
+      const int id = base + i;
+      ImGui::PushID(id);
+      const std::string keys = controls::KeysLabel(rex::cvar::GetFlagByName(a.cvar));
+      Row("key", T(a.label), T("Elegila y apretá la tecla nueva. Si la usaba otra acción, pasa a ésta."), false, [&](const ImVec2& size) {
+        const bool waiting = capturing_ == id;
+        if (Button("##key", waiting ? T("Apretá una tecla...") : keys.empty() ? T("(ninguna)") : keys.c_str(), size,
+                   waiting ? ButtonKind::kPrimary : ButtonKind::kNormal)) {
+          if (waiting) {
+            StopCapture();
+          } else {
+            capturing_ = id;
+            controls::CaptureNextKey(true);
+          }
+        }
+      }, T(a.button), U(280.0f));
+      ImGui::PopID();
+    }
+    if (base != 0) return;
+    const char* label = T("Volver a las teclas de fábrica");
+    ImGui::Dummy(ImVec2(0, U(4.0f)));
+    if (!Button("##factory_keys", label, ImVec2(ButtonWidth(label, U(38.0f)), std::round(U(38.0f))))) return;
+    StopCapture();
+    std::vector<std::pair<std::string, std::string>> values;
+    // with a second keyboard player, both to their own, the first's without the second's
+    const bool second = rex::cvar::GetFlagByName("mnk_second_player") == "true";
+    std::vector<std::string> theirs;
+    if (second) {
+      for (const controls::Action& a : controls::SecondPlayerActions()) {
+        const std::string bind = BuiltInDefault(a.cvar);
+        values.emplace_back(a.cvar, bind);
+        theirs.push_back(bind);
+      }
+    }
+    for (const controls::Action& a : actions) values.emplace_back(a.cvar, WithoutKeysOf(BuiltInDefault(a.cvar), theirs));
+    Set(values, T("Teclas de fábrica"));
+  }
+
+  // The key pressed for the action waiting for one: it is that action's only key now, and no other action's.
+  void TakeKey() {
+    const int vk = controls::TakeCapturedKey();
+    if (vk < 0) return;
+    const int base = capturing_ >= kSecondBase ? kSecondBase : 0;
+    const auto& actions = TableActions(base);
+    const controls::Action& action = actions[size_t(capturing_ - base)];
+    capturing_ = -1;
+    const std::string name = controls::KeyName(vk);
+    if (name.empty()) {
+      Say(false, T("Esa tecla no se puede usar: elegí otra"));
+      return;
+    }
+    std::vector<std::pair<std::string, std::string>> values{{action.cvar, name}};
+    std::string moved;
+    // mk9-lauta (2026-11-22, issue #18): from the other keyboard player's actions too, when there is one
+    const bool second = rex::cvar::GetFlagByName("mnk_second_player") == "true";
+    for (const int table : {0, kSecondBase}) {
+      if (table == kSecondBase && !second) continue;
+      for (const controls::Action& other : TableActions(table)) {
+        if (&other == &action) continue;
+        const std::string bind = rex::cvar::GetFlagByName(other.cvar);
+        const std::string without = WithoutKey(bind, vk);
+        if (without != bind) {
+          values.emplace_back(other.cvar, without);
+          moved = table == base ? std::string(T(other.label)) : Tf("{} del otro jugador", T(other.label));
+        }
+      }
+    }
+    Set(values, std::string(T(action.label)) + ": " + controls::KeysLabel(name) +
+                    (moved.empty() ? std::string() : Tf(" (se la saqué a {})", moved)));
+  }
+
+  // --- the page: about ---------------------------------------------------------------------------------------------------
+
+  // mk9-lauta: the version, the updater, the logs folder and the project's page; mk9-lauta (2026-11-11): the logo and
+  // Lauta's networks.
+  void DrawAbout() {
+    const updater::Status st = updater::GetStatus();
+    const float w = ImGui::GetContentRegionAvail().x, h = std::round(U(42.0f));
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float logo = std::min(w * 0.30f, U(300.0f)), logo_h = brand::LogoHeight(logo);
+    brand::LogoAt(list, at, logo);
+    const float x = at.x + logo + U(26.0f), room = w - logo - U(26.0f);
+    ui::Words(list, ImVec2(x, at.y + U(6.0f)), "MK9 ONLINE  " + st.current, U(24.0f), kInkHeading);
+#if defined(__ANDROID__)
+    const char* about = T("Mortal Kombat Komplete Edition para Android, con online con rollback y crossplay con PC.");
+#else
+    const char* about = T("Mortal Kombat Komplete Edition para PC, con online con rollback. Hecho por y para la comunidad.");
+#endif
+    Paragraph(list, Face::kRegular, U(17.0f), ImVec2(x, at.y + U(44.0f)), room, color::kMuted, about);
+    // mk9-lauta (2026-11-16, issue #8): third-party code running in the game, always in sight
+    if (const std::vector<std::string> plugins = plugins::Loaded(); !plugins.empty()) {
+      std::string names;
+      for (const std::string& name : plugins) names += (names.empty() ? "" : ", ") + name;
+      Paragraph(list, Face::kStrong, U(15.0f), ImVec2(x, at.y + U(72.0f)), room, color::kWarn,
+                Tf("Plugins de código cargados (mk9_plugins en mk9.toml): {}", names));
+    }
+    ImGui::Dummy(ImVec2(w, std::max(logo_h, U(108.0f))));
+
+    Heading(T("Actualizaciones"), w);
+    row_ = 0;
+    ToggleRow("mk9_update_check", "Buscar una versión nueva al iniciar", "Avisa en el menú del juego cuando sale una.");
+    ImGui::Dummy(ImVec2(0, U(4.0f)));
+    const bool busy = st.phase == updater::Phase::kChecking || st.phase == updater::Phase::kDownloading;
+    const char* label = st.phase == updater::Phase::kAvailable ? T("Actualizar ahora")
+#if defined(__ANDROID__)
+                        : st.phase == updater::Phase::kReady ? T("Instalar ahora")
+#else
+                        : st.phase == updater::Phase::kReady ? T("Reiniciar ahora")
+#endif
+                                                             : T("Buscar ahora");
+    const bool wanted = st.phase == updater::Phase::kAvailable || st.phase == updater::Phase::kReady;
+    if (Button("##update", label, ImVec2(std::max(U(220.0f), ButtonWidth(label, h, ButtonKind::kPrimary)), h),
+               wanted ? ButtonKind::kPrimary : ButtonKind::kNormal, !busy)) {
+      if (st.phase == updater::Phase::kAvailable) updater::Download();
+      else if (st.phase == updater::Phase::kReady) updater::InstallAndRestart();
+      else updater::CheckNow();
+    }
+    const ImVec2 note(ImGui::GetItemRectMax().x + U(16.0f), ImGui::GetItemRectMin().y);
+    if (!st.message.empty()) {
+      Text(list, Face::kRegular, U(16.0f), ImVec2(note.x, note.y + U(11.0f)), color::kMuted, st.message, at.x + w - note.x);
+    }
+    if (st.phase == updater::Phase::kDownloading) {
+      const ImVec2 bar = ImGui::GetCursorScreenPos();
+      const float t = std::round(U(9.0f));
+      Progress(list, bar, ImVec2(bar.x + w, bar.y + t), float(st.progress));
+      ImGui::Dummy(ImVec2(w, t));
+    }
+    // what the newer release brings (its page's own text)
+    if (!st.notes.empty() && !st.latest.empty() && st.phase != updater::Phase::kUpToDate && st.phase != updater::Phase::kChecking) {
+      Heading(Tf("Novedades de la {}", st.latest).c_str(), w);
+      DrawNotes(st.notes, w);
+    }
+
+    Heading(T("Si algo falla"), w);
+    {
+#if defined(__ANDROID__)
+      const char* help = T("Tocá Mandar los logs (o el ícono MK9 logs) y mandalos al Discord con el modelo del celular.");
+      const char* logs = T("Mandar los logs");
+#else
+      const char* help = T("La carpeta logs tiene lo que pasó: mandá el último mk9_*.log (y el crash_*.dmp de la misma hora si el "
+                           "juego se cerró de golpe).");
+      const char* logs = T("Abrir la carpeta de logs");
+#endif
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::Dummy(ImVec2(w, Paragraph(list, Face::kRegular, U(16.0f), p, w, color::kMuted, help)));
+      if (Button("##logs", logs, ImVec2(ButtonWidth(logs, h), h))) updater::Open(updater::LogsFolder());
+      ImGui::SameLine();
+      if (Button("##issue", T("Reportar un problema"), ImVec2(ButtonWidth(T("Reportar un problema"), h), h))) {
+        updater::Open("https://github.com/machinebreak/mk9-lauta/issues");
+      }
+      ImGui::SameLine();
+      if (Button("##project", T("Página del proyecto"), ImVec2(ButtonWidth(T("Página del proyecto"), h), h))) {
+        updater::Open("https://github.com/machinebreak/mk9-lauta");
+      }
+    }
+    Heading(T("Comunidad y redes"), w);
+    brand::SocialButtons(std::min(w, U(900.0f)), 3, std::round(U(38.0f)));
+  }
+
+  // A release's notes, as plain as they come: titles, points and paragraphs, with the marks of links and bold taken off.
+  void DrawNotes(const std::string& notes, float w) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, U(5.0f)));
+    for (size_t at = 0; at < notes.size();) {
+      const size_t end = std::min(notes.find('\n', at), notes.size());
+      std::string line = notes.substr(at, end - at), plain;
+      at = end + 1;
+      size_t from = line.find_first_not_of(" \t\r");
+      if (from == std::string::npos) continue;
+      const bool title = line[from] == '#', point = !title && (line[from] == '-' || line[from] == '*') && line.compare(from, 2, "**");
+      if (title) from = line.find_first_not_of("# ", from);
+      else if (point) from = line.find_first_not_of("-* ", from);
+      for (size_t i = std::min(from, line.size()); i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == '*' || c == '`' || c == '\r' || c == '[') continue;
+        if (c == ']' && i + 1 < line.size() && line[i + 1] == '(') {  // [text](address): the text
+          i = std::min(line.find(')', i), line.size());
+          continue;
+        }
+        if (c != ']') plain.push_back(c);
+      }
+      if (plain.empty()) continue;
+      const float size = U(title ? 18.0f : 16.0f), in = point ? U(16.0f) : 0.0f;
+      const Face face = title ? Face::kStrong : Face::kRegular;
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      if (point) list->AddCircleFilled(ImVec2(p.x + U(5.0f), p.y + size * 0.62f), std::max(1.5f, U(2.2f)), color::kGoldDim);
+      const float h = Paragraph(list, face, size, ImVec2(p.x + in, p.y), std::min(w, U(1000.0f)) - in, title ? color::kGold : color::kMuted, plain);
+      ImGui::Dummy(ImVec2(w, h));
+    }
+    ImGui::PopStyleVar();
+    ImGui::Dummy(ImVec2(0, U(6.0f)));
+  }
+
+  // The frames a second, top left: the shown ones, and the game's when they differ (the performance mode).
+  void DrawFps() {
+    const uint32_t game = g_mk9_fps_game.load(std::memory_order_relaxed);
+    const uint32_t shown = g_mk9_fps_shown.load(std::memory_order_relaxed);
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    const std::string text = shown + 2 < game ? Tf("{} FPS (juego a {})", shown, game) : fmt::format("{} FPS", shown);
+    const float size = U(15.0f), w = TextWidth(Face::kStrong, size, text), h = U(24.0f);
+    const ImVec2 at(U(8.0f), U(6.0f));
+    const ImU32 dark = IM_COL32(6, 3, 3, 170);
+    list->AddRectFilledMultiColor(at, ImVec2(at.x + w + U(44.0f), at.y + h), dark, Fade(dark, 0), Fade(dark, 0), dark);
+    Text(list, Face::kStrong, size, ImVec2(at.x + U(8.0f), at.y + (h - size * 1.24f) * 0.5f), game >= 58 ? color::kGood : color::kWarn, text, 0, true);
+  }
+
   // mk9-lauta (2026-11-15): tests (mk9_options_test_cycle_s): F2's choices one after another, each through Set as its
   // click goes: every choice of every graphics and display option (not the API nor the language, which only write
   // mk9.toml for the next start), then each quality preset, round after round. The Linux players' "it crashes when I
@@ -582,9 +1240,9 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     test_next_ = now + step;
     std::vector<const Option*> options;
     for (const Option& o : GraphicsOptions()) options.push_back(&o);
-    for (const Option& o : DisplayOptions()) {
-      if (std::string_view(o.key) != "renut_gpu_backend" && std::string_view(o.key) != "user_language") {
-        options.push_back(&o);
+    for (const auto* list : {&DisplayOptions(), &GameOptions()}) {
+      for (const Option& o : *list) {
+        if (std::string_view(o.key) != "renut_gpu_backend" && std::string_view(o.key) != "user_language") options.push_back(&o);
       }
     }
     const size_t presets = Presets().size();
@@ -616,569 +1274,6 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     }
   }
 
-  // The monitor the game opens on (the SDK's monitor: 1-based in SDL's order, 0 the system's default).
-  void DrawMonitor() {
-    if (!rex::cvar::GetFlagInfo("monitor")) return;
-    int count = 0;
-    SDL_DisplayID* displays = SDL_GetDisplays(&count);
-    std::vector<std::pair<std::string, std::string>> choices = {{"0", T("Automático (el principal)")}};
-    for (int i = 0; i < count && displays; ++i) {
-      const char* name = SDL_GetDisplayName(displays[i]);
-      const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(displays[i]);
-      char label[160];
-      std::snprintf(label, sizeof(label), "%d: %s%s", i + 1, name ? name : "monitor",
-                    mode ? fmt::format(" ({}x{})", mode->w, mode->h).c_str() : "");
-      choices.emplace_back(std::to_string(i + 1), label);
-    }
-    if (displays) SDL_free(displays);
-    if (count < 2) return;  // one monitor: nothing to choose
-    DrawChoices("monitor", T("Monitor"), choices,
-                T("En qué monitor se abre el juego (en pantalla completa, ese). Se aplica al volver a abrir el juego."),
-                {{"monitor", ""}});
-  }
-
-  // The window's size at start (the SDK's window_width / window_height, 0 = 1280x720); dragging its border works too.
-  void DrawWindowSize() {
-    if (!rex::cvar::GetFlagInfo("window_width")) return;
-    const std::vector<std::pair<std::string, std::string>> sizes = {
-        {"0x0", T("Automático (1280x720)")}, {"1280x720", "1280x720"}, {"1600x900", "1600x900"},
-        {"1920x1080", "1920x1080"},          {"2560x1440", "2560x1440"},
-    };
-    const std::string current = Current("window_width") + "x" + Current("window_height");
-    ImGui::PushID("window_size");
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s", T("Tamaño de la ventana"));
-    ImGui::SameLine(250);
-    ImGui::SetNextItemWidth(-1);
-    const char* shown = current.c_str();
-    for (const auto& [value, label] : sizes) {
-      if (value == current) shown = label.c_str();
-    }
-    if (ImGui::BeginCombo("##value", shown)) {
-      for (const auto& [value, label] : sizes) {
-        if (ImGui::Selectable(label.c_str(), value == current) && value != current) {
-          const size_t x = value.find('x');
-          Set({{"window_width", value.substr(0, x)}, {"window_height", value.substr(x + 1)}}, T("Tamaño de la ventana"));
-        }
-      }
-      ImGui::EndCombo();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.65f, 0.65f, 0.7f, 1));
-    ImGui::TextWrapped("%s", T("El tamaño con el que abre en ventana (también se puede arrastrar el borde). Se aplica "
-                               "al volver a abrir el juego."));
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    ImGui::PopID();
-  }
-
-  // A choice of values made at run time (the monitors).
-  void DrawChoices(const char* key, const char* label, const std::vector<std::pair<std::string, std::string>>& choices,
-                   const char* help, const std::vector<std::pair<std::string, std::string>>&) {
-    const std::string current = Current(key);
-    const char* shown = current.c_str();
-    for (const auto& [value, text] : choices) {
-      if (value == current) shown = text.c_str();
-    }
-    ImGui::PushID(key);
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s", label);
-    ImGui::SameLine(250);
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##value", shown)) {
-      for (const auto& [value, text] : choices) {
-        if (ImGui::Selectable(text.c_str(), value == current) && value != current) Set({{key, value}}, label);
-      }
-      ImGui::EndCombo();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.65f, 0.65f, 0.7f, 1));
-    ImGui::TextWrapped("%s", help);
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    ImGui::PopID();
-  }
-
-  // mk9-lauta: the version, the updater, the logs folder and the project's page; mk9-lauta (2026-11-11): the logo and
-  // Lauta's networks.
-  void DrawAbout() {
-    const updater::Status st = updater::GetStatus();
-    const float scale = UiScale();
-    brand::Logo(std::min(ImGui::GetContentRegionAvail().x * 0.5f, 330.0f * scale));
-    const std::string version = "MK9 Online by Lauta  v" + st.current;
-    ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
-                         std::max(0.0f, (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(version.c_str()).x) * 0.5f));
-    ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.30f, 1.0f), "%s", version.c_str());
-    ImGui::PopFont();
-#if defined(__ANDROID__)
-    const char* about = T("Mortal Kombat Komplete Edition para Android, con online con rollback y crossplay con PC.");
-#else
-    const char* about = T("Mortal Kombat Komplete Edition para PC, con online con rollback. Hecho por y para la comunidad.");
-#endif
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
-                         std::max(0.0f, (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(about).x) * 0.5f));
-    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.7f, 1), "%s", about);
-    // mk9-lauta (2026-11-16, issue #8): third-party code running in the game, always in sight
-    if (const std::vector<std::string> plugins = plugins::Loaded(); !plugins.empty()) {
-      std::string list;
-      for (const std::string& name : plugins) list += (list.empty() ? "" : ", ") + name;
-      ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1),
-                         T("Plugins de código cargados (mk9_plugins en mk9.toml): %s"), list.c_str());
-    }
-    ImGui::Separator();
-    bool check = rex::cvar::GetFlagByName("mk9_update_check") != "false";
-    if (ImGui::Checkbox(Tid("Buscar una versión nueva al iniciar").c_str(), &check)) {
-      Set({{"mk9_update_check", check ? "true" : "false"}},
-          T(check ? "Buscar versiones nuevas: sí" : "Buscar versiones nuevas: no"));
-    }
-    const bool busy = st.phase == updater::Phase::kChecking || st.phase == updater::Phase::kDownloading;
-    if (busy) ImGui::BeginDisabled();
-    if (ImGui::Button(Tid("Buscar ahora").c_str())) updater::CheckNow();
-    if (busy) ImGui::EndDisabled();
-    if (!st.message.empty()) {
-      ImGui::SameLine();
-      ImGui::TextUnformatted(st.message.c_str());
-    }
-    if (st.phase == updater::Phase::kAvailable) {
-      if (ImGui::Button(Tid("Actualizar ahora").c_str())) updater::Download();
-    } else if (st.phase == updater::Phase::kDownloading) {
-      ImGui::ProgressBar(float(st.progress), ImVec2(-1, 0));
-    } else if (st.phase == updater::Phase::kReady) {
-#if defined(__ANDROID__)
-      if (ImGui::Button(Tid("Instalar ahora").c_str())) updater::InstallAndRestart();
-#else
-      if (ImGui::Button(Tid("Reiniciar ahora").c_str())) updater::InstallAndRestart();
-#endif
-    }
-    ImGui::Separator();
-#if defined(__ANDROID__)
-    ImGui::TextWrapped("%s", T("Si algo falla, tocá Mandar los logs (o el ícono MK9 logs) y mandalos al Discord con el "
-                               "modelo del celular."));
-#else
-    ImGui::TextWrapped("%s", T("Si algo falla, la carpeta logs tiene lo que pasó: mandá el último mk9_*.log (y el "
-                               "crash_*.dmp de la misma hora si el juego se cerró de golpe)."));
-#endif
-#if defined(__ANDROID__)
-    if (ImGui::Button(Tid("Mandar los logs").c_str())) updater::Open(updater::LogsFolder());
-#else
-    if (ImGui::Button(Tid("Abrir la carpeta de logs").c_str())) updater::Open(updater::LogsFolder());
-#endif
-    ImGui::SameLine();
-    if (ImGui::Button(Tid("Reportar un problema").c_str())) updater::Open("https://github.com/machinebreak/mk9-lauta/issues");
-    ImGui::SameLine();
-    if (ImGui::Button(Tid("Página del proyecto").c_str())) updater::Open("https://github.com/machinebreak/mk9-lauta");
-    ImGui::Separator();
-    ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-    ImGui::Text("%s", T("Comunidad y redes"));
-    ImGui::PopFont();
-    brand::SocialButtons(ImGui::GetContentRegionAvail().x, 3, std::round(38.0f * scale));
-    // mk9-lauta (2026-11-16): to the Apóyame tab (next frame: this one is inside the tab bar)
-    ImGui::Spacing();
-    if (brand::SocialButton(brand::Social::kHeart, ImVec2(ImGui::GetContentRegionAvail().x, std::round(38.0f * scale)),
-                            true, T("Apoyar el proyecto"))) {
-      g_open_support.store(true);
-    }
-  }
-
-  // The frames a second, top left: the shown ones, and the game's when they differ (the performance mode).
-  void DrawFps() {
-    const uint32_t game = g_mk9_fps_game.load(std::memory_order_relaxed);
-    const uint32_t shown = g_mk9_fps_shown.load(std::memory_order_relaxed);
-    ImGui::SetNextWindowPos(ImVec2(8, 8));
-    ImGui::SetNextWindowBgAlpha(0.45f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
-    if (ImGui::Begin("##fps", nullptr, flags)) {
-      if (shown + 2 < game) {
-        ImGui::Text(T("%u FPS (juego a %u)"), shown, game);
-      } else {
-        ImGui::Text("%u FPS", shown);
-      }
-    }
-    ImGui::End();
-  }
-
-  // The tab mk9_options_tab names is selected the first time the tabs are drawn.
-  // The tab to select: the one LB / RB asked for, or mk9_options_tab the first time.
-  ImGuiTabItemFlags TabFlags(const char* tab) const {
-    if (select_tab_) return tab_ == tab ? ImGuiTabItemFlags_SetSelected : 0;
-    // (mk9-lauta, 2026-11-16: "Apoyame" without the accent names Apóyame too: a command line's accent may not arrive)
-    const std::string& wanted = REXCVAR_GET(mk9_options_tab);
-    const bool named = wanted == tab || (wanted == "Apoyame" && std::string_view(tab) == "Apóyame");
-    return first_tabs_ && named ? ImGuiTabItemFlags_SetSelected : 0;
-  }
-
-  void DrawPresets() {
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s", T("Calidad:"));
-    for (const Preset& p : Presets()) {
-      bool active = true;  // every option as the preset has it
-      for (const auto& [key, value] : p.values) active &= Current(key) == value;
-      ImGui::SameLine();
-      if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.45f, 0.10f, 1.0f));
-      if (ImGui::Button(Tid(p.label).c_str())) Apply(p);
-      if (active) ImGui::PopStyleColor();
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T(p.help));
-    }
-  }
-
-  // mk9-lauta (2026-12-15): Android's touch controls (mk9_touch.cpp): when they show, their size and opacity, the
-  // vibration and the buttons' names. They hide while this window is open: the changes show when it closes.
-  void DrawTouch() {
-#if defined(__ANDROID__)
-    const ImVec4 grey(0.65f, 0.65f, 0.7f, 1);
-    ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-    ImGui::Text("%s", T("Controles táctiles"));
-    ImGui::PopFont();
-    const std::string mode = rex::cvar::GetFlagByName("mk9_touch_controls");
-    const char* shown = mode == "on" ? T("Siempre") : mode == "off" ? T("Nunca") : T("Automático");
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s", T("Botones en la pantalla"));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x));
-    if (ImGui::BeginCombo("##touch_mode", shown)) {
-      const std::pair<const char*, const char*> modes[] = {
-          {"auto", "Automático"}, {"on", "Siempre"}, {"off", "Nunca"}};
-      for (const auto& [value, label] : modes) {
-        if (ImGui::Selectable(Tid(label).c_str(), mode == value) && mode != value)
-          Set({{"mk9_touch_controls", value}}, Tf("Botones en la pantalla: {}", T(label)));
-      }
-      ImGui::EndCombo();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, grey);
-    ImGui::TextWrapped("%s", T("Automático: se esconden mientras usás un mando y vuelven al tocar la pantalla."));
-    ImGui::PopStyleColor();
-    auto slider = [&](const char* label, const char* key, int lo, int hi) {
-      int value = std::atoi(rex::cvar::GetFlagByName(key).c_str());
-      ImGui::Text("%s", T(label));
-      ImGui::SetNextItemWidth(-1.0f);  // the whole width: a finger drags it
-      ImGui::SliderInt(("##" + std::string(key)).c_str(), &value, lo, hi, "%d %%");
-      if (ImGui::IsItemDeactivatedAfterEdit())
-        Set({{key, std::to_string(value)}}, Tf("{}: {} %", T(label), value));
-    };
-    slider("Tamaño", "mk9_touch_scale", 60, 150);
-    slider("Opacidad", "mk9_touch_opacity", 20, 100);
-    bool vibration = rex::cvar::GetFlagByName("mk9_touch_vibration") != "false";
-    if (ImGui::Checkbox(Tid("Vibrar al tocar un botón").c_str(), &vibration))
-      Set({{"mk9_touch_vibration", vibration ? "true" : "false"}}, T(vibration ? "Vibración: sí" : "Vibración: no"));
-    bool labels = rex::cvar::GetFlagByName("mk9_touch_labels") != "false";
-    if (ImGui::Checkbox(Tid("Nombres debajo de los botones").c_str(), &labels))
-      Set({{"mk9_touch_labels", labels ? "true" : "false"}}, T(labels ? "Nombres: sí" : "Nombres: no"));
-    // mk9-lauta (2026-12-16): the layout editor (mk9_touch.h): this window closes and the buttons can be dragged
-    if (ImGui::Button(Tid("Mover los botones").c_str())) {
-      visible_ = false;
-      mk9::touch::StartEditing();
-    }
-    ImGui::Separator();
-#endif
-  }
-
-  void DrawControls() {
-    DrawTouch();
-    const ImVec4 grey(0.65f, 0.65f, 0.7f, 1);
-    bool keyboard = rex::cvar::GetFlagByName("mnk_mode") == "true";
-    if (ImGui::Checkbox(Tid("Jugar con el teclado").c_str(), &keyboard)) {
-      Set({{"mnk_mode", keyboard ? "true" : "false"}}, T(keyboard ? "Teclado activado" : "Teclado desactivado"));
-    }
-    if (keyboard) {
-      ImGui::SameLine(0, 30);
-      ImGui::AlignTextToFramePadding();
-      ImGui::Text("%s", T("El teclado maneja al"));
-      ImGui::SameLine();
-      const std::string player = rex::cvar::GetFlagByName("mk9_keyboard_player");
-      ImGui::SetNextItemWidth(150);
-      if (ImGui::BeginCombo("##keyboard_player", T(player == "2" ? "Jugador 2" : "Jugador 1"))) {
-        if (ImGui::Selectable(Tid("Jugador 1").c_str(), player != "2") && player == "2")
-          Set({{"mk9_keyboard_player", "1"}}, T("El teclado maneja al Jugador 1"));
-        if (ImGui::Selectable(Tid("Jugador 2").c_str(), player == "2") && player != "2")
-          Set({{"mk9_keyboard_player", "2"}}, T("El teclado maneja al Jugador 2"));
-        ImGui::EndCombo();
-      }
-      ImGui::PushStyleColor(ImGuiCol_Text, grey);
-      ImGui::TextWrapped("%s", T("Jugador 2: para un Versus en esta PC con el teclado y un mando (el mando es el "
-                                 "Jugador 1). Online manejás a tu luchador con el teclado y con cualquier mando "
-                                 "conectado."));
-      ImGui::PopStyleColor();
-      // mk9-lauta (2026-11-22, issue #18): two players on one keyboard, each with keys of their own
-      bool second = rex::cvar::GetFlagByName("mnk_second_player") == "true";
-      if (ImGui::Checkbox(Tid("Dos jugadores en el mismo teclado").c_str(), &second)) SetSecondPlayer(second);
-      ImGui::Spacing();
-      if (second) {
-        ImGui::Text("%s", Tf("Jugador {}", controls::KeyboardPlayer()).c_str());
-      }
-      DrawKeys(0);
-      if (second) {
-        ImGui::Spacing();
-        ImGui::Text("%s", Tf("Jugador {} (en el mismo teclado)", controls::SecondKeyboardPlayer()).c_str());
-        DrawKeys(kSecondBase);
-        ImGui::PushStyleColor(ImGuiCol_Text, grey);
-        ImGui::TextWrapped("%s", T("Una tecla es de un solo jugador: si la elegís para uno, se la saco al otro. Algunos "
-                                   "teclados no registran muchas teclas apretadas a la vez."));
-        ImGui::PopStyleColor();
-      }
-    }
-    ImGui::Separator();
-    DrawOption(kButtonIconsOption);
-    bool rumble = rex::cvar::GetFlagByName("input_rumble") == "true";
-    if (ImGui::Checkbox(Tid("Vibración del mando").c_str(), &rumble)) {
-      Set({{"input_rumble", rumble ? "true" : "false"}}, T(rumble ? "Vibración activada" : "Vibración desactivada"));
-    }
-    // mk9-lauta (2026-11-11, H2): the inputs on screen (mk9_input_display.h)
-    bool inputs = rex::cvar::GetFlagByName("mk9_input_display") == "true";
-    if (ImGui::Checkbox(Tid("Mostrar las entradas en la pelea (para practicar combos)").c_str(), &inputs)) {
-      Set({{"mk9_input_display", inputs ? "true" : "false"}},
-          T(inputs ? "Entradas en pantalla activadas" : "Entradas en pantalla desactivadas"));
-    }
-    // mk9-lauta (2026-11-17): Practice's frame data (mk9_frame_data.h)
-    bool frames = rex::cvar::GetFlagByName("mk9_frame_data") == "true";
-    if (ImGui::Checkbox(Tid("Mostrar la frame data en Práctica (arranque y ventaja de cada golpe)").c_str(), &frames)) {
-      Set({{"mk9_frame_data", frames ? "true" : "false"}}, T(frames ? "Frame data activada" : "Frame data desactivada"));
-    }
-    // mk9-lauta (2026-11-18): Practice's recording of the opponent (mk9_practice_record.h)
-    bool record = rex::cvar::GetFlagByName("mk9_practice_record") == "true";
-    if (ImGui::Checkbox(Tid("Grabar al rival en Práctica (F5 grabar, F6 reproducir, F7 en bucle)").c_str(), &record)) {
-      Set({{"mk9_practice_record", record ? "true" : "false"}},
-          T(record ? "Grabación del rival activada" : "Grabación del rival desactivada"));
-    }
-    if (record) DrawOption(kRecordGuardOption);
-    DrawOption(kPracticeResetOption);
-    // mk9-lauta (2026-11-23): the character select's fighters in 3D (mk9_select_preview.h)
-    bool select3d = rex::cvar::GetFlagByName("mk9_select_preview") == "true";
-    if (ImGui::Checkbox(Tid("Personajes en 3D en la selección (con su traje, animados y con voz)").c_str(),
-                        &select3d)) {
-      Set({{"mk9_select_preview", select3d ? "true" : "false"}},
-          T(select3d ? "Personajes en 3D activados" : "Personajes en 3D desactivados"));
-    }
-    // mk9-lauta (2026-11-21): the PS Vita costumes (mk9_vita_costumes.h), at the next start
-    if (rex::cvar::GetFlagInfo("mk9_vita_costumes")) {
-      bool vita = Current("mk9_vita_costumes") != "false";
-      if (ImGui::Checkbox(Tid("Trajes extra de la versión de PS Vita (con sus Babalities)").c_str(), &vita)) {
-        Set({{"mk9_vita_costumes", vita ? "true" : "false"}},
-            T(vita ? "Trajes de PS Vita activados" : "Trajes de PS Vita desactivados"));
-      }
-      // what this start has (the switch applies at the next one)
-      if (rex::cvar::GetFlagByName("mk9_vita_costumes") != "false") {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.65f, 0.65f, 0.7f, 1));
-        if (vita_costumes::Installed()) {
-          ImGui::TextWrapped("%s", Tf("{} trajes listos: aparecen en la selección de personaje (los Babalities "
-                                      "también).",
-                                      vita_costumes::Summary())
-                                       .c_str());
-        } else {
-          ImGui::TextWrapped("%s", T("No se pudieron armar desde los archivos del juego: la carpeta logs dice por "
-                                     "qué (F2 > Acerca de)."));
-        }
-        // the pack of the ones made of the Vita's own data, when its download at this start failed
-        if (vita_costumes::PackMissing()) {
-          ImGui::TextWrapped("%s", T("Faltan los trajes hechos con datos de la PS Vita (no se pudieron descargar): "
-                                     "se descargan la próxima vez que abras el juego."));
-        }
-        ImGui::PopStyleColor();
-      }
-    }
-    ImGui::Text("%s", T("Mandos conectados:"));
-    bool any_pad = false;
-    for (const controls::Device& d : controls::Devices()) {
-      if (d.keyboard) continue;
-      any_pad = true;
-      if (d.player > 0) ImGui::BulletText(T("Jugador %d: %s"), d.player, d.name.c_str());
-      else ImGui::BulletText(T("%s (sin jugador: ya hay cuatro)"), d.name.c_str());
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, grey);
-    if (!any_pad) {
-      ImGui::TextWrapped("%s", T("Ninguno. Los de Xbox, PlayStation y Switch Pro andan apenas se conectan; el primero "
-                                 "que se conecta es el Jugador 1."));
-    }
-    ImGui::TextWrapped("%s", T("Qué golpe hace cada botón del mando se cambia en el menú del juego: OPCIONES > MANDO "
-                               "(para las peleas online, acá abajo). El teclado lo sigue: cada tecla aprieta el botón del "
-                               "mando que dice la tabla."));
-    ImGui::PopStyleColor();
-    DrawOnlineButtons();
-  }
-
-  // mk9-lauta (2026-11-16): the buttons of the online fights (online_buttons.h): a session's game always plays with the
-  // game's own, so the player's go here and this machine's pad is turned into the game's before it is sent.
-  void DrawOnlineButtons() {
-    const ImVec4 grey(0.65f, 0.65f, 0.7f, 1);
-    ImGui::Separator();
-    ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-    ImGui::Text("%s", T("Botones en el online"));
-    ImGui::PopFont();
-    ImGui::PushStyleColor(ImGuiCol_Text, grey);
-    ImGui::TextWrapped("%s", T("En las peleas online el juego usa siempre los botones de fábrica (cada partida online "
-                               "arranca con un perfil nuevo para que las dos PC jueguen igual), aunque los hayas cambiado "
-                               "en OPCIONES > MANDO. Elegí acá qué botón hace cada golpe en tus peleas online: tu rival no "
-                               "se entera y no cambia nada para él."));
-    ImGui::PopStyleColor();
-    online_buttons::Layout layout = online_buttons::Current();
-    bool changed = false;
-    if (ImGui::BeginTable("online_buttons", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-                                                   ImGuiTableFlags_SizingStretchProp)) {
-      ImGui::TableSetupColumn(T("Golpe"), ImGuiTableColumnFlags_WidthStretch, 2.0f);
-      ImGui::TableSetupColumn(T("Botón"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
-      ImGui::TableHeadersRow();
-      for (int a = 0; a < online_buttons::kActionCount; ++a) {
-        ImGui::PushID(a);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(T(online_buttons::ActionLabel(a)));
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-1);
-        const online_buttons::Button current = layout[size_t(a)];
-        if (ImGui::BeginCombo("##button", T(online_buttons::ButtonLabel(current)))) {
-          for (int b = 0; b < online_buttons::kButtonCount; ++b) {
-            const auto button = online_buttons::Button(b);
-            if (ImGui::Selectable(Tid(online_buttons::ButtonLabel(button)).c_str(), button == current) &&
-                button != current) {
-              // the move that had it takes this one's, as OPCIONES > MANDO does (no button does two moves)
-              for (auto& other : layout) {
-                if (other == button) other = current;
-              }
-              layout[size_t(a)] = button;
-              changed = true;
-            }
-          }
-          ImGui::EndCombo();
-        }
-        ImGui::PopID();
-      }
-      ImGui::EndTable();
-    }
-    if (layout != online_buttons::kGameLayout && ImGui::Button(Tid("Volver a los botones de fábrica").c_str())) {
-      layout = online_buttons::kGameLayout;
-      changed = true;
-    }
-    if (changed) {
-      online_buttons::SetCurrent(layout);
-      const std::string text = online_buttons::Encode(layout);
-      Set({{"mk9_net_buttons", text}},
-          text.empty() ? std::string(T("Botones en el online: los de fábrica"))
-                       : Tf("Botones en el online: {}", text));
-    }
-  }
-
-  // mk9-lauta (2026-11-22, issue #18): the actions of the table at base 0 (the keyboard's) or kSecondBase (the second
-  // keyboard player's); capturing_ is base + the action's index.
-  static constexpr int kSecondBase = 100;
-  static const std::vector<controls::Action>& TableActions(int base) {
-    return base == kSecondBase ? controls::SecondPlayerActions() : controls::Actions();
-  }
-
-  // The second keyboard player on or off: on, the first player's keys lose the ones the second's use (the arrows)
-  void SetSecondPlayer(bool on) {
-    StopCapture();
-    std::vector<std::pair<std::string, std::string>> values{{"mnk_second_player", on ? "true" : "false"}};
-    if (on) {
-      std::vector<std::string> theirs;
-      for (const controls::Action& a : controls::SecondPlayerActions()) {
-        theirs.push_back(rex::cvar::GetFlagByName(a.cvar));
-      }
-      for (const controls::Action& a : controls::Actions()) {
-        const std::string bind = rex::cvar::GetFlagByName(a.cvar);
-        const std::string without = WithoutKeysOf(bind, theirs);
-        if (without != bind) values.emplace_back(a.cvar, without);
-      }
-    }
-    Set(values, T(on ? "Dos jugadores en el teclado" : "Un jugador en el teclado"));
-  }
-
-  void DrawKeys(int base = 0) {
-    const auto& actions = TableActions(base);
-    if (ImGui::BeginTable(base ? "keys2" : "keys", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-                                                       ImGuiTableFlags_SizingStretchProp)) {
-      ImGui::TableSetupColumn(T("Acción"), ImGuiTableColumnFlags_WidthStretch, 2.3f);
-      ImGui::TableSetupColumn(T("Mando"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-      ImGui::TableSetupColumn(T("Teclas"), ImGuiTableColumnFlags_WidthStretch, 1.8f);
-      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110.0f);
-      ImGui::TableHeadersRow();
-      for (int i = 0; i < int(actions.size()); ++i) {
-        const controls::Action& a = actions[size_t(i)];
-        const int id = base + i;
-        ImGui::PushID(id);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(T(a.label));
-        ImGui::TableNextColumn();
-        ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.7f, 1), "%s", T(a.button));
-        ImGui::TableNextColumn();
-        if (capturing_ == id) {
-          ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1), "%s", T("Apretá una tecla..."));
-        } else {
-          const std::string keys = controls::KeysLabel(rex::cvar::GetFlagByName(a.cvar));
-          ImGui::TextUnformatted(keys.empty() ? T("(ninguna)") : keys.c_str());
-        }
-        ImGui::TableNextColumn();
-        if (capturing_ == id) {
-          if (ImGui::Button(Tid("Cancelar").c_str(), ImVec2(-1, 0))) StopCapture();
-        } else if (ImGui::Button(Tid("Cambiar").c_str(), ImVec2(-1, 0))) {
-          capturing_ = id;
-          controls::CaptureNextKey(true);
-        }
-        ImGui::PopID();
-      }
-      ImGui::EndTable();
-    }
-    if (base == 0 && ImGui::Button(Tid("Volver a las teclas de fábrica").c_str())) {
-      StopCapture();
-      std::vector<std::pair<std::string, std::string>> values;
-      // with a second keyboard player, both to their own, the first's without the second's
-      const bool second = rex::cvar::GetFlagByName("mnk_second_player") == "true";
-      std::vector<std::string> theirs;
-      if (second) {
-        for (const controls::Action& a : controls::SecondPlayerActions()) {
-          const std::string bind = BuiltInDefault(a.cvar);
-          values.emplace_back(a.cvar, bind);
-          theirs.push_back(bind);
-        }
-      }
-      for (const controls::Action& a : actions) values.emplace_back(a.cvar, WithoutKeysOf(BuiltInDefault(a.cvar), theirs));
-      Set(values, T("Teclas de fábrica"));
-    }
-  }
-
-  // The key pressed for the action waiting for one: it is that action's only key now, and no other action's.
-  void TakeKey() {
-    const int vk = controls::TakeCapturedKey();
-    if (vk < 0) return;
-    const int base = capturing_ >= kSecondBase ? kSecondBase : 0;
-    const auto& actions = TableActions(base);
-    const controls::Action& action = actions[size_t(capturing_ - base)];
-    capturing_ = -1;
-    const std::string name = controls::KeyName(vk);
-    if (name.empty()) {
-      note_ok_ = false;
-      note_ = T("Esa tecla no se puede usar: elegí otra");
-      return;
-    }
-    std::vector<std::pair<std::string, std::string>> values{{action.cvar, name}};
-    std::string moved;
-    // mk9-lauta (2026-11-22, issue #18): from the other keyboard player's actions too, when there is one
-    const bool second = rex::cvar::GetFlagByName("mnk_second_player") == "true";
-    for (const int table : {0, kSecondBase}) {
-      if (table == kSecondBase && !second) continue;
-      for (const controls::Action& other : TableActions(table)) {
-        if (&other == &action) continue;
-        const std::string bind = rex::cvar::GetFlagByName(other.cvar);
-        const std::string without = WithoutKey(bind, vk);
-        if (without != bind) {
-          values.emplace_back(other.cvar, without);
-          moved = table == base ? std::string(T(other.label))
-                                : Tf("{} del otro jugador", T(other.label));
-        }
-      }
-    }
-    Set(values, std::string(T(action.label)) + ": " + controls::KeysLabel(name) +
-                    (moved.empty() ? std::string() : Tf(" (se la saqué a {})", moved)));
-  }
-
-  void StopCapture() {
-    if (capturing_ < 0) return;
-    capturing_ = -1;
-    controls::CaptureNextKey(false);
-  }
-
   void Apply(const Preset& p) {
     std::vector<std::pair<std::string, std::string>> values;
     for (const auto& [key, value] : p.values) values.emplace_back(key, value);
@@ -1191,33 +1286,10 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
     return rex::cvar::GetFlagByName(key);
   }
 
-  void DrawOption(const Option& o) {
-    if (!rex::cvar::GetFlagInfo(o.key)) return;  // not in this build
-    const std::string current = Current(o.key);
-    const char* shown = current.c_str();
-    for (const Choice& c : o.choices) {
-      if (current == c.value) shown = T(c.label);
-    }
-    ImGui::PushID(o.key);
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s", T(o.label));
-    ImGui::SameLine(250);
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##value", shown)) {
-      for (const Choice& c : o.choices) {
-        if (ImGui::Selectable(Tid(c.label).c_str(), current == c.value) && current != c.value) {
-          Set({{o.key, c.value}}, T(o.label));
-          // mk9-lauta (2026-12-16): a driver chosen by hand gets Turnip's crash guard back to zero
-          if (std::string_view(o.key) == "mk9_gpu_driver") mk9::gpu_driver::ResetFailedStarts();
-        }
-      }
-      ImGui::EndCombo();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.65f, 0.65f, 0.7f, 1));
-    ImGui::TextWrapped("%s", T(o.help));
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    ImGui::PopID();
+  void Say(bool ok, const std::string& text) {
+    note_ok_ = ok;
+    note_ = text;
+    note_at_ = ImGui::GetTime();
   }
 
   // Applied now where the option allows it (else kept for the next start), and written to mk9.toml.
@@ -1230,42 +1302,54 @@ class OptionsWindow : public renut::gpu::overlay::Dialog {
         pending_[key] = value;
         later = true;
       }
-      for (const Option& o : DisplayOptions()) later |= o.restart && key == o.key;
-      later |= key == "renut_gpu_adapter";
-      later |= key == kButtonIconsOption.key;
+      for (const auto* list : {&GraphicsOptions(), &DisplayOptions(), &GameOptions()}) {
+        for (const Option& o : *list) later |= o.restart && key == o.key;
+      }
+      later |= key == "renut_gpu_adapter" || key == "monitor" || key == "window_width";
+      later |= key == kButtonIconsOption.key || key == "mk9_vita_costumes";
       // mk9-lauta (2026-11-17): F1, F2 and the other windows change language at once (the game, at its next start)
       if (key == "user_language") i18n::FollowGame(value.c_str());
     }
-    note_ok_ = SaveToConfig(values);
-    note_ = !note_ok_ ? std::string(T("No se pudo guardar en mk9.toml"))
-            : later   ? Tf("{}: guardado (se aplica al volver a abrir el juego)", what)
-                      : Tf("{}: guardado", what);
+    restart_ |= later;
+    const bool saved = SaveToConfig(values);
+    Say(saved, !saved ? std::string(T("No se pudo guardar en mk9.toml")) : what);
     REXLOG_INFO("[options] {}{} ({})", what, later ? " (next start)" : "",
-                note_ok_ ? "saved to mk9.toml" : "could not save mk9.toml");
+                saved ? "saved to mk9.toml" : "could not save mk9.toml");
   }
 
-  bool visible_ = REXCVAR_GET(mk9_options_show), note_ok_ = true;
+  int tab_ = 0, row_ = 0;
   // mk9_options_test_cycle_s: the next test step's time, option and choice
   std::chrono::steady_clock::time_point test_next_{};
   size_t test_option_ = 0, test_choice_ = 0, test_steps_ = 0;
   int capturing_ = -1;  // the action waiting for its key (Controles), -1: none
-  bool first_tabs_ = true;
-  bool select_tab_ = false;            // LB / RB asked for tab_
-  std::string tab_ = "Gráficos";       // the tab showing (as the last frame drew it)
-  std::string note_;
+  ImGuiID focused_ = 0;  // the row the controller is on
+  std::string help_, help_label_, note_;
+  bool note_ok_ = true, restart_ = false;  // restart_: something chosen waits for the game to open again
+  double note_at_ = -1e9;
   std::map<std::string, std::string> pending_;
 };
+
+Options* g_options = nullptr;
 
 }  // namespace
 
 void Install() {
   static std::once_flag once;
   std::call_once(once, [] {
-    static OptionsWindow window;
-    renut::gpu::overlay::AddDialog(&window);
+    static Options options;
+    g_options = &options;
+    renut::gpu::overlay::AddDialog(&options);
   });
 }
 
-void OpenSupport() { g_open_support.store(true); }
+void OpenSupport() { ui::hub::Open(ui::hub::Page::kSupport); }
+
+void DrawPage(ui::hub::Page page) {
+  if (g_options) g_options->DrawPage(page);
+}
+bool Capturing() { return g_options && g_options->capturing(); }
+void StopCapture() {
+  if (g_options) g_options->StopCapture();
+}
 
 }  // namespace mk9::options_ui

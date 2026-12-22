@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include <SDL3/SDL.h>
 
@@ -27,8 +28,8 @@
 #include "mk9_overlay_input.h"
 #include "mk9_platform.h"
 #include "online/i18n.h"
-#include "options_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#include "ui/mk_style.h"
 
 #if defined(__ANDROID__)
 #include <jni.h>
@@ -86,30 +87,35 @@ struct Control {
   float size;               // diameter, same unit
   uint16_t buttons;         // XINPUT_GAMEPAD bits it presses
   bool lt, rt;              // the triggers it presses fully
-  const char* label;        // under it (Spanish: T() translates), or null
+  const char* name;         // in Spanish (T() translates)
+  bool labelled;            // its name under it
 };
 
 // The default layout (docs/android/plan.md 8.1). Units: the screen's height is 1080.
 constexpr uint16_t kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000, kLB = 0x0100, kRB = 0x0200, kStart = 0x0010,
                    kBack = 0x0020;
 const Control kControls[] = {
-    {"stick", 22, kStick, 250, false, 820, 330, 0, false, false, nullptr},
-    {"fp", 0, kButton, 430, true, 600, 150, kX, false, false, "Golpe adelante"},
-    {"bp", 2, kButton, 250, true, 500, 150, kY, false, false, "Golpe atrás"},
-    {"fk", 4, kButton, 430, true, 840, 150, kA, false, false, "Patada adelante"},
-    {"bk", 6, kButton, 250, true, 740, 150, kB, false, false, "Patada atrás"},
-    {"block", 8, kButton, 100, true, 620, 130, 0, false, true, "Bloqueo"},
-    {"throw", 10, kButton, 100, true, 410, 110, kRB, false, false, "Agarre"},
-    {"flip", 12, kButton, 250, true, 300, 100, 0, true, false, "Postura"},
-    {"xray", 14, kButton, 430, true, 380, 110, 0, true, true, "X-Ray"},
-    {"tag", 16, kButton, 100, true, 840, 100, kLB, false, false, "Pareja"},
-    {"pause", 18, kButton, 70, true, 90, 90, kStart, false, false, nullptr},
-    {"menu", 20, kButton, 70, false, 90, 90, kBack | kStart, false, false, nullptr},
+    {"stick", 22, kStick, 250, false, 820, 330, 0, false, false, "Palanca", false},
+    {"fp", 0, kButton, 430, true, 600, 150, kX, false, false, "Golpe adelante", true},
+    {"bp", 2, kButton, 250, true, 500, 150, kY, false, false, "Golpe atrás", true},
+    {"fk", 4, kButton, 430, true, 840, 150, kA, false, false, "Patada adelante", true},
+    {"bk", 6, kButton, 250, true, 740, 150, kB, false, false, "Patada atrás", true},
+    {"block", 8, kButton, 100, true, 620, 130, 0, false, true, "Bloqueo", true},
+    {"throw", 10, kButton, 100, true, 410, 110, kRB, false, false, "Agarre", true},
+    {"flip", 12, kButton, 250, true, 300, 100, 0, true, false, "Postura", true},
+    {"xray", 14, kButton, 430, true, 380, 110, 0, true, true, "X-Ray", true},
+    {"tag", 16, kButton, 100, true, 840, 100, kLB, false, false, "Pareja", true},
+    {"pause", 18, kButton, 70, true, 90, 90, kStart, false, false, "Pausa", false},
+    {"menu", 20, kButton, 70, false, 90, 90, kBack | kStart, false, false, "Menú", false},
+    // mk9-lauta (2026-12-22): a message to the room without opening the menu: only in a session (OfferChat)
+    {"chat", 33, kButton, 70, false, 205, 90, 0, false, false, "Chat", false},
 };
 constexpr int kControlCount = int(std::size(kControls));
 static_assert(kControlCount <= 16, "g_latch_until holds 16 controls");
 constexpr int kStickBaseCell = 32;
 constexpr int kStickKnobCell = 22;
+constexpr int kChat = kControlCount - 1;
+std::atomic<bool> g_chat_offered{false}, g_chat_touched{false};
 
 // A control placed on the screen (pixels).
 struct Placed {
@@ -136,15 +142,16 @@ std::unordered_map<SDL_FingerID, Finger> g_fingers;
 // mk9-lauta (2026-12-16): the layout editor (StartEditing, F2 > Controles > Mover los botones): each control's offset
 // from its default place, in the layout's unit (the screen's height / 1080), and its size (percent of the default,
 // on top of mk9_touch_scale), kept in touch_layout.txt in the app's folder ("<id> <dx> <dy> <size>" a line). While
-// editing, a finger moves the control it lands on and presses nothing; the last one touched gets the size slider.
+// editing, a finger moves the control it lands on and presses nothing; the last one touched gets its size in the bar.
 std::atomic<bool> g_editing{false};
+std::function<void()> g_edited;  // what follows the editor's Guardar (UI thread)
 std::array<float, kControlCount> g_offset_x{}, g_offset_y{};
 std::array<int, kControlCount> g_size_percent = [] {
   std::array<int, kControlCount> sizes{};
   sizes.fill(100);
   return sizes;
 }();
-int g_selected = -1;  // the editor's control for the size slider
+int g_selected = -1;  // the last one touched in the editor: its bar has its size
 bool g_layout_loaded = false;
 
 std::filesystem::path LayoutFile() { return mk9::platform::ExeDir() / "touch_layout.txt"; }
@@ -195,6 +202,11 @@ void Place() {
   }
 }
 
+// The chat's only where there is someone to write to; in the editor, to be moved as the others.
+bool There(int control) {
+  return control != kChat || g_chat_offered.load(std::memory_order_relaxed) || g_editing.load(std::memory_order_relaxed);
+}
+
 int StickIndex() {
   for (int i = 0; i < kControlCount; ++i)
     if (kControls[i].kind == kStick) return i;
@@ -206,6 +218,7 @@ int Hit(float x, float y) {
   int best = -1;
   float best_d = 1e9f;
   for (int i = 0; i < kControlCount; ++i) {
+    if (!There(i)) continue;
     const Placed& p = g_placed[i];
     const float d = std::hypot(x - p.cx, y - p.cy);
     const float reach = kControls[i].kind == kStick ? p.radius * 1.25f : p.radius * 1.12f;
@@ -298,6 +311,7 @@ void Press(int control, bool down) {
   g_pressed_by[control] = std::max(0, g_pressed_by[control] + (down ? 1 : -1));
   if (down && kControls[control].kind == kButton) {
     g_latch_until[size_t(control)].store(SDL_GetTicks() + kMinPressMs, std::memory_order_relaxed);
+    if (control == kChat) g_chat_touched.store(true, std::memory_order_relaxed);
     Vibrate();
   }
 }
@@ -447,7 +461,14 @@ bool ShouldShow() {
 
 bool Visible() { return ShouldShow(); }
 
-void StartEditing() {
+void OfferChat(bool offered) {
+  if (!offered) g_chat_touched.store(false, std::memory_order_relaxed);
+  g_chat_offered.store(offered, std::memory_order_relaxed);
+}
+bool TakeChat() { return g_chat_touched.exchange(false, std::memory_order_relaxed); }
+
+void StartEditing(std::function<void()> done) {
+  g_edited = std::move(done);
   ReleaseAll();
   g_selected = -1;
   g_editing.store(true, std::memory_order_relaxed);
@@ -480,41 +501,69 @@ bool SDLCALL WatchPads(void*, SDL_Event* event) {
   return true;
 }
 
-// The editor's bar, top centre: what to do, back to the defaults, done.
+// The editor's bar, top centre: what to do, the size of the last control touched, back to the defaults, done.
 void DrawEditorBar() {
-  ImGui::GetStyle().FontScaleMain = options_ui::UiScale();  // as the other windows (each sets it before drawing)
-  const ImGuiIO& io = ImGui::GetIO();
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-  ImGui::SetNextWindowBgAlpha(0.85f);
-  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                                 ImGuiWindowFlags_NoFocusOnAppearing;
-  if (ImGui::Begin("##touch_editor", nullptr, flags)) {
-    ImGui::TextUnformatted(T("Arrastrá cada botón a donde te quede cómodo."));
-    if (g_selected >= 0 && g_selected < kControlCount) {
-      // the size of the last one touched
-      int& size = g_size_percent[size_t(g_selected)];
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-      ImGui::SliderInt("##touch_size", &size, 50, 200, (std::string(T("Tamaño de este botón")) + ": %d %%").c_str());
-      size = std::clamp(size, 50, 200);
-      if (ImGui::IsItemDeactivatedAfterEdit()) SaveLayout();
-    } else {
-      ImGui::TextDisabled("%s", T("Tocá un botón para cambiar su tamaño."));
-    }
-    if (ImGui::Button(T("Restablecer"))) {
-      g_offset_x.fill(0);
-      g_offset_y.fill(0);
-      g_size_percent.fill(100);
-      std::error_code ec;
-      std::filesystem::remove(LayoutFile(), ec);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(T("Listo"))) {
+  using namespace ui;
+  ApplyStyle();
+  ImGui::GetStyle().FontScaleMain = Units();
+  const ImVec2 screen = ImGui::GetIO().DisplaySize;
+  const float pad = std::round(U(14.0f)), row = std::round(U(38.0f)), cap = std::round(U(17.0f)), gap = std::round(U(8.0f));
+  const ImVec2 size(std::round(std::min(U(560.0f), screen.x * 0.8f)), pad * 2.0f + cap + gap * 1.4f + row);
+  const ImVec2 at(std::round((screen.x - size.x) * 0.5f), std::round(U(8.0f)));
+  ImGui::SetNextWindowPos(at, ImGuiCond_Always);
+  ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+  ImGui::Begin("##touch_editor", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                              ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
+  ImGui::PopStyleVar(2);
+  ImDrawList* list = ImGui::GetWindowDrawList();
+  list->PushClipRectFullScreen();
+  Panel(list, at, ImVec2(at.x + size.x, at.y + size.y));
+  list->PopClipRect();
+  const float inside = size.x - pad * 2.0f, fine = U(14.5f);
+  const std::string title = Upper(T("Mover los botones"));
+  const float used = Words(list, ImVec2(at.x + pad, at.y + pad), title, cap, kInkHeading) + U(14.0f);
+  Text(list, Face::kRegular, fine, ImVec2(at.x + pad + used, at.y + pad + cap - fine * 0.94f), color::kMuted,
+       T("Arrastrá cada botón a donde te quede cómodo."), inside - used);
+
+  const float y = at.y + pad + cap + gap * 1.4f, reset = ButtonWidth(T("Restablecer"), row), save = ButtonWidth(T("Guardar"), row);
+  const float left = inside - reset - save - gap * 2.0f;  // for the size
+  if (g_selected >= 0 && g_selected < kControlCount) {
+    static const std::vector<std::string> kSizes = [] {
+      std::vector<std::string> sizes;
+      for (int percent = 50; percent <= 200; percent += 10) sizes.push_back(std::to_string(percent) + " %");
+      return sizes;
+    }();
+    int& percent = g_size_percent[size_t(g_selected)];
+    int index = std::clamp((percent - 50 + 5) / 10, 0, int(kSizes.size()) - 1);
+    const float selector = std::min(U(170.0f), left * 0.56f);
+    Text(list, Face::kStrong, U(16.0f), ImVec2(at.x + pad, y + row * 0.5f - U(16.0f) * 0.62f), color::kGold,
+         T(kControls[g_selected].name), left - selector - gap);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + pad + left - selector, y));
+    if (Selector("##size", kSizes, &index, ImVec2(selector, row))) {
+      percent = 50 + index * 10;
       SaveLayout();
-      g_fingers.clear();
-      g_editing.store(false, std::memory_order_relaxed);
-      REXLOG_INFO("[touch] the layout edited ({})", LayoutFile().string());
     }
+  } else {
+    Text(list, Face::kRegular, fine, ImVec2(at.x + pad, y + row * 0.5f - fine * 0.62f), color::kFaint,
+         T("Tocá un botón para cambiar su tamaño."), left);
+  }
+  ImGui::SetCursorScreenPos(ImVec2(at.x + pad + left + gap, y));
+  if (Button("##reset", T("Restablecer"), ImVec2(reset, row))) {
+    g_offset_x.fill(0);
+    g_offset_y.fill(0);
+    g_size_percent.fill(100);
+    std::error_code ec;
+    std::filesystem::remove(LayoutFile(), ec);
+  }
+  ImGui::SetCursorScreenPos(ImVec2(at.x + pad + left + gap * 2.0f + reset, y));
+  if (Button("##save", T("Guardar"), ImVec2(save, row), ButtonKind::kPrimary)) {
+    SaveLayout();
+    g_fingers.clear();
+    g_editing.store(false, std::memory_order_relaxed);
+    REXLOG_INFO("[touch] the layout edited ({})", LayoutFile().string());
+    if (g_edited) std::exchange(g_edited, {})();
   }
   ImGui::End();
 }
@@ -541,6 +590,7 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
     ImFont* font = renut::gpu::overlay::TitleFont();
     const float label_size = std::max(12.0f, Unit() * 26.0f);
     for (int i = 0; i < kControlCount; ++i) {
+      if (!There(i)) continue;
       const Control& c = kControls[i];
       const Placed& p = g_placed[i];
       const bool pressed = g_pressed_by[i] > 0;
@@ -558,8 +608,8 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
                         selected ? IM_COL32(255, 240, 160, 255) : IM_COL32(240, 190, 60, 200), 48,
                         selected ? 5.0f : 3.0f);
       }
-      if (c.label && REXCVAR_GET(mk9_touch_labels)) {
-        const char* text = T(c.label);
+      if (c.labelled && REXCVAR_GET(mk9_touch_labels)) {
+        const char* text = T(c.name);
         const ImVec2 size = font ? font->CalcTextSizeA(label_size, FLT_MAX, 0, text) : ImVec2(0, 0);
         const ImVec2 at(p.cx - size.x / 2, p.cy + p.radius + 2);
         list->AddText(font, label_size, ImVec2(at.x + 2, at.y + 2), IM_COL32(0, 0, 0, alpha * 3 / 4), text);

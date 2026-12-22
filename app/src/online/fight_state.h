@@ -11,7 +11,7 @@ namespace mk9::fight_state {
 
 // The character player 0 or 1 fights with, as the game names it ("CHAR_SCORPION"; "" when there is none). Game thread.
 std::string CharacterName(uint8_t* base, int player);
-// That name for people ("Scorpion", "Sub-Zero").
+// That name for people ("Scorpion", "Sub-Zero"); one already so stays as it is.
 std::string DisplayName(const std::string& game_name);
 // The fighter's health, 0-1 (-1: no fighter). Game thread.
 float Health(uint8_t* base, int player);
@@ -19,7 +19,7 @@ float Health(uint8_t* base, int player);
 // The game's state (its GS_ names: sub_829B01D8), -1 when there is no game object yet. Game thread.
 // mk9-lauta (2026-12-09): kStateFinish: the match decided, the fight goes on to its end (FINISH HIM, the fatality, the
 // winner's pose); then 9 for a frame and the next load
-enum GameState : int { kStateLoadingFight = 1, kStateMainMenu = 3, kStateSelect = 7, kStatePlay = 8, kStateFinish = 11 };
+enum GameState : int { kStateLoadingFight = 1, kStateAttract = 2, kStateMainMenu = 3, kStateSelect = 7, kStatePlay = 8, kStateFinish = 11 };
 int State(uint8_t* base);
 
 // mk9-lauta (2026-11-17): the game's mode ([[0x833848D4] + 8], as the scripts ask it: 0 the Ladder, 1 VERSUS, 2
@@ -39,6 +39,15 @@ struct FighterFrame {
 };
 // False when there is no fighter object (or it cannot be read).
 bool ReadFighter(uint8_t* base, int player, FighterFrame* out);
+// mk9-lauta (2026-12-22): whether an offline fight stands still (the pause menu): both fighters' animations at the same
+// frame for a third of a second. Watch: each frame's boundary (game thread); Paused: any thread (Practice's panels hide).
+void Watch(uint8_t* base);
+bool Paused();
+// mk9-lauta (2026-12-22): whether the fight's first round started: the fighters' entrances are over and the game's bars
+// are on the screen (the names under them wait for it). The game thread says it (mk9_capture.cpp's hooks of the stage's
+// and the rounds' start); any thread asks.
+void SetRoundStarted(bool started);
+bool RoundStarted();
 // mk9-lauta (2026-11-18): a fighter's position, its actor's location (+0xDC, +0xE0, +0xE4: x, y, z). False with no
 // fighter (or it cannot be read).
 void DumpPlayers(uint8_t* base);  // diagnostic (MK9_TEST_TAG_DUMP)

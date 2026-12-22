@@ -29,6 +29,8 @@ enum Window { kOptions = 0, kOnline = 1, kConfirm = 2, kWizard = 3 };  // kWizar
 void SetOpen(Window window, bool open);
 // mk9-lauta (2026-11-11): some overlay window is open (any thread).
 bool AnyOpen();
+// One of them.
+bool IsOpen(Window window);
 
 // The combos, as the overlay's ImGui sees the controller (UI thread, inside a dialog's Draw).
 bool ToggleOptionsPressed();  // Back + Start
@@ -40,6 +42,8 @@ bool PracticeLoopPressed();
 // A Practice fight's frame (game thread): those combos' frames are kept from the game too (RB and LB are its throw and
 // its tag).
 void SetPracticeCombos(bool on);
+// mk9-lauta (2026-12-22): a session's quick phrases (online_hud.h): BACK with the d-pad is the overlay's, not the fight's.
+void SetChatCombos(bool on);
 // LB / RB in a window: -1, +1 or 0.
 int TabStep();
 // B with nothing active in a focused window: close it.

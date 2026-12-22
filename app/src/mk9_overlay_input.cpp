@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
+#include <string>
 
 #include "imgui.h"
 
@@ -12,10 +14,12 @@
 #include <rex/logging.h>
 
 #include "mk9_plugins.h"
+#include "mk9_script_input.h"
 #include "mk9_touch.h"
 #include "online/i18n.h"
 #include "online/online_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#include "ui/mk_style.h"
 
 namespace mk9::overlay_input {
 namespace {
@@ -23,6 +27,8 @@ namespace {
 constexpr uint16_t kStart = 0x0010, kBack = 0x0020, kY = 0x8000;
 constexpr uint16_t kLB = 0x0100, kRB = 0x0200, kX = 0x4000;  // mk9-lauta (2026-11-18): Practice's recording
 std::atomic<bool> g_practice_combos{false};
+constexpr uint16_t kDpad = 0x000F;  // mk9-lauta (2026-12-22): a session's quick phrases
+std::atomic<bool> g_chat_combos{false};
 
 rex::input::InputSystem* g_input = nullptr;
 thread_local bool t_bypass = false;      // this thread's read is the overlay's (OnFrame)
@@ -61,23 +67,35 @@ bool CloseFilter() {
 class ConfirmClose : public renut::gpu::overlay::Dialog {
  public:
   void Draw() override {
+    using namespace mk9::ui;
     const bool asked = g_close_asked.load(std::memory_order_relaxed);
     SetOpen(kConfirm, asked);
-    if (!asked) return;
-    const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowFocus();
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoCollapse;
-    if (ImGui::Begin("##confirm_close", nullptr, flags)) {
-      ImGui::TextUnformatted(mk9::i18n::T("¿Cerrar el juego?"));
-      ImGui::Spacing();
-      if (ImGui::Button(mk9::i18n::T("Seguir jugando"))) g_close_asked.store(false);
-      ImGui::SetItemDefaultFocus();
-      ImGui::SameLine();
-      if (ImGui::Button(mk9::i18n::T("Cerrar el juego"))) {
+    if (!asked) {
+      shown_ = false;
+      return;
+    }
+    ApplyStyle();
+    PadInUse();
+    ImGui::GetStyle().FontScaleMain = Units();
+    const bool first = !shown_;
+    shown_ = true;
+    const float button = std::round(U(50.0f)), pad = U(40.0f);
+    ImVec2 a, b;
+    if (BeginBox("##confirm_close", ImVec2(U(620.0f), std::round(pad * 2.0f + U(86.0f) + button)), true, &a, &b)) {
+      const std::string words = Upper(mk9::i18n::T("¿Cerrar el juego?"));
+      const float cap = std::round(U(32.0f)), middle = (a.x + b.x) * 0.5f;
+      ImDrawList* list = ImGui::GetWindowDrawList();
+      Words(list, ImVec2(middle - WordsWidth(words, cap, kInkTitle) * 0.5f, a.y + pad), words, cap, kInkTitle);
+      GoldRule(list, ImVec2(a.x + pad, a.y + pad + cap + U(16.0f)), b.x - a.x - pad * 2.0f);
+      const float gap = U(14.0f), width = std::floor((b.x - a.x - pad * 2.0f - gap) * 0.5f), y = b.y - pad - button;
+      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+      if (Button("##stay", mk9::i18n::T("Seguir jugando"), ImVec2(width, button), ButtonKind::kPrimary)) g_close_asked.store(false);
+      if (first) {
+        ImGui::SetItemDefaultFocus();
+        ImGui::SetNavCursorVisible(PadInUse());
+      }
+      ImGui::SetCursorScreenPos(ImVec2(b.x - pad - width, y));
+      if (Button("##close", mk9::i18n::T("Cerrar el juego"), ImVec2(width, button), ButtonKind::kDanger)) {
         REXLOG_INFO("[overlay] the player closes the game");
         mk9::online_ui::LeaveBeforeClose();  // in a room or a session: the others hear of it now (issue #10)
         mk9::plugins::Shutdown();  // the close hard-exits: the plugins' rex_mod_shutdown now (mk9_plugins.h)
@@ -88,8 +106,11 @@ class ConfirmClose : public renut::gpu::overlay::Dialog {
         g_close_asked.store(false);
       }
     }
-    ImGui::End();
+    EndBox();
   }
+
+ private:
+  bool shown_ = false;
 };
 
 }  // namespace
@@ -121,16 +142,25 @@ void OnFrame() {
     buttons |= touch;
     have = true;
   }
+  // mk9-lauta (2026-12-22, tests): the script's "UI:" pad (mk9_script_input.h)
+  if (rex::input::X_INPUT_STATE script{}; mk9::script_input::OverlayPad(&script)) {
+    buttons |= uint16_t(script.gamepad.buttons);
+    state.gamepad.left_trigger = std::max<uint8_t>(uint8_t(pad.left_trigger), uint8_t(script.gamepad.left_trigger));
+    state.gamepad.right_trigger = std::max<uint8_t>(uint8_t(pad.right_trigger), uint8_t(script.gamepad.right_trigger));
+    have = true;
+  }
   g_pad.store(uint64_t(buttons) | uint64_t(uint8_t(pad.left_trigger)) << 16 |
                   uint64_t(uint8_t(pad.right_trigger)) << 24 | uint64_t(uint16_t(int16_t(pad.thumb_lx))) << 32 |
                   uint64_t(uint16_t(int16_t(pad.thumb_ly))) << 48,
               std::memory_order_relaxed);
   g_have_pad.store(have, std::memory_order_relaxed);
   const uint16_t practice = g_practice_combos.load(std::memory_order_relaxed) ? uint16_t(kLB | kRB | kX) : 0;
-  g_combo_frame.store(have && (buttons & kBack) && (buttons & (kStart | kY | practice)), std::memory_order_relaxed);
+  const uint16_t phrases = g_chat_combos.load(std::memory_order_relaxed) ? kDpad : uint16_t(0);
+  g_combo_frame.store(have && (buttons & kBack) && (buttons & (kStart | kY | practice | phrases)), std::memory_order_relaxed);
 }
 
 bool AnyOpen() { return g_open.load(std::memory_order_relaxed) != 0; }
+bool IsOpen(Window window) { return g_open.load(std::memory_order_relaxed) & (1u << uint32_t(window)); }
 
 void SetOpen(Window window, bool open) {
   const uint32_t bit = 1u << uint32_t(window);
@@ -163,6 +193,8 @@ bool PracticeLoopPressed() {
 
 void SetPracticeCombos(bool on) { g_practice_combos.store(on, std::memory_order_relaxed); }
 
+void SetChatCombos(bool on) { g_chat_combos.store(on, std::memory_order_relaxed); }
+
 int TabStep() {
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) return -1;
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) return 1;
@@ -178,7 +210,8 @@ void PageScroll() {
 }
 
 bool ClosePressed() {
-  return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !ImGui::IsAnyItemActive() &&
+  // (a text field: B leaves the field alone, which ImGui does as the frame begins; WantTextInput still says it was)
+  return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !ImGui::IsAnyItemActive() && !ImGui::GetIO().WantTextInput &&
          !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 }

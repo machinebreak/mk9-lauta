@@ -4,36 +4,29 @@
 // is the key: it is the one in the sources, exactly (escapes and all).
 
       // --- F2: the window and its tabs
-      {"Opciones  (F2 para mostrar u ocultar)", {"Options  (F2 to show or hide)", "Opções  (F2 para mostrar ou ocultar)"}},
       {"Gráficos", {"Graphics", "Gráficos"}},
       {"Controles", {"Controls", "Controles"}},
       {"Pantalla e idioma", {"Display and language", "Tela e idioma"}},
       {"Acerca de", {"About", "Sobre"}},
-      {"Los cambios se aplican al momento y quedan guardados en mk9.toml.",
-       {"Changes apply at once and are saved in mk9.toml.", "As mudanças valem na hora e ficam salvas no mk9.toml."}},
       {"No se pudo guardar en mk9.toml", {"Could not save to mk9.toml", "Não foi possível salvar no mk9.toml"}},
-      {"{}: guardado (se aplica al volver a abrir el juego)",
-       {"{}: saved (applies when the game is opened again)", "{}: salvo (vale ao abrir o jogo de novo)"}},
-      {"{}: guardado", {"{}: saved", "{}: salvo"}},
-      {"Calidad:", {"Quality:", "Qualidade:"}},
       {"Calidad {}", {"Quality {}", "Qualidade {}"}},
-      {"Para netbooks y PCs con gráficos integrados viejos o 4 GB de RAM: 480p, todo como en la consola y, si la PC no "
+      {"Para equipos muy modestos (netbooks, celulares de gama baja, 4 GB de RAM): 480p, todo como en la consola y, si no "
        "llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a su velocidad).",
-       {"For netbooks and PCs with old integrated graphics or 4 GB of RAM: 480p, everything as on the console and, if "
-        "the PC cannot reach 60, one of every two frames is drawn (the game keeps its speed).",
-        "Para netbooks e PCs com gráficos integrados antigos ou 4 GB de RAM: 480p, tudo como no console e, se o PC não "
+       {"For very modest machines (netbooks, low-end phones, 4 GB of RAM): 480p, everything as on the console and, if it "
+        "cannot reach 60, one of every two frames is drawn (the game keeps its speed).",
+        "Para aparelhos bem modestos (netbooks, celulares de entrada, 4 GB de RAM): 480p, tudo como no console e, se não "
         "chegar a 60, se desenha um a cada dois quadros (o jogo segue na sua velocidade)."}},
-      {"Para PCs con poca placa de video: 480p, sombras y efectos como en la consola.",
-       {"For PCs with a weak graphics card: 480p, shadows and effects as on the console.",
-        "Para PCs com placa de vídeo fraca: 480p, sombras e efeitos como no console."}},
+      {"Para equipos con poca placa de video: 480p, sombras y efectos como en la consola.",
+       {"For machines with weak graphics: 480p, shadows and effects as on the console.",
+        "Para aparelhos com vídeo fraco: 480p, sombras e efeitos como no console."}},
 
       // --- F2 > Gráficos
       {"Resolución interna", {"Internal resolution", "Resolução interna"}},
       {"480p (la más liviana)", {"480p (the lightest)", "480p (a mais leve)"}},
       {"720p (la de la consola)", {"720p (the console's)", "720p (a do console)"}},
-      {"La resolución a la que se dibuja el juego. Bajarla es lo que más ayuda en una PC con poca placa de video.",
-       {"The resolution the game is drawn at. Lowering it helps the most on a PC with a weak graphics card.",
-        "A resolução em que o jogo é desenhado. Baixá-la é o que mais ajuda num PC com placa de vídeo fraca."}},
+      {"La resolución a la que se dibuja el juego. Bajarla es lo que más ayuda si no llega a 60.",
+       {"The resolution the game is drawn at. Lowering it helps the most when it cannot reach 60.",
+        "A resolução em que o jogo é desenhado. Baixá-la é o que mais ajuda quando não chega a 60."}},
       {"Sombras", {"Shadows", "Sombras"}},
       {"Según la resolución", {"By the resolution", "Conforme a resolução"}},
       {"Consola (1x)", {"Console (1x)", "Console (1x)"}},
@@ -60,15 +53,15 @@
         "A precisão do brilho (bloom), da profundidade de campo e da oclusão ambiente."}},
       {"Cuadros dibujados", {"Frames drawn", "Quadros desenhados"}},
       {"Todos (60 por segundo)", {"All (60 a second)", "Todos (60 por segundo)"}},
-      {"Automático (la mitad si la PC no llega)",
-       {"Automatic (half if the PC cannot keep up)", "Automático (a metade se o PC não der conta)"}},
+      {"Automático (la mitad si no llega)",
+       {"Automatic (half if it cannot keep up)", "Automático (a metade se não der conta)"}},
       {"Uno de cada dos (30 por segundo)", {"One of every two (30 a second)", "Um a cada dois (30 por segundo)"}},
       {"Con poca placa de video: el juego sigue a su velocidad (la pelea a 60 cuadros por segundo) y se dibuja uno de "
-       "cada dos, la mitad de trabajo para la placa. \"Automático\" lo hace sólo mientras la PC no llega a 60.",
+       "cada dos, la mitad de trabajo para la placa. \"Automático\" lo hace sólo mientras no llega a 60.",
        {"With a weak graphics card: the game keeps its speed (the fight at 60 frames a second) and one of every two "
-        "frames is drawn, half the work for the card. \"Automatic\" does it only while the PC cannot reach 60.",
+        "frames is drawn, half the work for the card. \"Automatic\" does it only while it cannot reach 60.",
         "Com placa de vídeo fraca: o jogo segue na sua velocidade (a luta a 60 quadros por segundo) e se desenha um a "
-        "cada dois, metade do trabalho para a placa. \"Automático\" faz isso só enquanto o PC não chega a 60."}},
+        "cada dois, metade do trabalho para a placa. \"Automático\" faz isso só enquanto não chega a 60."}},
       {"Sincronización vertical", {"Vertical sync", "Sincronização vertical"}},
       {"Activada (sin cortes de imagen)", {"On (no tearing)", "Ligada (sem cortes na imagem)"}},
       {"Desactivada", {"Off", "Desligada"}},
@@ -78,25 +71,22 @@
       {"Resolución dinámica", {"Dynamic resolution", "Resolução dinâmica"}},
       {"Apagada", {"Off", "Desligada"}},
       {"Activada", {"On", "Ligada"}},
-      {"Si la PC no llega a 60 (un X-Ray, muchos efectos), baja la resolución interna un escalón (1080p, 720p, 480p) y "
+      {"Si el juego no llega a 60 (un X-Ray, muchos efectos), baja la resolución interna un escalón (1080p, 720p, 480p) y "
        "la vuelve a subir cuando sobra tiempo; nunca pasa de la que elegiste arriba.",
-       {"If the PC cannot reach 60 (an X-Ray, many effects), it lowers the internal resolution one step (1080p, 720p, "
+       {"If the game cannot reach 60 (an X-Ray, many effects), it lowers the internal resolution one step (1080p, 720p, "
         "480p) and raises it again when there is time to spare; it never goes above the one you chose above.",
-        "Se o PC não chegar a 60 (um X-Ray, muitos efeitos), baixa a resolução interna um degrau (1080p, 720p, 480p) e "
+        "Se o jogo não chegar a 60 (um X-Ray, muitos efeitos), baixa a resolução interna um degrau (1080p, 720p, 480p) e "
         "volta a subir quando sobra tempo; nunca passa da que você escolheu acima."}},
       {"Ahorro de memoria", {"Memory saving", "Economia de memória"}},
       {"Apagado", {"Off", "Desligado"}},
-      {"Activado (PCs con 4-6 GB de RAM)", {"On (PCs with 4-6 GB of RAM)", "Ligado (PCs com 4-6 GB de RAM)"}},
+      {"Activado (con 4-6 GB de RAM)", {"On (with 4-6 GB of RAM)", "Ligado (com 4-6 GB de RAM)"}},
       {"Suelta las texturas que no se usan y guarda menos copias: menos memoria a cambio de volver a armarlas cuando "
-       "hacen falta. Se activa solo en PCs con 6 GB o menos.",
+       "hacen falta. Se activa solo con 6 GB o menos.",
        {"Drops the textures not in use and keeps fewer copies: less memory in exchange for building them again when "
-        "they are needed. It turns on by itself on PCs with 6 GB or less.",
+        "they are needed. It turns on by itself with 6 GB or less.",
         "Libera as texturas que não estão em uso e guarda menos cópias: menos memória em troca de montá-las de novo "
-        "quando forem necessárias. Liga sozinho em PCs com 6 GB ou menos."}},
+        "quando forem necessárias. Liga sozinho com 6 GB ou menos."}},
       {"Apagado (el del juego)", {"Off (the game's)", "Desligado (o do jogo)"}},
-      {"Bordes más suaves; cada paso cuesta más placa de video. Se aplica al volver a abrir el juego.",
-       {"Smoother edges; each step costs more of the graphics card. Applies when the game is opened again.",
-        "Bordas mais suaves; cada passo custa mais placa de vídeo. Vale ao abrir o jogo de novo."}},
       {"Placa de video", {"Graphics card", "Placa de vídeo"}},
       {"Automática usa la que tiene más memoria (en una notebook, la dedicada). Se aplica al volver a abrir el juego.",
        {"Automatic uses the one with the most memory (on a laptop, the dedicated one). Applies when the game is opened "
@@ -122,13 +112,6 @@
         "Se o jogo roda mal ou fica estranho com uma, teste outra (algumas placas e drivers vão melhor com Vulkan). "
         "DirectX 11 é para placas ou drivers antigos onde as outras não iniciam ou fecham. Vale ao abrir o jogo de "
         "novo."}},
-      {"Mostrar FPS", {"Show FPS", "Mostrar FPS"}},
-      {"Sí, arriba a la izquierda", {"Yes, top left", "Sim, no canto superior esquerdo"}},
-      {"Los cuadros por segundo que se ven y, si se saltean, los que se dibujan.",
-       {"The frames a second shown and, if some are skipped, the ones drawn.",
-        "Os quadros por segundo exibidos e, se alguns forem pulados, os desenhados."}},
-      {"%u FPS (juego a %u)", {"%u FPS (game at %u)", "%u FPS (jogo a %u)"}},
-      {"Tamaño de los menús F1 y F2", {"Size of the F1 and F2 menus", "Tamanho dos menus F1 e F2"}},
       {"Automático (según la pantalla)", {"Automatic (by the screen)", "Automático (conforme a tela)"}},
       {"El tamaño del texto de estas ventanas. Automático lo agranda en pantallas de más de 1080 líneas (1440p, 4K) y "
        "sigue la escala de Windows (125 %, 150 %).",
@@ -142,15 +125,7 @@
         "the desktop's scale (125 %, 150 %).",
         "O tamanho do texto destas janelas. Automático o aumenta em telas de mais de 1080 linhas (1440p, 4K) e segue a "
         "escala da área de trabalho (125 %, 150 %)."}},
-      {"Redes en el menú principal", {"Socials in the main menu", "Redes no menu principal"}},
       {"Mostrar", {"Show", "Mostrar"}},
-      {"Ocultar", {"Hide", "Ocultar"}},
-      {"MK9 Online by Lauta y los botones de Discord, WhatsApp, Instagram, Kick, YouTube y X, abajo a la derecha del "
-       "menú principal.",
-       {"MK9 Online by Lauta and the Discord, WhatsApp, Instagram, Kick, YouTube and X buttons, at the bottom right of "
-        "the main menu.",
-        "MK9 Online by Lauta e os botões de Discord, WhatsApp, Instagram, Kick, YouTube e X, no canto inferior direito "
-        "do menu principal."}},
       {"Idioma del juego", {"Game language", "Idioma do jogo"}},
       {"Logos al iniciar", {"Startup logos", "Logos ao iniciar"}},
       {"Cinemáticas", {"Cutscenes", "Cinemáticas"}},
@@ -166,8 +141,6 @@
         "reset, without changing this option.",
         "Onde os dois ficam ao apertar BACK no Treino. BACK + esquerda ou direita escolhe esse canto para esse reinício, "
         "sem mudar esta opção."}},
-      {"BACK + izquierda o derecha: reiniciar en esa esquina", {"BACK + left or right: reset in that corner",
-                                                                "BACK + esquerda ou direita: reiniciar nesse canto"}},
       {"Tu luchador mientras grabás al rival", {"Your fighter while you record the opponent",
                                                 "Seu lutador enquanto você grava o rival"}},
       {"Quieto", {"Stands still", "Parado"}},
@@ -179,17 +152,9 @@
         "you want to practice. In Practice, F8 changes it too.",
         "As pressões do rival continuam diferente se acertam ou se você defende: grave contra o que quiser praticar. "
         "No Treino, F8 também muda."}},
-      {"quieto", {"stands still", "parado"}},
-      {"se cubre de pie", {"blocks standing", "defende em pé"}},
-      {"se cubre agachado", {"blocks crouching", "defende agachado"}},
-      {"Tu luchador:", {"Your fighter:", "Seu lutador:"}},
-      {"Al grabar, tu luchador:", {"While recording, your fighter:", "Ao gravar, seu lutador:"}},
-      {"(F8 cambia)", {"(F8 changes it)", "(F8 muda)"}},
       {"Dos jugadores en el mismo teclado", {"Two players on the same keyboard", "Dois jogadores no mesmo teclado"}},
       {"Dos jugadores en el teclado", {"Two players on the keyboard", "Dois jogadores no teclado"}},
       {"Un jugador en el teclado", {"One player on the keyboard", "Um jogador no teclado"}},
-      {"Jugador {}", {"Player {}", "Jogador {}"}},
-      {"Jugador {} (en el mismo teclado)", {"Player {} (on the same keyboard)", "Jogador {} (no mesmo teclado)"}},
       {"{} del otro jugador", {"the other player's {}", "{} do outro jogador"}},
       {"Una tecla es de un solo jugador: si la elegís para uno, se la saco al otro. Algunos teclados no registran "
        "muchas teclas apretadas a la vez.",
@@ -201,13 +166,13 @@
                                                  "Automático (conforme a placa de som)"}},
       {"Estéreo (parlantes o auriculares)", {"Stereo (speakers or headphones)", "Estéreo (alto-falantes ou fones)"}},
       {"Si no se escuchan el locutor ni las presentaciones de los personajes, o las voces suenan bajas, elegí "
-       "Estéreo: tu PC dice tener parlantes 5.1 o 7.1 y el juego manda las voces al parlante del centro. Se aplica al "
+       "Estéreo: el sistema dice tener parlantes 5.1 o 7.1 y el juego manda las voces al parlante del centro. Se aplica al "
        "volver a abrir el juego.",
        {"If the announcer and the fighters' introductions can't be heard, or the voices sound low, choose Stereo: "
-        "your PC says it has 5.1 or 7.1 speakers and the game sends the voices to the center speaker. Applies when the "
+        "the system says it has 5.1 or 7.1 speakers and the game sends the voices to the center speaker. Applies when the "
         "game is opened again.",
         "Se o locutor e as apresentações dos personagens não são ouvidos, ou as vozes soam baixas, escolha Estéreo: "
-        "seu PC diz ter alto-falantes 5.1 ou 7.1 e o jogo manda as vozes para o alto-falante central. Vale ao abrir o "
+        "o sistema diz ter alto-falantes 5.1 ou 7.1 e o jogo manda as vozes para o alto-falante central. Vale ao abrir o "
         "jogo de novo."}},
       {"Videos de las cinemáticas", {"Cutscene videos", "Vídeos das cinemáticas"}},
       {"Los .bik si están (HD)", {"The .bik files if present (HD)", "Os .bik se existirem (HD)"}},
@@ -230,68 +195,18 @@
         "skipped. Applies when the game is opened again.",
         "Os vídeos da WB e da NetherRealm na abertura (16 s). Ao voltar de uma sessão online são sempre pulados. "
         "Vale ao abrir o jogo de novo."}},
-      {"Salir de la sesión ahora", {"Leave the session now", "Sair da sessão agora"}},
       {"Otra versión", {"Another version", "Outra versão"}},
-      {"GRABAR AL RIVAL", {"RECORD THE OPPONENT", "GRAVAR O RIVAL"}},
-      {"GRABANDO", {"RECORDING", "GRAVANDO"}},
-      {"REPRODUCIENDO", {"PLAYING", "REPRODUZINDO"}},
-      {"Tu mando maneja al rival. F5 termina.", {"Your controller drives the opponent. F5 ends it.",
-                                                 "Seu controle comanda o rival. F5 termina."}},
       {"En bucle", {"In a loop", "Em loop"}},
       {"Una vez", {"Once", "Uma vez"}},
-      {"F6 la para", {"F6 stops it", "F6 para"}},
-      {"Grabación:", {"Recording:", "Gravação:"}},
-      {"F6 (BACK + RB): reproducir", {"F6 (BACK + RB): play", "F6 (BACK + RB): reproduzir"}},
-      {"F7 (BACK + X): en bucle:", {"F7 (BACK + X): loop:", "F7 (BACK + X): em loop:"}},
-      {"sí", {"yes", "sim"}},
       {"no", {"no", "não"}},
-      {"F5 (BACK + LB): grabar de nuevo", {"F5 (BACK + LB): record again", "F5 (BACK + LB): gravar de novo"}},
-      {"F5 (BACK + LB): grabar al rival", {"F5 (BACK + LB): record the opponent", "F5 (BACK + LB): gravar o rival"}},
-      {"El rival tiene que estar en HUMANA: Pausa > Opciones de IA > Tipo de enemigo.",
-       {"The opponent has to be HUMAN: Pause > AI Options > Enemy type.",
-        "O rival tem que estar em HUMANO: Pausa > Opções da IA > Tipo de inimigo."}},
-      {"¿El rival no se mueve? Tiene que estar en HUMANA: Pausa > Opciones de IA > Tipo de enemigo.",
-       {"The opponent doesn't move? It has to be HUMAN: Pause > AI Options > Enemy type.",
-        "O rival não se mexe? Ele tem que estar em HUMANO: Pausa > Opções da IA > Tipo de inimigo."}},
-      {"Grabar al rival en Práctica (F5 grabar, F6 reproducir, F7 en bucle)",
-       {"Record the opponent in Practice (F5 record, F6 play, F7 loop)",
-        "Gravar o rival no Treino (F5 gravar, F6 reproduzir, F7 em loop)"}},
-      {"Grabación del rival activada", {"Opponent recording on", "Gravação do rival ativada"}},
-      {"Grabación del rival desactivada", {"Opponent recording off", "Gravação do rival desativada"}},
-      {"Personajes en 3D en la selección (con su traje, animados y con voz)",
-       {"3D fighters in the select screen (costume, animations, voice)",
-        "Personagens em 3D na seleção (com seu traje, animados e com voz)"}},
-      {"Personajes en 3D activados", {"3D fighters on", "Personagens em 3D ativados"}},
-      {"Personajes en 3D desactivados", {"3D fighters off", "Personagens em 3D desativados"}},
-      {"Trajes extra de la versión de PS Vita (con sus Babalities)",
-       {"The PS Vita version's extra costumes (with their Babalities)",
-        "Trajes extras da versão de PS Vita (com seus Babalities)"}},
-      {"Faltan los trajes hechos con datos de la PS Vita (no se pudieron descargar): se descargan la próxima vez que "
-       "abras el juego.",
-       {"The costumes made with the PS Vita's data are missing (they could not be downloaded): they download the next "
-        "time you open the game.",
-        "Faltam os trajes feitos com dados do PS Vita (não puderam ser baixados): eles são baixados na próxima vez que "
-        "você abrir o jogo."}},
       {"Trajes de PS Vita activados", {"PS Vita costumes on", "Trajes de PS Vita ativados"}},
       {"Trajes de PS Vita desactivados", {"PS Vita costumes off", "Trajes de PS Vita desativados"}},
-      {"{} trajes listos: aparecen en la selección de personaje (los Babalities también).",
-       {"{} costumes ready: they are in the character select (their Babalities too).",
-        "{} trajes prontos: aparecem na seleção de personagem (os Babalities também)."}},
-      {"No se pudieron armar desde los archivos del juego: la carpeta logs dice por qué (F2 > Acerca de).",
-       {"They could not be made from the game files: the logs folder says why (F2 > About).",
-        "Não foi possível montá-los a partir dos arquivos do jogo: a pasta logs diz por quê (F2 > Sobre)."}},
-      {"Este replay es de una versión anterior de mk9-lauta y ésta lo jugaría distinto: no se puede ver. Los de la "
-       "1.4.0 en adelante, sí.",
-       {"This replay is from an older version of mk9-lauta and this one would play it differently: it cannot be "
-        "watched. Those from 1.4.0 on can.",
-        "Este replay é de uma versão anterior do mk9-lauta e esta o jogaria diferente: não pode ser visto. Os da "
-        "1.4.0 em diante, sim."}},
       {"Los textos del juego y de estas ventanas (estas cambian al momento; el juego, al volver a abrirlo). Si no "
-       "elegís uno, es el idioma de tu PC. En español el Modo Historia está doblado.",
+       "elegís uno, es el del sistema. En español el Modo Historia está doblado.",
        {"The texts of the game and of these windows (these change at once; the game, when it is opened again). Unless "
-        "you choose one, it is your PC's language. In Spanish, Story Mode is dubbed.",
+        "you choose one, it is the system's. In Spanish, Story Mode is dubbed.",
         "Os textos do jogo e destas janelas (estas mudam na hora; o jogo, ao abri-lo de novo). Se você não escolher "
-        "um, é o idioma do seu PC. Em espanhol o Modo História é dublado."}},
+        "um, é o do sistema. Em espanhol o Modo História é dublado."}},
       {"Automático (el principal)", {"Automatic (the main one)", "Automático (o principal)"}},
       {"Monitor", {"Monitor", "Monitor"}},
       {"En qué monitor se abre el juego (en pantalla completa, ese). Se aplica al volver a abrir el juego.",
@@ -328,51 +243,19 @@
         "Jogador 2: para um Versus neste PC com o teclado e um controle (o controle é o Jogador 1). Online você "
         "controla seu lutador com o teclado e com qualquer controle conectado."}},
       {"Vibración del mando", {"Controller vibration", "Vibração do controle"}},
-      {"Vibración activada", {"Vibration on", "Vibração ligada"}},
-      {"Vibración desactivada", {"Vibration off", "Vibração desligada"}},
-      {"Mostrar las entradas en la pelea (para practicar combos)",
-       {"Show the inputs in the fight (to practice combos)", "Mostrar as entradas na luta (para treinar combos)"}},
-      {"Entradas en pantalla activadas", {"Inputs on screen: on", "Entradas na tela: ligadas"}},
-      {"Entradas en pantalla desactivadas", {"Inputs on screen: off", "Entradas na tela: desligadas"}},
-      {"Mostrar la frame data en Práctica (arranque y ventaja de cada golpe)",
-       {"Show frame data in Practice (each attack's startup and advantage)",
-        "Mostrar frame data na Prática (início e vantagem de cada golpe)"}},
-      {"Frame data activada", {"Frame data on", "Frame data ligada"}},
-      {"Frame data desactivada", {"Frame data off", "Frame data desligada"}},
       // the frame data's panel in Practice (mk9_frame_data.cpp)
-      {"FRAME DATA · RIVAL", {"FRAME DATA · OPPONENT", "FRAME DATA · RIVAL"}},
-      {"Pegá un golpe", {"Throw an attack", "Dê um golpe"}},
       {"Arranque", {"Startup", "Início"}},
       {"Total", {"Total", "Total"}},
       {"No tocó", {"Whiffed", "Errou"}},
       {"Al golpear", {"On hit", "No acerto"}},
       {"Al bloquear", {"On block", "Na defesa"}},
-      {"Mandos conectados:", {"Connected controllers:", "Controles conectados:"}},
-      {"%s (sin jugador: ya hay cuatro)", {"%s (no player: there are four already)", "%s (sem jogador: já há quatro)"}},
       {"Ninguno. Los de Xbox, PlayStation y Switch Pro andan apenas se conectan; el primero que se conecta es el "
        "Jugador 1.",
        {"None. Xbox, PlayStation and Switch Pro controllers work as soon as they connect; the first one connected is "
         "Player 1.",
         "Nenhum. Os de Xbox, PlayStation e Switch Pro funcionam assim que se conectam; o primeiro a se conectar é o "
         "Jogador 1."}},
-      {"Qué golpe hace cada botón del mando se cambia en el menú del juego: OPCIONES > MANDO (para las peleas online, "
-       "acá abajo). El teclado lo sigue: cada tecla aprieta el botón del mando que dice la tabla.",
-       {"Which move each controller button does is changed in the game's menu: OPTIONS > CONTROLLER (for online "
-        "fights, below). The keyboard follows it: each key presses the controller button the table says.",
-        "Qual golpe cada botão do controle faz se muda no menu do jogo: OPÇÕES > CONTROLE (para as lutas online, aqui "
-        "embaixo). O teclado segue isso: cada tecla aperta o botão do controle que a tabela diz."}},
       {"Botones en el online", {"Online buttons", "Botões no online"}},
-      {"En las peleas online el juego usa siempre los botones de fábrica (cada partida online arranca con un perfil "
-       "nuevo para que las dos PC jueguen igual), aunque los hayas cambiado en OPCIONES > MANDO. Elegí acá qué botón "
-       "hace cada golpe en tus peleas online: tu rival no se entera y no cambia nada para él.",
-       {"In online fights the game always uses the default buttons (each online match starts with a new profile so "
-        "both PCs play the same), even if you changed them in OPTIONS > CONTROLLER. Choose here which button does each "
-        "move in your online fights: your opponent does not know and nothing changes for them.",
-        "Nas lutas online o jogo usa sempre os botões de fábrica (cada partida online começa com um perfil novo para "
-        "que os dois PCs joguem igual), mesmo que você os tenha mudado em OPÇÕES > CONTROLE. Escolha aqui qual botão "
-        "faz cada golpe nas suas lutas online: seu rival não fica sabendo e nada muda para ele."}},
-      {"Golpe", {"Move", "Golpe"}},
-      {"Botón", {"Button", "Botão"}},
       {"Volver a los botones de fábrica", {"Back to the default buttons", "Voltar aos botões de fábrica"}},
       {"Botones en el online: los de fábrica", {"Online buttons: the defaults", "Botões no online: os de fábrica"}},
       {"Botones en el online: {}", {"Online buttons: {}", "Botões no online: {}"}},
@@ -388,7 +271,6 @@
       {"Relevo (Tag)", {"Tag", "Troca (Tag)"}},
       {"Bloquear (Block)", {"Block", "Bloquear (Block)"}},
       {"Cambiar de postura (Flip Stance)", {"Flip Stance", "Trocar de postura (Flip Stance)"}},
-      {"Acción", {"Action", "Ação"}},
       {"Mando", {"Controller", "Controle"}},
       {"Teclas", {"Keys", "Teclas"}},
       {"Teclado", {"Keyboard", "Teclado"}},
@@ -452,31 +334,11 @@
         "Quadros que cada golpe seu espera antes de aparecer. Com menos atraso seus golpes saem antes, mas o rollback "
         "corrige mais (os personagens \"pulam\"); com mais, o contrário. Automático: 2 quadros com ping baixo e mais "
         "com ping alto, ajustando-se durante toda a luta. Cada jogador escolhe o seu."}},
-      {"Cartel de la conexión en las peleas", {"Connection banner in fights", "Painel da conexão nas lutas"}},
-      {"Completo (rival, señal, ping y retraso)", {"Full (opponent, signal, ping and delay)", "Completo (rival, sinal, ping e atraso)"}},
       {"Sólo la señal", {"Signal only", "Só o sinal"}},
-      {"Oculto", {"Hidden", "Oculto"}},
-      {"Lo que se ve abajo durante una pelea online. Los avisos (conexión inestable, esperando al rival) aparecen "
-       "siempre; en los menús se ve completo.",
-       {"What shows at the bottom during an online fight. The warnings (unstable connection, waiting for the opponent) "
-        "always show; in the menus it is shown in full.",
-        "O que aparece embaixo durante uma luta online. Os avisos (conexão instável, esperando o rival) aparecem "
-        "sempre; nos menus aparece completo."}},
-      {"Nombres en la pelea", {"Names in the fight", "Nomes na luta"}},
-      {"El nombre y la bandera de cada jugador debajo de su barra de vida en las peleas online (y en la selección de "
-       "personajes).",
-       {"Each player's name and flag under their health bar in online fights (and in the character select).",
-        "O nome e a bandeira de cada jogador embaixo da barra de vida nas lutas online (e na seleção de personagens)."}},
-      {"Fotos de perfil en la pelea", {"Profile pictures in the fight", "Fotos de perfil na luta"}},
       {"La foto de cada jugador al lado de su nombre. Se cargan antes de la pelea: no cuestan nada mientras se juega.",
        {"Each player's picture next to their name. They load before the fight: they cost nothing while playing.",
         "A foto de cada jogador ao lado do nome. Carregam antes da luta: não custam nada enquanto se joga."}},
-      {"Récord y racha en la pelea", {"Record and streak in the fight", "Recorde e sequência na luta"}},
-      {"Al lado del nombre de cada jugador, sus victorias y derrotas online y, si viene ganando, cuántas seguidas.",
-       {"Next to each player's name, their online wins and losses and, if they are on a run, how many in a row.",
-        "Ao lado do nome de cada jogador, suas vitórias e derrotas online e, se estiver ganhando, quantas seguidas."}},
       {"Fotos de los otros jugadores", {"Other players' pictures", "Fotos dos outros jogadores"}},
-      {"No mostrar ninguna", {"Show none", "Não mostrar nenhuma"}},
       {"Las fotos de perfil de los demás, en la sala, en la pelea y en los perfiles. Las de los jugadores que "
        "silenciaste no se ven nunca.",
        {"The others' profile pictures, in the room, in the fight and in the profiles. Those of the players you muted "
@@ -484,35 +346,23 @@
         "As fotos de perfil dos outros, na sala, na luta e nos perfis. As dos jogadores que você silenciou nunca "
         "aparecem."}},
       {"Grabar replays", {"Record replays", "Gravar replays"}},
-      {"Sí, mis sesiones online", {"Yes, my online sessions", "Sim, minhas sessões online"}},
       {"Guarda las entradas de cada sesión online (unos 3 KB por segundo, en la carpeta logs; las últimas 10) para "
-       "verlas en F1 > Replays. No usa internet ni se nota en el juego. Vale desde la próxima sesión.",
+       "verlas en Replays. No usa internet ni se nota en el juego. Vale desde la próxima sesión.",
        {"Keeps the inputs of each online session (about 3 KB a second, in the logs folder; the last 10) to watch them "
-        "in F1 > Replays. It uses no internet and does not show in the game. Applies from the next session.",
+        "in Replays. It uses no internet and does not show in the game. Applies from the next session.",
         "Guarda as entradas de cada sessão online (uns 3 KB por segundo, na pasta logs; as últimas 10) para vê-las em "
-        "F1 > Replays. Não usa internet nem pesa no jogo. Vale a partir da próxima sessão."}},
+        "Replays. Não usa internet nem pesa no jogo. Vale a partir da próxima sessão."}},
 
       // --- F2 > Acerca de
       {"Mortal Kombat Komplete Edition para PC, con online con rollback. Hecho por y para la comunidad.",
        {"Mortal Kombat Komplete Edition for PC, with rollback online. Made by and for the community.",
         "Mortal Kombat Komplete Edition para PC, com online com rollback. Feito pela e para a comunidade."}},
-      {"Plugins de código cargados (mk9_plugins en mk9.toml): %s",
-       {"Code plugins loaded (mk9_plugins in mk9.toml): %s", "Plugins de código carregados (mk9_plugins no mk9.toml): %s"}},
       {"Buscar una versión nueva al iniciar", {"Look for a new version at startup", "Procurar uma versão nova ao iniciar"}},
-      {"Buscar versiones nuevas: sí", {"Look for new versions: yes", "Procurar versões novas: sim"}},
-      {"Buscar versiones nuevas: no", {"Look for new versions: no", "Procurar versões novas: não"}},
       {"Buscar ahora", {"Check now", "Procurar agora"}},
-      {"Si algo falla, la carpeta logs tiene lo que pasó: mandá el último mk9_*.log (y el crash_*.dmp de la misma hora "
-       "si el juego se cerró de golpe).",
-       {"If something fails, the logs folder has what happened: send the latest mk9_*.log (and the crash_*.dmp of the "
-        "same time if the game closed suddenly).",
-        "Se algo falhar, a pasta logs tem o que aconteceu: mande o último mk9_*.log (e o crash_*.dmp do mesmo horário "
-        "se o jogo fechou de repente)."}},
       {"Abrir la carpeta de logs", {"Open the logs folder", "Abrir a pasta de logs"}},
       {"Reportar un problema", {"Report a problem", "Relatar um problema"}},
       {"Página del proyecto", {"Project page", "Página do projeto"}},
       {"Comunidad y redes", {"Community and socials", "Comunidade e redes"}},
-      {"Apoyar el proyecto", {"Support the project", "Apoiar o projeto"}},
 
       // --- the updater (F2 > Acerca de, and its banner)
       {"dirección inválida", {"invalid address", "endereço inválido"}},
@@ -541,13 +391,11 @@
       {"Preparando los archivos...", {"Preparing the files...", "Preparando os arquivos..."}},
       {"No se pudo descomprimir la v{}.", {"Could not unpack v{}.", "Não foi possível descompactar a v{}."}},
       {"La v{} está lista. Se instala al reiniciar.", {"v{} is ready. It installs at the restart.", "A v{} está pronta. Instala ao reiniciar."}},
-      {"(tenés la v%s)", {"(you have v%s)", "(você tem a v%s)"}},
       {"Actualizar ahora", {"Update now", "Atualizar agora"}},
       {"Tus partidas, opciones y archivos del juego no se tocan.",
        {"Your saves, options and game files are not touched.", "Seus saves, opções e arquivos do jogo não são mexidos."}},
       {"Bajarla de GitHub", {"Download it from GitHub", "Baixar do GitHub"}},
       {"Más tarde", {"Later", "Mais tarde"}},
-      {"Ocultar novedades", {"Hide what's new", "Ocultar novidades"}},
       {"Novedades", {"What's new", "Novidades"}},
       {"Empezando la descarga...", {"Starting the download...", "Começando o download..."}},
       {"No está la actualización bajada.", {"The update is not downloaded.", "A atualização não está baixada."}},
@@ -700,27 +548,24 @@
 
       // --- the graphics API's notices (mk9_renderer_start.cpp)
       {"API gráfica", {"Graphics API", "API gráfica"}},
-      {"El juego no pudo arrancar con {} en esta PC: volvió a {}, que sí anda. Si querés probar de nuevo, está en F2 > "
-       "Pantalla e idioma > API gráfica.",
-       {"The game could not start with {} on this PC: it went back to {}, which works. To try again, it is in F2 > "
-        "Display and language > Graphics API.",
-        "O jogo não conseguiu iniciar com {} neste PC: voltou para {}, que funciona. Se quiser tentar de novo, está em "
-        "F2 > Tela e idioma > API gráfica."}},
-      {"El juego no llegó a mostrar imagen en los últimos {} arranques con {}: ahora usa {}. Si querés volver, está en "
-       "F2 > Pantalla e idioma > API gráfica.",
-       {"The game did not show a picture in the last {} starts with {}: it now uses {}. To go back, it is in F2 > "
-        "Display and language > Graphics API.",
-        "O jogo não chegou a mostrar imagem nas últimas {} inicializações com {}: agora usa {}. Se quiser voltar, está "
-        "em F2 > Tela e idioma > API gráfica."}},
-      {"El driver de tu placa de video no tiene lo que el juego necesita de Vulkan (Vulkan 1.2 con direcciones de "
-       "buffer): ahora usa {}. Si actualizás el driver, Vulkan se puede volver a elegir en F2 > Pantalla e idioma > "
-       "API gráfica.",
-       {"Your graphics card's driver lacks what the game needs from Vulkan (Vulkan 1.2 with buffer device addresses): "
-        "it now uses {}. If you update the driver, Vulkan can be chosen again in F2 > Display and language > Graphics "
-        "API.",
-        "O driver da sua placa de vídeo não tem o que o jogo precisa do Vulkan (Vulkan 1.2 com endereços de buffer): "
-        "agora usa {}. Se você atualizar o driver, o Vulkan pode ser escolhido de novo em F2 > Tela e idioma > API "
-        "gráfica."}},
+      {"El juego no pudo arrancar con {} en esta PC: volvió a {}, que sí anda. Si querés probar de nuevo, está en Opciones > "
+       "Sistema > API gráfica.",
+       {"The game could not start with {} on this PC: it went back to {}, which works. To try again, it is in Options > System > "
+        "Graphics API.",
+        "O jogo não conseguiu iniciar com {} neste PC: voltou para {}, que funciona. Se quiser tentar de novo, está em Opções > "
+        "Sistema > API gráfica."}},
+      {"El juego no llegó a mostrar imagen en los últimos {} arranques con {}: ahora usa {}. Si querés volver, está en Opciones > "
+       "Sistema > API gráfica.",
+       {"The game did not show a picture in the last {} starts with {}: it now uses {}. To go back, it is in Options > System > "
+        "Graphics API.",
+        "O jogo não chegou a mostrar imagem nas últimas {} inicializações com {}: agora usa {}. Se quiser voltar, está em Opções > "
+        "Sistema > API gráfica."}},
+      {"El driver de tu placa de video no tiene lo que el juego necesita de Vulkan (Vulkan 1.2 con direcciones de buffer): "
+       "ahora usa {}. Si actualizás el driver, Vulkan se puede volver a elegir en Opciones > Sistema > API gráfica.",
+       {"Your graphics card's driver lacks what the game needs from Vulkan (Vulkan 1.2 with buffer device addresses): it now "
+        "uses {}. If you update the driver, Vulkan can be chosen again in Options > System > Graphics API.",
+        "O driver da sua placa de vídeo não tem o que o jogo precisa do Vulkan (Vulkan 1.2 com endereços de buffer): agora usa "
+        "{}. Se você atualizar o driver, o Vulkan pode ser escolhido de novo em Opções > Sistema > API gráfica."}},
       {"La placa de video dejó de responder (se perdió el dispositivo de {}): el juego ya no puede dibujar.\n\nCerralo "
        "y volvé a abrirlo. Si vuelve a pasar, el próximo arranque prueba con {}. También ayuda actualizar el driver de "
        "la placa de video.\n\nEl detalle quedó en la carpeta logs.",
@@ -747,44 +592,14 @@
       {"Aviso de {}: {}", {"Notice from {}: {}", "Aviso de {}: {}"}},
 
       // --- King of the Hill (room.cpp, online_ui.cpp)
-      {"Rey de la colina (de 3 a 4 personas)", {"King of the Hill (3 to 4 people)", "Rei da colina (de 3 a 4 pessoas)"}},
-      {"Pelean dos y los demás miran la pelea en vivo. El que gana se queda; el que pierde va al final de la fila y "
-       "entra el siguiente. Cada uno desde su PC.",
-       {"Two fight and the others watch the fight live. The winner stays; the loser goes to the end of the line and the "
-        "next one comes in. Each from their own PC.",
-        "Dois lutam e os outros assistem à luta ao vivo. Quem ganha fica; quem perde vai para o fim da fila e entra o "
-        "próximo. Cada um do seu PC."}},
-      {"Rey de la colina: %d de 4 personas", {"King of the Hill: %d of 4 people", "Rei da colina: %d de 4 pessoas"}},
       {"pelea (jugador {})", {"fighting (player {})", "lutando (jogador {})"}},
-      {"en la fila ({}°)", {"in line (#{})", "na fila ({}º)"}},
       {" · rey, {} seguidas", {" · king, {} in a row", " · rei, {} seguidas"}},
-      {"Rey de la colina: el jugador 1 lleva los menús hasta VERSUS y el jugador 2 se suma con START. Los que esperan "
-       "miran la pelea en vivo. Cuando termina una pelea, el que perdió va al final de la fila y el siguiente entra en "
-       "su lugar: le toca el CONTINUAR? (REVANCHA, o ELEGIR OTRO para elegir su luchador). Los que están AFK miran sin "
-       "pelear: la fila los saltea.",
-       {"King of the Hill: player 1 takes the menus to VERSUS and player 2 joins with START. Those waiting watch the "
-        "fight live. When a fight ends, the loser goes to the end of the line and the next one takes their place: the "
-        "CONTINUE? is theirs (REMATCH, or SELECT A NEW FIGHTER to pick their own). Those who are AFK watch without "
-        "fighting: the line skips them.",
-        "Rei da colina: o jogador 1 leva os menus até VERSUS e o jogador 2 entra com START. Quem espera assiste à luta "
-        "ao vivo. Quando uma luta termina, quem perdeu vai para o fim da fila e o próximo entra no lugar dele: o "
-        "CONTINUAR? é dele (REVANCHE, ou ESCOLHER OUTRO para escolher seu lutador). Quem está AFK assiste sem lutar: a "
-        "fila pula essa pessoa."}},
       {"Mirás esta pelea: esperá tu turno en la fila.",
        {"You are watching this fight: wait for your turn in line.", "Você está assistindo a esta luta: espere sua vez na fila."}},
       {"Estás AFK: mirás sin pelear.", {"You are AFK: you watch without fighting.", "Você está AFK: assiste sem lutar."}},
-      {"Estoy AFK: miro sin pelear (para transmitir)",
-       {"I'm AFK: I watch without fighting (to stream)", "Estou AFK: assisto sem lutar (para transmitir)"}},
       {"La fila te saltea hasta que lo saques. Si estás peleando, dejás tu lugar cuando termina esa pelea.",
        {"The line skips you until you turn it off. If you are fighting, you leave your place when that fight ends.",
         "A fila pula você até você desmarcar. Se estiver lutando, você deixa seu lugar quando essa luta terminar."}},
-      {"Cuando estén todos listos, empezá: pelean el host y el primero que entró, y los demás esperan en la fila "
-       "mirando. El juego arranca de nuevo ya conectado.",
-       {"When everyone is ready, start: the host and the first one who came in fight, and the others wait in line "
-        "watching. The game starts again already connected.",
-        "Quando todos estiverem prontos, comece: lutam o host e o primeiro que entrou, e os outros esperam na fila "
-        "assistindo. O jogo começa de novo já conectado."}},
-      {"Rey de la colina · ", {"King of the Hill · ", "Rei da colina · "}},
       {"Esa sala de Rey de la colina ya está completa (o es de otra versión)",
        {"That King of the Hill room is full (or of another version)",
         "Essa sala de Rei da colina já está completa (ou é de outra versão)"}},
@@ -818,7 +633,6 @@
       {"Mandar los logs", {"Send the logs", "Enviar os logs"}},
       {"La v{} está lista: tocá Instalar ahora.", {"v{} is ready: tap Install now.", "A v{} está pronta: toque Instalar agora."}},
       {"No se pudo abrir el instalador de Android.", {"Android's installer could not be opened.", "Não foi possível abrir o instalador do Android."}},
-      {"Confirmá la instalación en la ventana de Android.", {"Confirm the installation in Android's window.", "Confirme a instalação na janela do Android."}},
       {"Confirmá la instalación en la ventana de Android. Si Android pide permiso para instalar apps de MK9 by Lauta, "
        "dalo, volvé y tocá Instalar ahora otra vez.",
        {"Confirm the installation in Android's window. If Android asks for permission to install apps from MK9 by "
@@ -830,7 +644,6 @@
       {"Botones en la pantalla", {"On-screen buttons", "Botões na tela"}},
       {"Siempre", {"Always", "Sempre"}},
       {"Nunca", {"Never", "Nunca"}},
-      {"Botones en la pantalla: {}", {"On-screen buttons: {}", "Botões na tela: {}"}},
       {"Automático: se esconden mientras usás un mando y vuelven al tocar la pantalla.",
        {"Automatic: they hide while you use a controller and come back when you touch the screen.",
         "Automático: somem enquanto você usa um controle e voltam ao tocar na tela."}},
@@ -838,32 +651,11 @@
       {"Opacidad", {"Opacity", "Opacidade"}},
       {"{}: {} %", {"{}: {} %", "{}: {} %"}},
       {"Vibrar al tocar un botón", {"Vibrate on a button press", "Vibrar ao tocar um botão"}},
-      {"Vibración: sí", {"Vibration: on", "Vibração: sim"}},
-      {"Vibración: no", {"Vibration: off", "Vibração: não"}},
       {"Nombres debajo de los botones", {"Names under the buttons", "Nomes embaixo dos botões"}},
-      {"Nombres: sí", {"Names: on", "Nomes: sim"}},
-      {"Nombres: no", {"Names: off", "Nomes: não"}},
       {"Mortal Kombat Komplete Edition para Android, con online con rollback y crossplay con PC.",
        {"Mortal Kombat Komplete Edition for Android, with rollback online and crossplay with PC.",
         "Mortal Kombat Komplete Edition para Android, com online com rollback e crossplay com PC."}},
-      {"Si algo falla, tocá Mandar los logs (o el ícono MK9 logs) y mandalos al Discord con el modelo del celular.",
-       {"If something fails, tap Send the logs (or the MK9 logs icon) and send them to the Discord with the phone's model.",
-        "Se algo falhar, toque Enviar os logs (ou o ícone MK9 logs) e mande-os no Discord com o modelo do celular."}},
-      {"Cuatro pasos antes de empezar a jugar: el idioma, tu nombre para el online, la calidad de los gráficos y una "
-       "prueba del mando. Todo se puede cambiar después: el botón de arriba a la izquierda abre las opciones y ONLINE "
-       "(F1) en el menú del juego, el online. Deslizá el dedo para ver más.",
-       {"Four steps before you start playing: the language, your online name, the graphics quality and a controller "
-        "test. Everything can be changed later: the button at the top left opens the options and ONLINE (F1) in the "
-        "game's menu, the online screens. Swipe to see more.",
-        "Quatro passos antes de começar a jogar: o idioma, seu nome para o online, a qualidade dos gráficos e um teste "
-        "do controle. Tudo pode ser mudado depois: o botão no canto superior esquerdo abre as opções e ONLINE (F1) no "
-        "menu do jogo, o online. Deslize o dedo para ver mais."}},
       {"Tu celular: %s.", {"Your phone: %s.", "Seu celular: %s."}},
-      {"Botón de arriba a la izquierda", {"Top left button", "Botão no canto superior esquerdo"}},
-      {"Las opciones: gráficos, controles táctiles, pantalla e idioma",
-       {"Options: graphics, touch controls, display and language", "Opções: gráficos, controles de toque, tela e idioma"}},
-      {"ONLINE (F1) en el menú", {"ONLINE (F1) in the menu", "ONLINE (F1) no menu"}},
-      {"Botón de arriba a la derecha", {"Top right button", "Botão no canto superior direito"}},
       {"La pausa", {"Pause", "A pausa"}},
       {"Deslizar el dedo", {"Swipe", "Deslizar o dedo"}},
       {"Ver más en una ventana", {"See more of a window", "Ver mais de uma janela"}},
@@ -881,8 +673,9 @@
       {"Mover los botones", {"Move the buttons", "Mover os botões"}},
       {"Arrastrá cada botón a donde te quede cómodo.",
        {"Drag each button to where it suits you.", "Arraste cada botão para onde ficar confortável."}},
-      {"Tamaño de este botón", {"This button's size", "Tamanho deste botão"}},
       {"Tocá un botón para cambiar su tamaño.",
        {"Touch a button to change its size.", "Toque um botão para mudar o tamanho dele."}},
       {"Restablecer", {"Reset", "Restaurar"}},
-      {"Listo", {"Done", "Pronto"}},
+      {"Palanca", {"Stick", "Alavanca"}},
+      {"Pausa", {"Pause", "Pausa"}},
+      {"Menú", {"Menu", "Menu"}},
