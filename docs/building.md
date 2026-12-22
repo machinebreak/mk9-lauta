@@ -155,6 +155,65 @@ What the Linux build does in its own way (the Windows code is unchanged; each pl
 The older notes of the inherited Linux test path: `tools/linux/boot_test.sh` runs the game on Xvfb (muted, for a fixed
 time, snapshots), `tools/linux/compare_hashes.py` compares two runs' state hashes.
 
+## macOS (Apple silicon)
+
+A native arm64 build (2026-12): the same game code and the Linux build's POSIX paths (`#if defined(__APPLE__)` beside
+them), Vulkan through MoltenVK 1.4.1 (built with the SDK), SDL3 for the window, input and audio. Tested on an M5 Mac
+with macOS 27, Apple clang 21, CMake and Ninja from Homebrew. Notes, measurements and what is still open:
+`docs/macos-port-plan.md`.
+
+```bash
+python3 tools/fetch_thirdparty.py         # the SDK's third-party sources, as on Windows
+python3 tools/fetch_dxc.py                # DXC for macOS (renderbag/dxc-bin, pinned and hash-checked)
+python3 -m venv out/pyenv && out/pyenv/bin/pip install xxhash
+python3 tools/extract_iso.py <your iso> -o assets/game_root
+
+# the code generator (and the SDK's runtime, MoltenVK and the Vulkan loader)
+cmake -S sdk -B out/mac-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_C_FLAGS=-mcpu=apple-m1 -DCMAKE_CXX_FLAGS=-mcpu=apple-m1 \
+  -DREXGLUE_VERSION_OVERRIDE=1.0.4 -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF
+cmake --build out/mac-host
+REXGLUE_DUMP_IMAGE=$PWD/out/default_image.bin REXGLUE=$PWD/sdk/out/mac-arm64/rexglue tools/codegen.sh
+git checkout app/mk9_manifest.toml        # the generator writes its own version into it
+
+# glslangValidator, for the native renderer's own shaders
+cmake -S sdk/thirdparty/glslang -B out/glslang-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=OFF \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build out/glslang-mac --target glslang-standalone
+
+# the executable's shaders (the game files' are added by the runs, below)
+out/pyenv/bin/python tools/sa2_dump_shaders.py --image out/default_image.bin --assets assets/game_root \
+  --out out/renut_shader_dump
+
+# the game (out/mac; the first build takes 30-60 minutes)
+cmake -S app --preset mac-pc -DPython3_EXECUTABLE=$PWD/out/pyenv/bin/python \
+  -DRENUT_ASSETS_DIR=$PWD/assets/game_root -DRENUT_SHADER_DUMP_DIR=$PWD/out/renut_shader_dump
+cmake --build out/mac
+```
+
+Run it from `out/mac` with the Vulkan loader beside it:
+`DYLD_LIBRARY_PATH=$PWD/vulkan/lib ./mk9 --audio_output=stereo` (stereo for a MacBook's speakers, which SDL reports
+as 6 channels). Shaders the build lacks are captured while playing (`out/mac/shader_capture`) and compiled in by the
+next build, as on the other platforms.
+
+What the macOS build does in its own way (the Windows and Linux code is unchanged):
+
+- **MoltenVK**: the renderer points the Vulkan loader at the MoltenVK manifest the build stages
+  (`vulkan/share/vulkan/icd.d`), and the first start's GPU probe asks for portability drivers, so it finds the GPU.
+  Two MoltenVK 1.4.1 bugs are worked around in the app: `vkCmdClearAttachments` overwrites descriptor set 0's Metal
+  buffer without marking it (plume binds set 0 again after a clear), and a remade swapchain can leave the
+  CAMetalLayer at 1x1 (the renderer sets its size back and checks it before and after acquiring). A hidden window
+  (another Space, a locked screen) gets no presents until it shows again.
+- **Timers**: macOS lets plain sleeps fire late (timer coalescing), so the SDK's `rex::thread::Sleep` waits on a kqueue
+  timer with `NOTE_CRITICAL`; the frame pacer and the audio pump use it. Without it a slower Mac misses refreshes.
+- **Audio**: `audio_sdl_pump` is on by default (Core Audio asks for large buffers, which handed the game its audio
+  frames in bursts and garbled the music), and its queue grows by a frame when the device runs dry, up to 12.
+- **Guest memory**: macOS arm64 keeps the guest's 0x1000 offset above 0xE0000000, as Windows does, so host code
+  reading guest memory there goes through `rex::memory::GuestPtr` / `TranslateVirtual`.
+- **Online**: libjuice and miniz as on Linux, the system's libcurl (`/usr/lib/libcurl.4.dylib`). Two copies on one Mac
+  play a fight with rollback and no desync (`tools/online/pair_test_mac.sh`); a match against a Windows or Linux PC
+  has not been tested yet.
+
 ## Switch
 
 Built on Linux in devkitPro's Docker image, with the repository mounted at the same path. The Switch NRO draws with
