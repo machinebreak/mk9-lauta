@@ -327,6 +327,19 @@ namespace plume {
         const VulkanFramebuffer *targetFramebuffer = nullptr;
         const VulkanPipelineLayout *activeComputePipelineLayout = nullptr;
         const VulkanPipelineLayout *activeGraphicsPipelineLayout = nullptr;
+#if defined(__APPLE__)
+        // mk9-lauta (2026-12-21, MoltenVK 1.4.1): vkCmdClearAttachments draws with setVertexBytes/setFragmentBytes at
+        // Metal buffer 0, where descriptor set 0's argument buffer is, and does not mark set 0 for binding again: the
+        // draws after an in-pass clear read the clear colors as set 0 (garbage texture handles: GPU page faults and
+        // hangs; Metal's validation layer: "has space for 160 bytes, but argument has a length(65536)"). Set 0's last
+        // graphics bind is kept here and made again after each clear (rebindAfterClear).
+        VkPipelineLayout graphicsSet0Layout = VK_NULL_HANDLE;
+        VkDescriptorSet graphicsSet0 = VK_NULL_HANDLE;
+        uint32_t graphicsSet0Offsets[4] = {};
+        uint32_t graphicsSet0OffsetCount = 0;
+        void noteGraphicsSet0(VkPipelineLayout layout, VkDescriptorSet set, const uint32_t *offsets, uint32_t count);
+        void rebindAfterClear();
+#endif
         const VulkanPipelineLayout *activeRaytracingPipelineLayout = nullptr;
         VkRenderPass activeRenderPass = VK_NULL_HANDLE;
 

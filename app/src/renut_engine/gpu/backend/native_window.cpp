@@ -15,6 +15,13 @@
 
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
+#elif defined(__APPLE__)
+
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <SDL3/SDL_metal.h>
+#include <SDL3/SDL_properties.h>
+#include <SDL3/SDL_video.h>
 #else
 #include <cstdlib>
 
@@ -164,6 +171,86 @@ bool GetRenderWindowPixelSize(uint32_t &width, uint32_t &height) {
   width = uint32_t(w);
   height = uint32_t(h);
   return true;
+}
+
+#elif defined(__APPLE__)
+
+namespace {
+
+// The app owns one window.
+SDL_Window *FindGameSdlWindow() {
+  int count = 0;
+  SDL_Window **windows = SDL_GetWindows(&count);
+  SDL_Window *sdl_window = (windows && count > 0) ? windows[0] : nullptr;
+  SDL_free(windows);
+  return sdl_window;
+}
+
+} // namespace
+
+// macOS: plume's Vulkan surface (MoltenVK's VK_EXT_metal_surface) is made on a CAMetalLayer: SDL's Metal view of the
+// game window gives it; the NSWindow is for the swapchain's size.
+bool GetNativeRenderWindow(plume::RenderWindow &out) {
+  SDL_Window *sdl_window = FindGameSdlWindow();
+  if (!sdl_window) {
+    RGPU_ERROR("No SDL window for the Vulkan surface");
+    return false;
+  }
+  static SDL_MetalView view = nullptr;
+  if (!view)
+    view = SDL_Metal_CreateView(sdl_window);
+  out.window = SDL_GetPointerProperty(SDL_GetWindowProperties(sdl_window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+                                      nullptr);
+  out.view = view ? SDL_Metal_GetLayer(view) : nullptr;
+  if (!out.window || !out.view) {
+    RGPU_ERROR("SDL window has no Cocoa window or Metal layer ({})", SDL_GetError());
+    return false;
+  }
+  return true;
+}
+
+bool GetRenderWindowPixelSize(uint32_t &width, uint32_t &height) {
+  SDL_Window *sdl_window = FindGameSdlWindow();
+  int w = 0, h = 0;
+  if (!sdl_window || !SDL_GetWindowSizeInPixels(sdl_window, &w, &h))
+    return false;
+  width = uint32_t(w);
+  height = uint32_t(h);
+  return true;
+}
+
+bool RenderLayerDrawableSize(uint32_t &width, uint32_t &height) {
+  plume::RenderWindow window;
+  if (!GetNativeRenderWindow(window) || !window.view)
+    return false;
+  // -[CAMetalLayer drawableSize]: a CGSize, returned in registers on arm64 (no objc_msgSend_stret there).
+  struct Size {
+    double width, height;
+  };
+  static SEL selector = sel_registerName("drawableSize");
+  const Size size = reinterpret_cast<Size (*)(void *, SEL)>(objc_msgSend)(window.view, selector);
+  width = uint32_t(size.width);
+  height = uint32_t(size.height);
+  return true;
+}
+
+bool SetRenderLayerDrawableSize(uint32_t width, uint32_t height) {
+  plume::RenderWindow window;
+  if (!GetNativeRenderWindow(window) || !window.view || !width || !height)
+    return false;
+  struct Size {
+    double width, height;
+  };
+  static SEL selector = sel_registerName("setDrawableSize:");
+  reinterpret_cast<void (*)(void *, SEL, Size)>(objc_msgSend)(window.view, selector, Size{double(width), double(height)});
+  return true;
+}
+
+bool RenderWindowHidden() {
+  SDL_Window *sdl_window = FindGameSdlWindow();
+  if (!sdl_window)
+    return false;
+  return (SDL_GetWindowFlags(sdl_window) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0;
 }
 
 #else
