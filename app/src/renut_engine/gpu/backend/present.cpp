@@ -122,8 +122,14 @@ bool FollowAndroidWindow(VideoState &s) {
 }
 #endif
 
-// The most of the game's frame trimmed off either axis to fill the output.
-constexpr float kMaxTrim = 0.15f;
+// The most of the game's frame trimmed off each axis to fill the output.
+// mk9-lauta (2026-12-22): it was 15 % off either one. MK9 uses its frame's whole height (the clock starts 3 % down, the
+// life bars 5 %, and the super meters end 4 % from the bottom), so a phone or an ultrawide monitor showed half of the life
+// bars: a wider output has bars at its sides now, and the whole picture. Across, the edges are the console's margin for
+// televisions: what a 16:10 screen needs to be filled (5 % off each side) still goes.
+constexpr float kMaxTrimAcross = 0.10f;
+// A shape that is 16:9 but for a pixel or two (1366x768) is filled: no hair of a bar at its sides.
+constexpr float kHair = 0.01f;
 
 struct FrameFit {
   plume::RenderViewport viewport;
@@ -132,8 +138,8 @@ struct FrameFit {
 
 // The frame fills the output (a window that is not the frame's shape, say a
 // maximized one) without bars: it covers it, keeping its proportions, and the
-// part that overflows is trimmed evenly from both edges. Past kMaxTrim, the
-// rest is fitted with bars.
+// part that overflows is trimmed evenly from both edges. Past the most of
+// each axis, the rest is fitted with bars.
 FrameFit FitFrame(uint32_t out_w, uint32_t out_h, uint32_t src_w, uint32_t src_h) {
   FrameFit fit;
   fit.viewport = plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h));
@@ -142,10 +148,11 @@ FrameFit FitFrame(uint32_t out_w, uint32_t out_h, uint32_t src_w, uint32_t src_h
   const float out_aspect = float(out_w) / float(out_h);
   float src_aspect = float(src_w) / float(src_h);
   if (src_aspect > out_aspect) {
-    fit.visible[0] = std::max(out_aspect / src_aspect, 1.0f - kMaxTrim);
+    fit.visible[0] = std::max(out_aspect / src_aspect, 1.0f - kMaxTrimAcross);
     src_aspect *= fit.visible[0];
   } else {
-    fit.visible[1] = std::max(src_aspect / out_aspect, 1.0f - kMaxTrim);
+    const float share = src_aspect / out_aspect;
+    fit.visible[1] = share >= 1.0f - kHair ? share : 1.0f;
     src_aspect /= fit.visible[1];
   }
   float w = float(out_w), h = float(out_h);
