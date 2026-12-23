@@ -20,6 +20,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "mk9_frame_hint.h"
 #include "mk9_platform.h"
 #include "sa2_capture.h"
 #include "renut_engine/gpu/sa2_renut_pacing.h"
@@ -130,11 +131,12 @@ void CountForDisplay() {
       game_min = std::min(game_min, game_rate);
       shown_min = std::min(shown_min, shown_rate);
       if (++counted >= 60) {
+        const std::string work = mk9::frame_hint::TakeSummary();
         const std::string line = fmt::format(
             "[perf] minute {}: game {:.1f} fps (slowest second {:.0f}), picture {:.1f} fps (slowest {:.0f}), {:.0f} % "
-            "of the frames drawn",
+            "of the frames drawn{}{}",
             ++minute, game_sum / elapsed, game_min, shown_sum / elapsed, shown_min,
-            game_sum ? 100.0 * shown_sum / game_sum : 0.0);
+            game_sum ? 100.0 * shown_sum / game_sum : 0.0, work.empty() ? "" : "; ", work);
         // the heat from Java takes a few milliseconds: not on this thread
         std::thread([line] {
           const std::string heat = mk9::platform::ThermalState();
@@ -167,6 +169,7 @@ REX_HOOK_RAW(sub_82BF6D58) {
     g_sa2_game_frames.fetch_add(1, std::memory_order_relaxed);
   }
   g_mk9_game_frames.fetch_add(1, std::memory_order_relaxed);
+  if (!sa2::renut::FrameHidden()) mk9::frame_hint::Frame();
   CountForDisplay();
   if (REXCVAR_GET(mk9_fps_log)) Report();
 }

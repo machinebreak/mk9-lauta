@@ -54,6 +54,7 @@ set(MK9_SOURCES
     # Presented frames per second in the log (hook on the game's Direct3D swap, sub_82BF6D58).
     src/mk9_frame_counter.cpp
     src/mk9_frame_budget.cpp
+    src/mk9_frame_hint.cpp
     # The job system: a parent job waiting for its children keeps popping them (jobs.toml; the Krypt hang).
     src/mk9_jobs.cpp
     # mk9-lauta: Kratos from the community's Xbox 360 port, when the player installed it (kratos.toml).

@@ -15,6 +15,7 @@
 #include <rex/input/read_hook.h>  // sa2-nx (2026-10-20): late input on SA2's reads
 #include <vector>
 
+#include "mk9_frame_hint.h"
 #include "renut_engine/perf/frame_stats.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/log.h"
@@ -587,6 +588,7 @@ uint64_t QueueFrame(std::function<void()> work) {
         std::chrono::duration<double, std::milli>(g_busy + so_far - g_waited).count();
     g_busy = -so_far;
     g_waited = {};
+    mk9::frame_hint::ThisThread(mk9::frame_hint::Stage::kRender);  // mk9-lauta (2026-12-23)
     frame_stats::OnRenderThreadFrame(busy_ms);
     bool wake;
     {

@@ -83,6 +83,7 @@
 #include "online/snapshot.h"
 #include "online/virtual_time.h"
 #include "mk9_frame_budget.h"
+#include "mk9_frame_hint.h"
 #include "mk9_overlay_input.h"
 #include "mk9_updater.h"
 
@@ -727,6 +728,7 @@ void StageStarts(uint8_t* base) {
 extern "C" REX_FUNC(__imp__sub_829D5230);
 REX_HOOK_RAW(sub_829D5230) {
   const auto boundary_start = std::chrono::steady_clock::now();
+  mk9::frame_hint::ThisThread(mk9::frame_hint::Stage::kGame);
   mk9::virtual_time::BoundaryStart(base);  // the frame before's logic is over (its clock reads, virtual_time.h)
   mk9::fight_state::DumpFighters(base);    // tests: the fighters' state after it (mk9_fighter_dump)
   if (!mk9::netplay::SessionGame()) mk9::fight_state::Watch(base);  // Practice's panels hide while it is paused
