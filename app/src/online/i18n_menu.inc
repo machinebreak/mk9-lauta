@@ -187,6 +187,18 @@
       {"Bajando la {}", {"Downloading {}", "Baixando a {}"}},
       {"Versión {} lista", {"Version {} ready", "Versão {} pronta"}},
       {"Entendido", {"Got it", "Entendi"}},
+      {"El juego se cerró solo", {"The game closed by itself", "O jogo fechou sozinho"}},
+      {"Fue la última vez que jugaste. Si mandás los logs al Discord con el modelo del celular, se puede ver qué pasó.",
+       {"It was the last time you played. Send the logs to the Discord with your phone's model and we can see what "
+        "happened.",
+        "Foi na última vez que você jogou. Se enviar os logs para o Discord com o modelo do celular, dá para ver o que "
+        "aconteceu."}},
+      {"La última vez al celular le faltó memoria y Android cerró el juego. Cerrá las otras aplicaciones antes de "
+       "jugar; un preset más bajo en Opciones también usa menos.",
+       {"The last time the phone ran out of memory and Android closed the game. Close your other apps before you play; "
+        "a lower preset in Options uses less too.",
+        "Na última vez faltou memória no celular e o Android fechou o jogo. Feche os outros aplicativos antes de "
+        "jogar; um preset mais baixo em Opções também usa menos."}},
 
       // --- the first start's steps
       {"¡Bienvenido!", {"Welcome!", "Boas-vindas!"}},

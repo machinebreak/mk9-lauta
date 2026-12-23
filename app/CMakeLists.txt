@@ -16,7 +16,7 @@ set(MK9_VERSION "${PROJECT_VERSION}")
 set(MK9_LAUTA_VERSION "1.4.8")
 # mk9-lauta (2026-12-15): the Android build of that version: 1 to 98 its betas (vX.Y.Z-android.N on GitHub), 99 its
 # release (vX.Y.Z). The APK's versionCode is the version's number times 100 plus it (app/android/app/build.gradle).
-set(MK9_ANDROID_BUILD "3")
+set(MK9_ANDROID_BUILD "4")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -103,6 +103,8 @@ set(MK9_SOURCES
     # mk9-lauta (2026-12-15): the on-screen touch controls (Android; a PC with mk9_touch_controls = on)
     src/mk9_touch.cpp
     src/mk9_gpu_driver_android.cpp
+    # mk9-lauta (2026-12-22): how the game ended the last time, as Android tells it (mk9_last_exit.h)
+    src/mk9_last_exit.cpp
     src/mk9_input_display.cpp
     # mk9-lauta (2026-11-17): frame data in Practice: each attack's startup and advantage (mk9_frame_data.h).
     src/mk9_frame_data.cpp

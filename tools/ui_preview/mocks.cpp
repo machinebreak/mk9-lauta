@@ -25,6 +25,7 @@
 #include "mk9_overlay_input.h"
 #include "mk9_plugins.h"
 #include "mk9_practice_record.h"
+#include "mk9_last_exit.h"
 #include "mk9_renderer_start.h"
 #include "mk9_vita_costumes.h"
 #include "online/avatars.h"
@@ -479,6 +480,10 @@ Info Detect(bool) {
 namespace renderer_start {
 std::string SwappedText() { return g_world.swapped; }
 }  // namespace renderer_start
+
+namespace last_exit {
+std::string Text() { return g_world.closed; }
+}  // namespace last_exit
 
 namespace kratos {
 bool Installed() { return true; }

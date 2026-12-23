@@ -12,7 +12,9 @@
 #include "imgui.h"
 
 #include "first_run_ui.h"
+#include "mk9_last_exit.h"
 #include "mk9_overlay_input.h"
+#include "mk9_platform.h"
 #include "mk9_renderer_start.h"
 #include "mk9_touch.h"
 #include "mk9_updater.h"
@@ -72,6 +74,7 @@ class Notices : public renut::gpu::overlay::Dialog {
     ImGui::GetStyle().FontScaleMain = Units();
     DrawUpdate();
     DrawSwapped(dt);
+    DrawClosed();
   }
 
  private:
@@ -171,8 +174,27 @@ class Notices : public renut::gpu::overlay::Dialog {
     EndNotice();
   }
 
+  // The game closed by itself the last time (a phone's: mk9_last_exit.h), with its logs one tap away: until closed.
+  void DrawClosed() {
+    if (closed_done_) return;
+    const std::string text = last_exit::Text();
+    if (text.empty()) return;
+    const float size = U(16.0f), width = NoticeWidth(), h = Paragraph(nullptr, Face::kRegular, size, ImVec2(), width, 0, text);
+    const float row = std::round(U(36.0f));
+    if (!BeginNotice("##closed", T("El juego se cerró solo"), nullptr, h + U(10.0f) + row, shown_)) return;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    Paragraph(ImGui::GetWindowDrawList(), Face::kRegular, size, at, width, color::kText, text);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + h + U(10.0f)));
+    const int pressed = Buttons({{"##send", T("Mandar los logs"), ButtonKind::kPrimary}, {"##ok", T("Entendido"), ButtonKind::kQuiet}});
+#if defined(__ANDROID__)
+    if (pressed == 0) platform::ShareLogs();
+#endif
+    closed_done_ = pressed >= 0;
+    EndNotice();
+  }
+
   bool attempted_ = false;  // the download was asked for here: its failure is said here too
-  bool swapped_done_ = false;
+  bool swapped_done_ = false, closed_done_ = false;
   float swapped_s_ = 0.0f, shown_ = 0.0f;
 };
 

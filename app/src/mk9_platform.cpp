@@ -236,6 +236,8 @@ std::string ThermalState() { return ActivityText("thermalState"); }
 
 std::string NetworkType() { return ActivityText("networkType"); }
 
+std::string LastExits() { return ActivityText("lastExits"); }
+
 bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
 
 bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {

@@ -306,6 +306,11 @@ const Shown menu_swapped("menu_swapped", [] {
   preview::g_world.updater.installable = false;
   preview::g_world.swapped = "El juego no pudo arrancar con Vulkan en esta PC: volvio a DirectX 12, que si anda. Si queres probar de nuevo, esta en F2 > Sistema > API grafica.";
 });
+const Shown menu_closed("menu_closed", [] {
+  Menu();
+  preview::g_world.touch = true;
+  preview::g_world.closed = mk9::i18n::T("Fue la última vez que jugaste. Si mandás los logs al Discord con el modelo del celular, se puede ver qué pasó.");
+});
 const Shown menu_searching("menu_searching", [] { Menu(); preview::g_world.room.phase = mk9::room::Phase::kSearching; });
 const Shown menu_touch("menu_touch", [] { Menu(); preview::g_world.touch = true; });
 const Shown menu_touch_update("menu_touch_update", [] {

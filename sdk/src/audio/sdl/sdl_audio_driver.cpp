@@ -382,8 +382,15 @@ bool SDLAudioDriver::OpenDevice() {
   SDL_AudioSpec obtained_spec = {};
   desired_spec.freq = frame_frequency_;
   desired_spec.format = SDL_AUDIO_F32LE;
-  desired_spec.channels = frame_channels_;
-  sdl_device_channels_ = frame_channels_;
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-22): a phone plays two channels, and takes the game's six all the same: what is left of them is
+  // up to its mixer (no voices, or no sound). Two from the start, the center's voices in both.
+  const bool two = true;
+#else
+  const bool two = false;
+#endif
+  desired_spec.channels = two ? 2 : frame_channels_;
+  sdl_device_channels_ = uint8_t(desired_spec.channels);
   sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired_spec,
                                           SDLCallback, this);
   if (!sdl_stream_) {
@@ -403,7 +410,7 @@ bool SDLAudioDriver::OpenDevice() {
   // A 1-channel device gets the stereo fold too, then SDL collapses to mono.
   // Handing it a 6ch stream instead would use SDL's own downmix.
   const bool stereo = REXCVAR_GET(audio_output) == "stereo";
-  if (obtained_spec.channels <= 2 || stereo) {
+  if (!two && (obtained_spec.channels <= 2 || stereo)) {
     SDL_DestroyAudioStream(sdl_stream_);
     sdl_stream_ = nullptr;
     desired_spec.channels = 2;

@@ -63,6 +63,9 @@ std::string ThermalState();
 // mk9-lauta (2026-12-16): Android's network now ("wifi", "mobile", "ethernet", "vpn", "other", "none"); empty
 // elsewhere. A call into Java: not for the game thread.
 std::string NetworkType();
+// mk9-lauta (2026-12-22): how the game's processes ended since the last start that asked, for mk9_last_exit.h: a line
+// each, the newest first. A call into Java that reads files: not for the game thread.
+std::string LastExits();
 bool OpenUrl(const std::string& url);
 #endif
 

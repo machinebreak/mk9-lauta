@@ -33,6 +33,7 @@ struct World {
   int mode = 0;           // fight_state::Mode: 2 Practice
   mk9::fight_state::FighterFrame fighters[2];  // what the game's frame has of them
   std::string swapped;    // renderer_start: the graphics API swapped at this start
+  std::string closed;     // last_exit: the game closed by itself the last time
   mk9::kratos::Fetch fetch;
 };
 extern World g_world;

@@ -86,6 +86,7 @@ public class MK9Activity extends SDLActivity {
         restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         restart.putExtra(RestartActivity.EXTRA_NEXT, next);
         restart.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
+        LastExit.restarting(this);
         try {
             startActivity(restart);
             Log.i(TAG, "the game starts again (" + args.length + " arguments)");
@@ -198,6 +199,11 @@ public class MK9Activity extends SDLActivity {
             Log.w(TAG, "no network type", e);
             return "";
         }
+    }
+
+    /** mk9-lauta (2026-12-22): how the game ended since the last start that asked (LastExit): a thread of the game's own. */
+    public String lastExits() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? LastExit.read(this) : "";
     }
 
     /** A page in the browser (the project's, the issues). */
