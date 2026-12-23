@@ -69,6 +69,7 @@ class Notices : public renut::gpu::overlay::Dialog {
   void Draw() override {
     ApplyStyle();
     const float dt = std::min(ImGui::GetIO().DeltaTime, 0.05f);
+    DrawPreparing(dt);
     shown_ = std::clamp(shown_ + (Quiet() ? dt / 0.25f : -dt / 0.12f), 0.0f, 1.0f);
     if (shown_ <= 0.0f) return;
     ImGui::GetStyle().FontScaleMain = Units();
@@ -78,6 +79,30 @@ class Notices : public renut::gpu::overlay::Dialog {
   }
 
  private:
+  // mk9-lauta (2026-12-23): a fight's start that waits for its graphics (netplay::PreparingFight): seconds with the
+  // picture still, a phone's first time at each stage. Said once it is long enough to notice.
+  void DrawPreparing(float dt) {
+    const netplay::Preparing now = netplay::PreparingFight();
+    if (now.total) preparing_ = now;
+    const bool on = now.total && now.seconds > 0.7f;
+    preparing_shown_ = std::clamp(preparing_shown_ + (on ? dt / 0.2f : -dt / 0.15f), 0.0f, 1.0f);
+    if (preparing_shown_ <= 0.0f) return;
+    ImGui::GetStyle().FontScaleMain = Units();
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    const float size = U(17.0f), height = std::round(U(32.0f)), bar = std::max(2.0f, std::round(U(4.0f)));
+    const ImVec2 at = InFrame(0.5f, 0.93f);
+    const std::string text = T("Preparando los gráficos (la primera vez en cada escenario)");
+    const float half = std::round(TextWidth(Face::kStrong, size, text) * 0.5f), top = std::round(at.y - height - bar);
+    DrawLine(list, at.x, top, height, {TextBit(text, Fade(color::kText, preparing_shown_), size, height)}, false, preparing_shown_);
+    // the fight starts when they are all made or when it has waited enough, whichever comes first: so does the bar end
+    const float made = 1.0f - float(std::min(preparing_.left, preparing_.total)) / float(preparing_.total);
+    const float waited = preparing_.limit > 0.0f ? preparing_.seconds / preparing_.limit : 0.0f;
+    const float done = std::min(std::max(made, waited), 1.0f);
+    const ImVec2 a(std::round(at.x - half), top + height), b(std::round(at.x + half), top + height + bar);
+    list->AddRectFilled(a, b, Fade(IM_COL32(48, 24, 18, 230), preparing_shown_));
+    list->AddRectFilled(a, ImVec2(std::round(a.x + (b.x - a.x) * done), b.y), Fade(color::kGold, preparing_shown_));
+  }
+
   void DrawUpdate() {
     using updater::Phase;
     const updater::Status s = updater::GetStatus();
@@ -196,6 +221,8 @@ class Notices : public renut::gpu::overlay::Dialog {
   bool attempted_ = false;  // the download was asked for here: its failure is said here too
   bool swapped_done_ = false, closed_done_ = false;
   float swapped_s_ = 0.0f, shown_ = 0.0f;
+  netplay::Preparing preparing_;  // the last one with something to say
+  float preparing_shown_ = 0.0f;
 };
 
 }  // namespace

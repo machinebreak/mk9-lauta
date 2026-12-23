@@ -2142,6 +2142,7 @@ namespace plume {
     }
 
     VulkanGraphicsPipeline::~VulkanGraphicsPipeline() {
+        std::unique_lock<std::mutex> serial = LockSerialPipelines();  // mk9-lauta (2026-12-23): nor destroyed meanwhile
         if (vk != VK_NULL_HANDLE) {
             vkDestroyPipeline(device->vk, vk, nullptr);
         }
@@ -5375,6 +5376,7 @@ namespace plume {
 #   endif
 
         size_t dataSize = 0;
+        std::unique_lock<std::mutex> serial = LockSerialPipelines();  // mk9-lauta (2026-12-23): nor read while one is made
         if ((vkGetPipelineCacheData(vk, pipelineCache, &dataSize, nullptr) != VK_SUCCESS) || (dataSize == 0)) {
             return false;
         }
@@ -5399,6 +5401,7 @@ namespace plume {
             return false;
         }
         VkResult res = vkGetPipelineCacheData(vk, pipelineCache, &dataSize, data.get());
+        serial = {};
         if ((res != VK_SUCCESS) && (res != VK_INCOMPLETE)) {
             return false;
         }

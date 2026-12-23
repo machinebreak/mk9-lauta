@@ -359,6 +359,7 @@ bool SessionGame() { return g_world.room.in_session; }
 bool CanWatchProtocol(int) { return true; }
 int GameState() { return g_world.game_state; }
 bool Active() { return g_world.session.active; }
+Preparing PreparingFight() { return g_world.preparing; }
 int LocalPlayer() { return -1; }
 }  // namespace netplay
 

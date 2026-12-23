@@ -3503,6 +3503,16 @@ int LocalPlayer() {
 
 bool WaitingForPeer() { return g_waiting_since_us.load(std::memory_order_relaxed) != 0; }
 
+std::atomic<uint64_t> g_preparing_since_us{0};
+std::atomic<uint32_t> g_preparing_total{0}, g_preparing_left{0}, g_preparing_limit_s{0};
+
+Preparing PreparingFight() {
+  const uint64_t since = g_preparing_since_us.load(std::memory_order_acquire);
+  if (!since) return {};
+  return {g_preparing_total.load(std::memory_order_relaxed), g_preparing_left.load(std::memory_order_relaxed),
+          float(double(NowUs() - since) * 1e-6), float(g_preparing_limit_s.load(std::memory_order_relaxed))};
+}
+
 bool Active() {
   if (!g.configured) Configure();
   // a host waits for its guests; a room's guest waits for the paths too; a spectator has no path. (mk9-lauta,
@@ -3527,7 +3537,15 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
         const int capped = SessionGame() ? std::min(limit_s, 8) : limit_s;
         const auto t0 = std::chrono::steady_clock::now();
         size_t at_start = 0;
-        const size_t left = ::renut::gpu::WaitPrebuildIdle(uint32_t(capped) * 1000u, &at_start);
+        ::renut::gpu::WaitPrebuildIdle(0, &at_start);
+        g_preparing_total.store(uint32_t(at_start), std::memory_order_relaxed);
+        g_preparing_left.store(uint32_t(at_start), std::memory_order_relaxed);
+        g_preparing_limit_s.store(uint32_t(capped), std::memory_order_relaxed);
+        g_preparing_since_us.store(at_start ? NowUs() : 0, std::memory_order_release);
+        const size_t left = ::renut::gpu::WaitPrebuildIdle(uint32_t(capped) * 1000u, nullptr, [](size_t now) {
+          g_preparing_left.store(uint32_t(now), std::memory_order_relaxed);
+        });
+        g_preparing_since_us.store(0, std::memory_order_release);
         if (at_start) {
           REXLOG_INFO("[pipeline] the fight's start waited {} ms for {} listed pipelines ({} left; "
                       "mk9_prebuild_wait_s {})",

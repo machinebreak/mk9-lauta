@@ -63,6 +63,20 @@ foreach ($a in $Abi) {
     "{0}: {1}" -f $a, ((Get-ChildItem $dst | ForEach-Object { '{0} ({1:n1} MB)' -f $_.Name, ($_.Length / 1MB) }) -join ', ')
 }
 
+# mk9-lauta (2026-12-23): the APK's assets: the list of pipelines the renderer makes ahead, while a fight loads
+# (render/pipeline.cpp): the one tools/android/pipeline_list.py cuts out of the PC's, or the PC's whole (a phone then
+# makes some 1,200 for a fight that asks for 100). 5 MB, 110 KB once compressed.
+$assets = Join-Path $root 'app\android\app\build\mk9Assets'
+New-Item -ItemType Directory -Force $assets | Out-Null
+$list = Join-Path $root 'out\pc\pipeline_list.bin'
+$cut = Join-Path $root 'out\pc\pipeline_list_phone.bin'
+if (Test-Path $cut) { Copy-Item $cut (Join-Path $assets 'pipeline_list.bin') } elseif (Test-Path $list) {
+    Copy-Item $list $assets
+    Write-Warning 'no pipeline_list_phone.bin in out\pc (tools\android\pipeline_list.py): the APK takes the whole list of the PC'
+} elseif (-not (Test-Path (Join-Path $assets 'pipeline_list.bin'))) {
+    Write-Warning 'no pipeline_list.bin in out\pc: on a phone the first fights will build their pipelines as they go (stutter)'
+}
+
 Set-Location (Join-Path $root 'app\android')
 $task = if ($Release) { 'assembleRelease' } else { 'assembleDebug' }
 & .\gradlew.bat $task "-Pmk9.abis=$($Abi -join ',')" --no-daemon --console=plain

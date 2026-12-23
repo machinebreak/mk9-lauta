@@ -74,6 +74,8 @@ struct ScreenRect {
   bool operator==(const ScreenRect&) const = default;
 };
 const std::vector<ScreenRect>& Cutouts();
+// mk9-lauta (2026-12-23): a file the APK carries (its assets, tools/android/build_apk.ps1); empty: none of that name.
+std::vector<char> PackagedFile(const char* name);
 #endif
 
 // mk9-lauta (2026-11-17, issue #12): portable mode. With a portable.txt next to the executable (and no --user_data_root

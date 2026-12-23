@@ -54,6 +54,7 @@ android {
             // SDL3's Java side (SDLActivity and friends), from the SDK's copy of SDL: it must match the native SDL.
             java.srcDirs += [new File(repoRoot, 'sdk/thirdparty/sdl3/android-project/app/src/main/java')]
             jniLibs.srcDirs = ['build/jniLibs']
+            assets.srcDirs = ['build/mk9Assets']
         }
     }
 

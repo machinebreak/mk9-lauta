@@ -312,6 +312,7 @@ const Shown menu_closed("menu_closed", [] {
   preview::g_world.touch = true;
   preview::g_world.closed = mk9::i18n::T("Fue la última vez que jugaste. Si mandás los logs al Discord con el modelo del celular, se puede ver qué pasó.");
 });
+const Shown preparing("preparing", [] { preview::Usual(); preview::g_world.preparing = {412, 173, 3.0f, 15.0f}; });
 const Shown menu_searching("menu_searching", [] { Menu(); preview::g_world.room.phase = mk9::room::Phase::kSearching; });
 const Shown menu_touch("menu_touch", [] { Menu(); preview::g_world.touch = true; });
 const Shown menu_touch_download("menu_touch_download", [] {

@@ -1163,7 +1163,7 @@ bool Video::CreateHostDevice() {
   if (s.tile_passes)
     RGPU_INFO("Passes: made for a GPU that draws by tiles");
   // mk9-lauta (2026-12-23): another game's port with this renderer crashed on Malis and PowerVRs making several
-  // pipelines at once, and stopped when it made them one by one
+  // pipelines at once, and stopped when it made them one by one; so do the drivers of some Adrenos
   plume::SetVulkanSerialPipelines(OnePipelineAtATime());
   if (OnePipelineAtATime())
     RGPU_INFO("Pipelines: one at a time");

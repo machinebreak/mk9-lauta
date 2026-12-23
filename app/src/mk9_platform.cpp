@@ -28,6 +28,8 @@ extern char** environ;
 #if defined(__ANDROID__)
 #include <jni.h>
 
+#include <SDL3/SDL_iostream.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_system.h>
 #include <SDL3/SDL_timer.h>
 
@@ -165,6 +167,16 @@ struct Jni {
 };
 
 }  // namespace
+
+std::vector<char> PackagedFile(const char* name) {
+  size_t size = 0;
+  void* data = SDL_LoadFile(name, &size);  // a name with no folder: the APK's assets
+  if (!data) return {};
+  const char* bytes = static_cast<const char*>(data);
+  std::vector<char> out(bytes, bytes + size);
+  SDL_free(data);
+  return out;
+}
 
 std::vector<std::string> OwnArguments() {
   std::vector<std::string> out;

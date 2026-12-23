@@ -105,6 +105,9 @@ void OnPrebuildWorkerStart();
 void OnBackgroundThreadStart(const char *what);
 // How many prebuild workers to start; Renut's own count off the Switch.
 uint32_t PrebuildWorkers(uint32_t renut_count);
+// mk9-lauta (2026-12-23): whether the driver keeps the pipelines it compiles in a cache of ours (Vulkan,
+// banjo_renut_pipeline_cache): one built and destroyed is then built again from it, not compiled.
+bool DriverPipelineCacheOn();
 // banjo_renut_upload_cached (the Switch only): the upload ring in CPU-cached memory (backend/video.cpp).
 bool UploadCached();
 // banjo_renut_push_point_only: the draw's push constant only for point sprites (render/draw.cpp).

@@ -30,6 +30,7 @@ struct World {
   bool in_front = true;   // the game's window has the keyboard
   bool touch = false;     // the touch controls on the screen
   int game_state = 8;     // fight_state::GameState: a fight
+  mk9::netplay::Preparing preparing;  // a fight's start waiting for its graphics
   int mode = 0;           // fight_state::Mode: 2 Practice
   mk9::fight_state::FighterFrame fighters[2];  // what the game's frame has of them
   std::string swapped;    // renderer_start: the graphics API swapped at this start

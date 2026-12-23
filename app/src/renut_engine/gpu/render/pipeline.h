@@ -149,15 +149,18 @@ void PipelineShaderLoaded(const ShaderCacheEntry *entry);
 // mk9-lauta (2026-11-16): waits up to limit_ms for the listed pipelines whose shaders the game has made and that are
 // not built yet (queued, or a worker's now): a fight's start waits for them (mk9_prebuild_wait_s), so the first time a
 // stage or a fighter is played the loading screen takes those seconds instead of the fight stuttering. at_start: how
-// many there were. Returns how many are left (0: none). Any thread but the render thread.
-size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start);
+// many there were. Returns how many are left (0: none). Any thread but the render thread. each (mk9-lauta
+// 2026-12-23): called while it waits, ten times a second, with how many are left.
+size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start, void (*each)(size_t left) = nullptr);
 
 // For the memory report: pipelines the draws use, pipelines built ahead from
-// the list that no draw has asked for yet (all of them stay built), and listed
+// the list that no draw has asked for yet (all of them stay built), the ones
+// built and left to the driver's cache (mk9_prebuild_keep), and listed
 // pipelines whose shaders the game has not made.
 struct PipelineCounts {
   size_t built = 0;
   size_t prebuilt_unused = 0;
+  size_t let_go = 0;
   size_t waiting = 0;
   size_t listed = 0;
 };
