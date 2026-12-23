@@ -193,11 +193,13 @@ bool BuildUtilityLayout(VideoState &s) {
   if (IsD3D11()) {
     // mk9-lauta (2026-11-16, docs/renderer/d3d11.md): Direct3D 11 has no descriptor tables: the back end binds the
     // views and the sampler the push constants name (shaders/host/utility.hlsli RENUT_D3D11): t0 the texture, s0 its
-    // sampler, t1 the gamma ramp (present_ps: param1's bits).
+    // sampler, t1 the gamma ramp (present_ps: param1's bits). mk9-lauta (2026-12-23): t2 the stencil the depth resolve
+    // reads, by the index it has where the others have the sampler's (a shader gets the registers it declares).
     const plume::D3D11TableBinding bindings[] = {
         {plume::D3D11TableBinding::Kind::SRV, 0, 0, 0, uint32_t(offsetof(UtilityPush, texture_index)), 0xFFFFFFFFu},
         {plume::D3D11TableBinding::Kind::SAMPLER, 0, 1, 0, uint32_t(offsetof(UtilityPush, sampler_index)), 0xFFFFFFFFu},
         {plume::D3D11TableBinding::Kind::SRV, 1, 0, 0, uint32_t(offsetof(UtilityPush, param1)), 0xFFFFFFFFu},
+        {plume::D3D11TableBinding::Kind::SRV, 2, 0, 0, uint32_t(offsetof(UtilityPush, sampler_index)), 0xFFFFFFFFu},
     };
     plume::D3D11SetTableBindings(s.utility_layout.get(), bindings, uint32_t(std::size(bindings)));
   }

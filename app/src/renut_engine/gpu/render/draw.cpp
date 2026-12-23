@@ -69,6 +69,7 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_blend_skip_exclude, "", "Banjo/Renut",
 
 // mk9-nx (2026-10-24, mk9_diag_flip_cull_ps): set by DrawStateLocked for the draw MakeKey keys.
 bool g_diag_flip_cull = false;
+bool g_draw_log_on = false;  // DrawLog
 // mk9-nx (2026-10-24): see DrawStateLocked.
 REXCVAR_DEFINE_STRING(mk9_diag_skip_ps, "", "MK9/Renderer",
                       "Diagnostic: pixel shader hashes (hex, comma separated) whose draws are dropped");
@@ -1839,6 +1840,32 @@ UploadAllocation UploadFloatConstants(const FloatConstants &constants, const u32
   return alloc;
 }
 
+// mk9-lauta (2026-12-23, #43): the constants of a shader that takes the mean of a pixel and its neighbours
+// (ShaderRecord::neighbour_step): the step between them is one pixel of the console's 1280x720, which at a higher render
+// resolution is two or three of the target's: edges came out doubled, a 4K fight as blurry as a 720p one. Here one of the
+// target's. In an upload of its own: the next draws' constants are the game's.
+UploadAllocation UploadNeighbourConstants(const FloatConstants &constants, const u32 used[8], const ShaderRecord &ps,
+                                          float scale) {
+  static ConstantUpload own;  // State().mutex
+  own.alloc = {};
+  UploadAllocation alloc = UploadFloatConstants(constants, used, own, ps.entry);
+  g_bound.ps_constants.replay = 0;  // the upload cleared the replay's dirty groups
+  if (alloc) {
+    float step[4];
+    const auto *guest = reinterpret_cast<const be_f32 *>(constants.Register(u32(ps.neighbour_step)));
+    for (u32 i = 0; i < 4; ++i)
+      step[i] = float(guest[i]) / scale;
+    std::memcpy(static_cast<u8 *>(alloc.cpu) + ps.neighbour_step * 16, step, sizeof(step));
+    static bool told = false;
+    if (!told) {
+      told = true;
+      RGPU_INFO("[mk9] the scene's last pass ({:016X}): its neighbours' step ({:.6f}, {:.6f}, {:.6f}, {:.6f}) divided by {}",
+                ps.hash, float(guest[0]), float(guest[1]), float(guest[2]), float(guest[3]), scale);
+    }
+  }
+  return alloc;
+}
+
 // ---------------------------------------------------------------------------
 // Pushed constants (banjo-nx, 2026-10-19, banjo_deko3d_push_constants; render-thread proposals 2 and 5)
 // ---------------------------------------------------------------------------
@@ -2883,12 +2910,16 @@ bool StreamDumpLog(const ShaderRecord &vs, u32 stream, const StreamSource &src, 
   if (!want || vs.hash != want)
     return false;
   static uint32_t seen = 0;
-  if (seen++ >= 16 && seen % 64 != 0)  // the first 16, then every 64th
+  if (static const bool with_log = REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0; with_log) {
+    if (!g_draw_log_on)  // (mk9-lauta, 2026-12-23: with the draw log, its draws')
+      return false;
+  } else if (seen++ >= 16 && seen % 64 != 0) {  // the first 16, then every 64th
     return false;
+  }
   std::string guest_words, host_words;
   if (guest && count) {
     const u32 n = std::min<u32>(src.stride / 4, 16);
-    for (u32 v = 0; v < std::min<u32>(count, 2); ++v) {
+    for (u32 v = 0; v < std::min<u32>(count, g_draw_log_on ? 4 : 2); ++v) {
       for (u32 i = 0; i < n; ++i) {
         u32 w;
         std::memcpy(&w, guest + size_t(v) * src.stride + i * 4, 4);
@@ -4378,6 +4409,7 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
 
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
+// (mk9-lauta, 2026-12-23: g_draw_log_on: those two frames, for their clears: ClearTargets)
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
              const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
@@ -4393,7 +4425,8 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
       return;
     first_frame = frame + 1;  // from the next whole frame
   }
-  if (frame < first_frame || frame > first_frame + 1)
+  g_draw_log_on = frame >= first_frame && frame <= first_frame + 1;
+  if (!g_draw_log_on)
     return;
   if (frame != ordinal_frame) {
     ordinal_frame = frame;
@@ -4401,13 +4434,13 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   }
   const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
   RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
-            "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}",
+            "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}, stencil {:06X}",
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
             geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
             c0 ? int(c0->format) : -1, targets.color_count, targets.depth ? int(targets.depth->format) : -1,
             key.depth_control, key.blend_control[0], key.color_mask, key.alpha_to_coverage, sc.vertex_fetch_bytes,
-            export_count);
+            export_count, key.stencil_ref_mask);
 }
 
 // sa2-nx (2026-10-20, sa2_renut_chain_reuse): the previous chain draw's targets and viewport (DrawStateLocked).
@@ -5017,7 +5050,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
 #endif
   } else {
     vs_alloc = UploadFloatConstants(vs_constants, vs_used, g_bound.vs_constants, vs->entry);
-    ps_alloc = UploadFloatConstants(ps_constants, ps_used, g_bound.ps_constants, ps ? ps->entry : nullptr);
+    if (ps && ps->neighbour_step >= 0 && targets.scale.Factor() > 1.0f)
+      ps_alloc = UploadNeighbourConstants(ps_constants, ps_used, *ps, targets.scale.Factor());
+    else
+      ps_alloc = UploadFloatConstants(ps_constants, ps_used, g_bound.ps_constants, ps ? ps->entry : nullptr);
     // banjo-nx (2026-10-19): and the other way round: the uploads cleared the dirty masks the pushed models track.
     g_bound.pushed_vs.replay = 0;
     g_bound.pushed_ps.replay = 0;
@@ -5303,6 +5339,19 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
                                REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0;
   if (draw_log)
     DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
+    if (draw_log && g_draw_log_on && vs->entry) {  // (mk9-lauta, 2026-12-23: and those the vertex shader uses, 12 at most)
+      std::string text;
+      for (u32 r = 0, shown = 0; r < 256 && shown < 12; ++r) {
+        if (!(vs->entry->floatConstants[r / 32] & (1u << (r % 32))))
+          continue;
+        ++shown;
+        text += fmt::format(" c{}", r);
+        for (u32 c = 0; c < 4; ++c)
+          text += fmt::format(" {}", float(*reinterpret_cast<const be_f32 *>(vs_constants.Register(r) + c * 4)));
+        text += " |";
+      }
+      RGPU_INFO("[drawlog]   vs constants{}", text);
+    }
     // mk9-nx (2026-10-21): bring-up diagnostic, with the draw log: the pixel shader's registers 0-5 as the draw has them.
     if (static const int32_t mk9_at = REXCVAR_GET(banjo_renut_diag_draw_log_s); mk9_at > 0) {
       static uint32_t mk9_n = 0;
@@ -5507,6 +5556,10 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   if (banjo::renut_gpu::ResolveTraceOn()) {
     RGPU_INFO("[trace] clear {:X} rect ({},{})-({},{}) of {}x{}", flags, rect.left, rect.top, rect.right, rect.bottom,
               t.width, t.height);
+  }
+  if (g_draw_log_on) {
+    RGPU_INFO("[drawlog] clear {:X} rect ({},{})-({},{}) of {}x{}, depth {} stencil {:X}", flags, rect.left, rect.top,
+              rect.right, rect.bottom, t.width, t.height, depth, stencil);
   }
   if (rect.right <= rect.left || rect.bottom <= rect.top)
     return;

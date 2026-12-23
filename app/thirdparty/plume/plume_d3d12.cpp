@@ -1149,6 +1149,7 @@ namespace plume {
                             srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                             srvDesc.Texture2D.MipLevels = interfaceTextureView->mipLevels;
                             srvDesc.Texture2D.MostDetailedMip = interfaceTextureView->mipSlice;
+                            srvDesc.Texture2D.PlaneSlice = (interfaceTextureView->desc.format == RenderFormat::S8_UINT) ? 1 : 0;
                         }
                     }
 
@@ -2846,6 +2847,14 @@ namespace plume {
         this->arraySize = std::min(desc.arraySize, texture->desc.arraySize - desc.arrayIndex);
         this->arrayIndex = desc.arrayIndex;
         this->shader4ComponentMapping = toD3D12(desc.componentMapping);
+        if (desc.format == RenderFormat::S8_UINT) {
+            // mk9-lauta (2026-12-23): the stencil of a depth-stencil texture: its second plane, which Direct3D reads in
+            // the green component: here in the first one, as on Vulkan (the depth resolve's words, depth_resolve.hlsli).
+            this->format = (texture->desc.format == RenderFormat::D24_UNORM_S8_UINT) ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+            this->shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
+                D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_1, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0,
+                D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
+        }
     }
 
     D3D12TextureView::~D3D12TextureView() { }
@@ -3087,6 +3096,10 @@ namespace plume {
         assert(desc.pipelineLayout != nullptr);
 
         topology = toD3D12(desc.primitiveTopology);
+        // mk9-lauta (2026-12-23): it stayed 0 here (not on Vulkan, nor on Direct3D 11): every stencil test compared with 0
+        // and every mask wrote 0, so nothing was cut (the reels of Test Your Luck, out of their window) and the last
+        // pass of the scene, which has one shader for the fighters and one for the stage, took the fighters' for all
+        stencilRef = desc.stencilReference;
 
         const D3D12PipelineLayout *pipelineLayout = static_cast<const D3D12PipelineLayout *>(desc.pipelineLayout);
         const D3D12Shader *vertexShader = static_cast<const D3D12Shader *>(desc.vertexShader);
