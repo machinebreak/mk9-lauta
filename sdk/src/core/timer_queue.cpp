@@ -68,6 +68,7 @@ class TimerQueue {
         std::forward_list<std::shared_ptr<WaitItem>> wait_items;
         {
           std::unique_lock<std::mutex> lock(mutex_);
+          cv_.wait(lock, stop_token, [this] { return !held_; });  // mk9-lauta (2026-12-23): HoldTimers
           if (pending_.empty()) {
             if (wait_queue.empty()) {
               cv_.wait(lock, stop_token, has_pending);
@@ -105,6 +106,12 @@ class TimerQueue {
                     WaitItem::State::kInCallbackSelfDisarmed) {
               // Item is recurring and didn't self-disarm during callback:
               wait_item->due_ += wait_item->interval_;
+              // mk9-lauta (2026-12-23): not every one it missed while the process was stopped (Android freezes an app
+              // out of the screen, a computer sleeps): an hour of the 1 ms clock was 3.6 million calls, one after the
+              // other, and any other timer waited behind them.
+              if (const auto now = clock::now(); now - wait_item->due_ > std::chrono::seconds(1)) {
+                wait_item->due_ = now + wait_item->interval_;
+              }
               wait_item->state_.store(WaitItem::State::kIdle, std::memory_order_release);
               wait_item->state_.notify_all();
               wait_items.push_front(std::move(wait_item));
@@ -140,12 +147,21 @@ class TimerQueue {
 
   std::jthread::id dispatch_thread_id() const { return dispatch_thread_.get_id(); }
 
+  void Hold(bool hold) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      held_ = hold;
+    }
+    cv_.notify_one();
+  }
+
  private:
   // Wait items queued by the public API and not yet taken by the dispatch
   // thread. Guarded by mutex_.
   std::mutex mutex_;
   std::condition_variable_any cv_;
   std::forward_list<std::shared_ptr<WaitItem>> pending_;
+  bool held_ = false;  // guarded by mutex_
 
   // Declared last: it is stopped and joined before the members above go away.
   std::jthread dispatch_thread_;
@@ -198,5 +214,7 @@ std::weak_ptr<WaitItem> QueueTimerRecurring(std::function<void(void*)> callback,
   return timer_queue_.QueueTimer(
       std::make_shared<WaitItem>(std::move(callback), userdata, &timer_queue_, due, interval));
 }
+
+void HoldTimers(bool hold) { timer_queue_.Hold(hold); }
 
 }  // namespace rex::thread

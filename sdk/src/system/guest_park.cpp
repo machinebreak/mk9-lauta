@@ -33,6 +33,7 @@ std::mutex g_records_mutex;
 std::vector<Record*> g_records;
 
 std::atomic<bool> g_on{false};
+std::atomic<bool> g_exempt_too{false};  // the park on now stops the exempt threads too
 std::atomic<Record*> g_parker{nullptr};
 std::mutex g_mutex;
 std::condition_variable g_cv;
@@ -72,11 +73,14 @@ void RefreshName(Record* r, uint32_t rests) {
   r->name = std::move(name);
 }
 
+// Runs on through the park on now.
+bool RunsOn(const Record& r) { return r.exempt.load() && !g_exempt_too.load(); }
+
 // Busy one level more; from at rest to busy, not while a park is on when parkable (the parker's own never waits; a
 // thread leaving a rest that is not at its idle place runs on to it).
 void TurnBusy(Record* r, bool parkable) {
   for (;;) {
-    if (r->busy.fetch_add(1) + 1 != 1 || !parkable || !g_on.load() || g_parker.load() == r || r->exempt.load()) {
+    if (r->busy.fetch_add(1) + 1 != 1 || !parkable || !g_on.load() || g_parker.load() == r || RunsOn(*r)) {
       return;
     }
     r->busy.fetch_sub(1);
@@ -214,11 +218,12 @@ void ThreadExiting() {
   r->dead.store(true);
 }
 
-bool Begin(std::chrono::microseconds timeout, std::vector<ThreadView>* busy) {
+bool Begin(std::chrono::microseconds timeout, std::vector<ThreadView>* busy, bool exempt_too) {
   Record* self = Self();
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_parker.store(self);
+    g_exempt_too.store(exempt_too);
     g_on.store(true);
   }
   const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -227,7 +232,7 @@ bool Begin(std::chrono::microseconds timeout, std::vector<ThreadView>* busy) {
     {
       std::lock_guard<std::mutex> lock(g_records_mutex);
       for (const Record* r : g_records) {
-        if (r != self && !r->dead.load() && !r->exempt.load() && !Idle(*r)) {
+        if (r != self && !r->dead.load() && !RunsOn(*r) && !Idle(*r)) {
           all = false;
           break;
         }
@@ -239,7 +244,7 @@ bool Begin(std::chrono::microseconds timeout, std::vector<ThreadView>* busy) {
         busy->clear();
         std::lock_guard<std::mutex> lock(g_records_mutex);
         for (const Record* r : g_records) {
-          if (r != self && !r->dead.load() && !r->exempt.load() && !Idle(*r)) busy->push_back(View(*r));
+          if (r != self && !r->dead.load() && !RunsOn(*r) && !Idle(*r)) busy->push_back(View(*r));
         }
       }
       End();
@@ -257,6 +262,7 @@ void End() {
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_on.store(false);
+    g_exempt_too.store(false);
     g_parker.store(nullptr);
   }
   g_cv.notify_all();

@@ -18,6 +18,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The touch controls' vibration and the controllers' rumble. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- mk9-lauta (2026-12-23): a room, an online fight, the installation's copy and the downloads go on with the game
+         out of the screen (AwayService), and the room's news come as notifications. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The updater: Android's installer on a downloaded, signature-checked APK (the player confirms every time). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -66,6 +71,18 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:exported="false" />
+
+        <!-- mk9-lauta (2026-12-23): what the game goes on with out of the screen, for a limited time. Closed from the
+             recent apps, it ends with the game (stopWithTask). -->
+        <service
+            android:name=".AwayService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="An online room waiting for its rival while the player sends its code through another app, an online fight, and the first start's copy of the game's disc" />
+        </service>
 
         <!-- "MK9 logs": shares the newest logs and crash dumps (LogsActivity, LogsProvider), for testers -->
         <activity

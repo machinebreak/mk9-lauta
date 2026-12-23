@@ -20,7 +20,9 @@
 #include <unistd.h>
 
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
+#include <string_view>
 
 extern char** environ;
 #endif
@@ -202,31 +204,31 @@ std::vector<std::string> OwnArguments() {
 }
 
 namespace {
-// MK9Activity's method 'name' with one string (or none).
-bool CallActivity(const char* name, const std::string* text) {
+// MK9Activity's method 'name' with these texts (four at most).
+bool CallActivity(const char* name, std::initializer_list<std::string_view> texts = {}) {
   Jni jni;
-  if (!jni.type) return false;
-  jmethodID method = jni.env->GetMethodID(jni.type, name, text ? "(Ljava/lang/String;)Z" : "()Z");
+  if (!jni.type || texts.size() > 4) return false;
+  std::string signature = "(";
+  for (size_t i = 0; i < texts.size(); ++i) signature += "Ljava/lang/String;";
+  jmethodID method = jni.env->GetMethodID(jni.type, name, (signature + ")Z").c_str());
   if (jni.Failed() || !method) return false;
-  jstring arg = nullptr;
-  if (text) {
-    const std::u16string w = rex::string::to_utf16(*text);
-    arg = jni.env->NewString(reinterpret_cast<const jchar*>(w.data()), jsize(w.size()));
+  jvalue args[4] = {};
+  size_t n = 0;
+  for (const std::string_view text : texts) {
+    const std::u16string w = rex::string::to_utf16(text);
+    args[n++].l = jni.env->NewString(reinterpret_cast<const jchar*>(w.data()), jsize(w.size()));
   }
-  const bool ok = (text ? jni.env->CallBooleanMethod(jni.activity, method, arg)
-                        : jni.env->CallBooleanMethod(jni.activity, method)) &&
-                  !jni.Failed();
-  if (arg) jni.env->DeleteLocalRef(arg);
+  const bool ok = jni.env->CallBooleanMethodA(jni.activity, method, args) && !jni.Failed();
+  for (size_t i = 0; i < n; ++i) {
+    if (args[i].l) jni.env->DeleteLocalRef(args[i].l);
+  }
   return ok;
 }
 }  // namespace
 
-bool InstallPackage(const std::filesystem::path& apk) {
-  const std::string path = apk.string();
-  return CallActivity("installUpdate", &path);
-}
+bool InstallPackage(const std::filesystem::path& apk) { return CallActivity("installUpdate", {apk.string()}); }
 
-bool ShareLogs() { return CallActivity("shareLogs", nullptr); }
+bool ShareLogs() { return CallActivity("shareLogs"); }
 
 namespace {
 // MK9Activity's method 'name' that takes nothing and gives a string.
@@ -253,7 +255,21 @@ std::string NetworkType() { return ActivityText("networkType"); }
 
 std::string LastExits() { return ActivityText("lastExits"); }
 
-bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
+bool OpenUrl(const std::string& url) { return CallActivity("openUrl", {url}); }
+
+bool KeepRunning(const std::string& channel, const std::string& title, const std::string& text, int minutes) {
+  return CallActivity("keepRunning", {channel, title, text, std::to_string(minutes)});
+}
+
+bool StopRunning() { return CallActivity("stopRunning"); }
+
+bool Notify(const std::string& channel, const std::string& title, const std::string& text) {
+  return CallActivity("tell", {channel, title, text});
+}
+
+bool AskToNotify() { return CallActivity("askToNotify"); }
+
+bool RestartWaits() { return CallActivity("restartWaits"); }
 
 const std::vector<ScreenRect>& Cutouts() {
   static std::vector<ScreenRect> cutouts;

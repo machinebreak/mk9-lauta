@@ -37,6 +37,7 @@
 #include <rex/logging.h>
 
 #include "cpu/sa2_enhancements.h"
+#include "mk9_background.h"
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/display_sync.h"  // sa2-nx (2026-10-20): banjo_display_sync
@@ -380,6 +381,13 @@ void NoteGpuFrame(double ms) {
 void AfterSwap(bool rollback_hidden) {
   g_last_shown.store(!rollback_hidden && !g_skip_this, std::memory_order_relaxed);
   if (rollback_hidden) return;  // the alternation goes on with the live frames
+  // mk9-lauta (2026-12-23): an online fight goes on out of a phone's screen (mk9_background.h) and nobody sees it: one
+  // frame a second is drawn, so that what a new scene brings is not all left for when the player is back.
+  if (mk9::background::Away()) {
+    static uint32_t n = 0;
+    g_skip_this = ++n % 60 != 0;
+    return;
+  }
   const int mode = DrawMode();
   const bool skipping = mode == 1 || (mode == 2 && g_auto.skipping);
   g_skip_this = skipping && !g_skip_this;  // drawn, not drawn, drawn...
@@ -394,7 +402,9 @@ void PaceSwap(uint32_t device_va) {
     g_started = false;  // drawn at once (SetUnpaced); the grid starts again after
     return;
   }
-  if (g_stats.released != Clock::time_point{}) NoteWork(Ms(Clock::now() - g_stats.released), !g_skip_this);
+  if (g_stats.released != Clock::time_point{} && !mk9::background::Away()) {  // (undrawn, they say nothing)
+    NoteWork(Ms(Clock::now() - g_stats.released), !g_skip_this);
+  }
   const auto *interval_word = ::renut::gpu::GuestPtr<const be_u32>(device_va + kDeviceOffsetPresentationInterval);
   const uint32_t refreshes = RefreshesPerFrame(interval_word ? uint32_t(*interval_word) : 1);
   const auto now = Clock::now();

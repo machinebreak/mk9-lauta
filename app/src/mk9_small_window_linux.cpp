@@ -16,6 +16,7 @@
 #include "../../sdk/thirdparty/imgui/backends/imgui_impl_sdlrenderer3.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 #if defined(__ANDROID__)
+#include "mk9_background.h"
 #include "mk9_brand.h"
 #include "ui/mk_style.h"
 #endif
@@ -56,6 +57,9 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
     REXLOG_ERROR("[window] \"{}\" cannot open (SDL: {})", title, SDL_GetError());
     return false;
   }
+#if defined(__ANDROID__)
+  background::Install();  // mk9-lauta (2026-12-23): the installation and the downloads go on out of the screen
+#endif
   // its close must not be the program's: SDL sends a quit when the last window closes (the SDK's loop would take it)
   const char* quit_hint = SDL_GetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE);
   const std::string previous_quit_hint = quit_hint ? quit_hint : "";

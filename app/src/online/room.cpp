@@ -17,6 +17,7 @@
 #include "mk9_kratos.h"
 #include "mk9_vita_costumes.h"
 #include "online/avatars.h"
+#include "mk9_background.h"
 #include "online/feed.h"
 #include "online/flags.h"
 #include "online/i18n.h"
@@ -915,6 +916,7 @@ void OnMessageLocked(const json& d) {
 }  // namespace
 
 void CreateRoom(bool open, int capacity, bool koth) {
+  background::EnteredRoom();  // mk9-lauta (2026-12-23): a phone's notifications (mk9_background.h)
   std::lock_guard<std::mutex> lock(g.mutex);
   if (koth) {
     HostLocked(open, 4,
@@ -938,10 +940,12 @@ void JoinRoom(const std::string& code, int want) {
     Touch();
     return;
   }
+  background::EnteredRoom();
   JoinLocked(c, want);
 }
 
 void QuickMatch() {
+  background::EnteredRoom();
   std::lock_guard<std::mutex> lock(g.mutex);
   Reset();
   g.s.phase = Phase::kSearching;

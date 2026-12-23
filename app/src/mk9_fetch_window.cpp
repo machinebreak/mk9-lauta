@@ -23,6 +23,9 @@
 #include "imgui.h"
 #include "mk9_small_window.h"
 #if defined(__ANDROID__)
+#include <utility>
+
+#include "mk9_background.h"
 #include "ui/start_screens.h"
 #endif
 #endif
@@ -161,6 +164,13 @@ bool Run(const Words& words, const std::function<bool(float& progress)>& downloa
 #else
   bool closed = false;
 #if defined(__ANDROID__)
+  // mk9-lauta (2026-12-23): with the game out of the screen the download goes on (mk9_background.h)
+  background::Work work(words.heading, [&, told = false]() mutable -> std::string {
+    float progress = 0;
+    if (downloading(progress)) return Amount(progress, words.bytes);
+    if (!std::exchange(told, true)) background::Tell(words.heading, i18n::T("Terminó: tocá para seguir."));
+    return {};
+  });
   // mk9-lauta (2026-12-23): the whole screen, in the menus' style (ui/start_screens.h)
   small_window::Run(
       words.title.c_str(), 560, 230,

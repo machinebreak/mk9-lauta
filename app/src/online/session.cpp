@@ -12,6 +12,7 @@
 // mk9-lauta (2026-11-13): Linux (mk9_platform.h)
 #include <unistd.h>
 
+#include "mk9_background.h"
 #include "mk9_platform.h"
 #endif
 
@@ -128,7 +129,7 @@ std::vector<Arg> OwnOptions(std::initializer_list<const Arg::value_type*> droppi
 }
 
 #if defined(_WIN32)
-[[noreturn]] void Start(const std::vector<std::wstring>& options, const char* what) {
+[[noreturn]] void Start(const std::vector<std::wstring>& options, const char* what, const std::string& = {}) {
   const std::filesystem::path dir = ExeDir();
   wchar_t exe[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -153,7 +154,8 @@ std::vector<Arg> OwnOptions(std::initializer_list<const Arg::value_type*> droppi
   for (;;) Sleep(1000);
 }
 #else
-[[noreturn]] void Start(const std::vector<std::string>& options, const char* what) {
+[[noreturn]] void Start(const std::vector<std::string>& options, const char* what,
+                        [[maybe_unused]] const std::string& room = {}) {
   // the program the player started (an AppImage's own file, not its mount, which goes away with this game)
   if (platform::StartDetached(platform::LaunchPath(), options, ExeDir())) {
     REXLOG_INFO("[session] {}: the game starts again", what);
@@ -161,7 +163,7 @@ std::vector<Arg> OwnOptions(std::initializer_list<const Arg::value_type*> droppi
     // mk9-lauta (2026-12-15): Android's start again ends this process itself, once the game is in front
     // (MK9Activity.restartWith); a game in the background waits here for the player to come back
     rex::FlushLogging();
-    for (;;) sleep(1);
+    background::StartsAgain(room);
 #endif
   } else {
     REXLOG_ERROR("[session] {}: the game could not start again", what);
@@ -208,7 +210,7 @@ void Launch(const std::string& room, bool host, const std::string& name, const s
     if (!title.empty()) options.push_back(MK9_ARG("--mk9_net_room_title=") + Wide(title));
   }
   options.push_back(MK9_ARG("--user_data_root=") + PathArg(profile));
-  Start(options, "the room's fight");
+  Start(options, "the room's fight", room);
 }
 
 void Watch(const std::string& room, const std::string& name) {

@@ -55,6 +55,8 @@ set(MK9_SOURCES
     src/mk9_frame_counter.cpp
     src/mk9_frame_budget.cpp
     src/mk9_frame_hint.cpp
+    # mk9-lauta (2026-12-23): the game out of a phone's screen (mk9_background.h)
+    src/mk9_background.cpp
     # The job system: a parent job waiting for its children keeps popping them (jobs.toml; the Krypt hang).
     src/mk9_jobs.cpp
     # mk9-lauta: Kratos from the community's Xbox 360 port, when the player installed it (kratos.toml).

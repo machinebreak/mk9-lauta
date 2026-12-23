@@ -20,6 +20,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "mk9_background.h"
 #include "mk9_frame_hint.h"
 #include "mk9_platform.h"
 #include "sa2_capture.h"
@@ -30,6 +31,9 @@ REXCVAR_DEFINE_BOOL(mk9_fps_log, true, "MK9", "Log the game's presented frames p
 REXCVAR_DEFINE_INT32(mk9_hitch_log_ms, 0, "MK9", "Frames longer than this (ms) get a \"[hitch]\" line. 0 = off");
 
 std::atomic<uint64_t> g_mk9_game_frames{0};
+// mk9-lauta (2026-12-23): how many times the game was out of the screen (mk9_background.h): the counts below leave that
+// time out and start again after it, or it would read as one very long frame.
+std::atomic<uint32_t> g_mk9_times_away{0};
 
 extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);  // sdk switch_perf.cpp (PC: me_pc_stubs.cpp)
 
@@ -57,6 +61,14 @@ void Report() {
   static uint64_t window_frames = 0, window_hidden = 0, window_late = 0;
   static uint64_t worst_us = 0;
   static clock::time_point last = clock::now();
+  if (mk9::background::Away()) return;
+  if (static uint32_t times = 0; times != g_mk9_times_away.load(std::memory_order_relaxed)) {
+    times = g_mk9_times_away.load(std::memory_order_relaxed);
+    window_start = last = clock::now();
+    window_frames = window_hidden = window_late = worst_us = 0;
+    std::fill(std::begin(g_lengths), std::end(g_lengths), 0u);
+    return;
+  }
   // mk9-nx online (2026-11-08): a frame a rollback runs again is not shown (sa2_renut_pacing.h): it is counted apart,
   // and its time goes into the next shown frame's, which is what the player sees
   if (sa2::renut::FrameHidden() || !sa2::renut::LastSwapShown()) {  // mk9-lauta: or left undrawn (mk9_draw_mode)
@@ -110,6 +122,15 @@ void CountForDisplay() {
   using clock = std::chrono::steady_clock;
   static clock::time_point since = clock::now();
   static uint32_t game = 0, shown = 0;
+  if (mk9::background::Away()) return;
+  if (static uint32_t times = 0; times != g_mk9_times_away.load(std::memory_order_relaxed)) {
+    times = g_mk9_times_away.load(std::memory_order_relaxed);
+    since = clock::now();
+    game = shown = 0;
+#if defined(__ANDROID__)
+    mk9::frame_hint::TakeSummary();  // the frames out of the screen, with nothing drawn, say nothing of the others
+#endif
+  }
   if (sa2::renut::FrameHidden()) return;  // frames a rollback runs again: no time of their own
   ++game;
   if (sa2::renut::LastSwapShown()) ++shown;

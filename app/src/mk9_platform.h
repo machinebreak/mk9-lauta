@@ -67,6 +67,17 @@ std::string NetworkType();
 // each, the newest first. A call into Java that reads files: not for the game thread.
 std::string LastExits();
 bool OpenUrl(const std::string& url);
+// mk9-lauta (2026-12-23): the game out of the screen (mk9_background.h; any thread). KeepRunning: a notification says
+// what goes on, and Android lets the process run for it, `minutes` at most (called again, the words change).
+// StopRunning: nothing goes on any more. Notify: news, in a notification with a sound (the player back in the game takes
+// it away). channel: what Android calls them in its settings. AskToNotify: the first time, Android asks the player
+// whether the game may show notifications (13 or newer). RestartWaits: StartDetached was called with the game out of
+// the screen, and Android starts it again when the player comes back.
+bool KeepRunning(const std::string& channel, const std::string& title, const std::string& text, int minutes);
+bool StopRunning();
+bool Notify(const std::string& channel, const std::string& title, const std::string& text);
+bool AskToNotify();
+bool RestartWaits();
 // mk9-lauta (2026-12-23): what the phone's camera takes of the screen, in the window's pixels (none on most phones held
 // upright; at a side when they are turned). Asked again once a second: the phone may be turned over. The UI thread.
 struct ScreenRect {

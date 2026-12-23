@@ -193,7 +193,7 @@ InstallPress DrawInstalling(const Installing& s, bool ask_first, const StartScre
     if (s.finished) {
       Say(page, T("Arrancando el juego..."), 16.0f, color::kText, 0);
     } else {
-      Say(page, T("Dejá el juego abierto: tarda unos minutos y se hace una sola vez."), 15.5f, color::kMuted, 0);
+      Say(page, T("Tarda unos minutos y se hace una sola vez. Mientras tanto podés usar otra app."), 15.5f, color::kMuted, 0);
       if (Foot(page, "##cancel", T("Cancelar"), ButtonKind::kNormal, false)) press = InstallPress::kCancel;
     }
     return press;

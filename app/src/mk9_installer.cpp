@@ -36,6 +36,7 @@
 #if defined(__ANDROID__)
 #include <spdlog/sinks/basic_file_sink.h>
 
+#include "mk9_background.h"
 #include "mk9_hardware.h"
 #include "ui/start_screens.h"
 #endif
@@ -922,7 +923,23 @@ void Start(bool image, const fs::path& path) {
   REXLOG_INFO("[installer] from {}", path.string());
   w.worker = std::thread([image, path] {
     Window& w = *g_window;
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-23): it takes minutes: the copy goes on with the game out of the screen (mk9_background.h)
+    background::Work work(T("Instalando el juego"), [&w] {
+      const uint64_t total = w.job.bytes_total, done = w.job.bytes_done;
+      return total ? Tf("{} % ({} de {} MB)", done * 100 / total, done / 1000000, total / 1000000)  // as its page
+                   : std::string(T("Revisando los archivos..."));
+    });
+#endif
     const bool ok = image ? InstallFromDisc(path, w.exe_folder, w.job) : InstallFromFolder(path, w.exe_folder, w.job);
+#if defined(__ANDROID__)
+    if (ok) {
+      background::Tell(T("El juego ya está instalado"), T("Tocá para jugar."));
+    } else if (!w.job.cancel) {
+      std::lock_guard lock(w.job.mutex);
+      background::Tell(T("La instalación se cortó"), w.job.status);
+    }
+#endif
     w.job.ok = ok;
     w.job.running = false;
     w.job.done = true;

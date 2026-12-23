@@ -27,6 +27,7 @@
 #include "mk9_hardware.h"
 #include "online/i18n.h"
 #include "mk9_overlay_input.h"
+#include "mk9_background.h"
 #include "mk9_platform.h"
 #include "mk9_crash_log.h"
 #if MK9_PC
@@ -247,6 +248,8 @@ class Mk9App : public rex::ReXApp {
     // mk9-lauta: F1 and F2 with a controller, the game's input held while one is open, the window's close asked
     // first (mk9_overlay_input.h)
     mk9::overlay_input::Install(static_cast<rex::input::InputSystem*>(runtime()->input_system()));
+    // mk9-lauta (2026-12-23): what the game does out of a phone's screen (mk9_background.h)
+    app_context().CallInUIThreadDeferred([] { mk9::background::Install(); });
 #endif
 #if defined(MK9_LAUTA_VERSION)
     // mk9-lauta: the window's title names the port and its version (the SDK's names the build)

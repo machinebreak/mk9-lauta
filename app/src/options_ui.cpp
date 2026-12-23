@@ -315,6 +315,11 @@ const std::vector<Option>& NoticeOptions() {
       {"mk9_online_notify", "Avisar con otra ventana adelante", {},
        "El ícono del juego titila y suena un aviso cuando entra un rival, aparece una partida rápida o te escriben.", false,
        true},
+#else
+      // mk9-lauta (2026-12-23): mk9_background.h
+      {"mk9_online_notify", "Avisar con el juego en segundo plano", {},
+       "Si salís del juego con una sala abierta, la sala sigue. Una notificación te avisa cuando entra un rival, cuando está "
+       "listo o te escribe, y cuando empieza la pelea.", false, true},
 #endif
   };
   return options;

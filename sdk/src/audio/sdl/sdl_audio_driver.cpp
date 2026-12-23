@@ -76,6 +76,8 @@ uint64_t frames_with_data = 0;
 uint64_t frames_of_silence = 0;
 std::chrono::steady_clock::time_point last_report_output{};
 
+std::atomic<SDLAudioDriver::Background> game_background{SDLAudioDriver::Background::kNo};
+
 void RecordOutput(const float* data, int bytes, uint32_t channels) {
   const int32_t seconds = REXCVAR_GET(audio_dump_output_s);
   if (seconds <= 0 || dump_output.written || !channels || bytes <= 0) {
@@ -152,6 +154,10 @@ void CountFrame(bool silence) {
 
 SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* semaphore)
     : AudioDriver(memory), semaphore_(semaphore) {}
+
+void SDLAudioDriver::SetBackground(Background background) {
+  game_background.store(background, std::memory_order_relaxed);
+}
 
 SDLAudioDriver::~SDLAudioDriver() {
   if (watch_.joinable()) {
@@ -233,6 +239,17 @@ void SDLAudioDriver::Watch() {
         active_pump_.load(std::memory_order_relaxed)) {
       continue;
     }
+    // mk9-lauta (2026-12-23): the game out of the screen (SetBackground): it waits, and its device with it (which then
+    // has a second to start again), or it goes on, and the device is let go now
+    const Background background = game_background.load(std::memory_order_relaxed);
+    if (background == Background::kHold) {
+      last_taken_ns_.store(
+          std::chrono::duration_cast<std::chrono::nanoseconds>((now + std::chrono::seconds(1)).time_since_epoch())
+              .count(),
+          std::memory_order_relaxed);
+      continue;
+    }
+    const bool nowhere = background == Background::kNowhere;
     size_t waiting = 0;
     {
       std::unique_lock<std::mutex> guard(frames_mutex_);
@@ -241,7 +258,8 @@ void SDLAudioDriver::Watch() {
     const int64_t last = last_taken_ns_.load(std::memory_order_relaxed);
     const int64_t now_ns =
         std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
-    if (waiting < 2 || last == 0 || now_ns - last < 400'000'000 || REXCVAR_GET(audio_sdl_burst_frames) > 1) {
+    if (!nowhere &&
+        (waiting < 2 || last == 0 || now_ns - last < 400'000'000 || REXCVAR_GET(audio_sdl_burst_frames) > 1)) {
       continue;
     }
     {
@@ -255,9 +273,13 @@ void SDLAudioDriver::Watch() {
         fake_.join();
       }
     }
-    REXAPU_WARN("[audio] the device took no sound for {} ms with {} frames waiting (unplugged, taken or reset): the "
-                "sound goes on played nowhere, and the device is opened again every 2 s",
-                (now_ns - last) / 1'000'000, waiting);
+    if (nowhere) {
+      REXAPU_INFO("[audio] the game goes on out of the screen: its sound is played nowhere until it is back");
+    } else {
+      REXAPU_WARN("[audio] the device took no sound for {} ms with {} frames waiting (unplugged, taken or reset): the "
+                  "sound goes on played nowhere, and the device is opened again every 2 s",
+                  (now_ns - last) / 1'000'000, waiting);
+    }
     if (no_device_.joinable()) no_device_.join();
     active_no_device_ = true;
     no_device_ = std::thread([this]() { NoDevice(); });
@@ -271,7 +293,15 @@ void SDLAudioDriver::NoDevice() {
   auto next_look = Clock::now() + std::chrono::seconds(2);
   while (active_no_device_.load(std::memory_order_relaxed)) {
     const auto now = Clock::now();
-    if (now >= next_look) {
+    // mk9-lauta (2026-12-23): out of the screen no device is opened; back in it, at once
+    const Background background = game_background.load(std::memory_order_relaxed);
+    if (background != Background::kNo) next_look = now;
+    if (background == Background::kHold) {  // the game waits: its sound too
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      deadline = Clock::now() + interval;
+      continue;
+    }
+    if (background == Background::kNo && now >= next_look) {
       next_look = now + std::chrono::seconds(2);
       // the device's callback takes the frames from the moment it opens; this thread then stops taking them
       bool opened = false;

@@ -85,8 +85,9 @@ struct ThreadView {
 };
 
 // Starts a park: true once every other thread is at rest (the park stays on until End), false after the timeout (the
-// park is off again; *busy, when given: the threads still busy then).
-bool Begin(std::chrono::microseconds timeout, std::vector<ThreadView>* busy = nullptr);
+// park is off again; *busy, when given: the threads still busy then). exempt_too (mk9-lauta, 2026-12-23): the exempt
+// threads stop as well (the whole game out of a phone's screen).
+bool Begin(std::chrono::microseconds timeout, std::vector<ThreadView>* busy = nullptr, bool exempt_too = false);
 void End();
 bool Parked();
 // Every live thread seen so far.

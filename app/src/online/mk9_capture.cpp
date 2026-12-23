@@ -83,6 +83,7 @@
 #include "online/snapshot.h"
 #include "online/virtual_time.h"
 #include "mk9_frame_budget.h"
+#include "mk9_background.h"
 #include "mk9_frame_hint.h"
 #include "mk9_overlay_input.h"
 #include "mk9_updater.h"
@@ -727,6 +728,7 @@ void StageStarts(uint8_t* base) {
 // first frame the shared seed (seed.h; mk9_seed outside a session), and the pending loads finished (loading.h).
 extern "C" REX_FUNC(__imp__sub_829D5230);
 REX_HOOK_RAW(sub_829D5230) {
+  mk9::background::OnFrame(ctx, base);  // out of a phone's screen the game waits here (mk9_background.h)
   const auto boundary_start = std::chrono::steady_clock::now();
   mk9::frame_hint::ThisThread(mk9::frame_hint::Stage::kGame);
   mk9::virtual_time::BoundaryStart(base);  // the frame before's logic is over (its clock reads, virtual_time.h)

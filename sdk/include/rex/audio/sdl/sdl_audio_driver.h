@@ -34,6 +34,13 @@ class SDLAudioDriver : public AudioDriver {
   void SubmitFrame(uint32_t frame_ptr) override;
   void Shutdown();
 
+  // mk9-lauta (2026-12-23, Android): the game out of the screen. SDL pauses the device then, which the watch took for
+  // one that went away: it opened another, and the game was heard over whatever the player had gone to. kHold: the game
+  // waits as well, and no sound is taken until it is back; kNowhere: the game goes on (an online fight), its sound taken
+  // in time and played nowhere. Any thread; every driver there is.
+  enum class Background { kNo, kHold, kNowhere };
+  static void SetBackground(Background background);
+
  protected:
   static void SDLCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
                           int total_amount);
