@@ -427,6 +427,7 @@ static AAssetManager *asset_manager = NULL;
 static jobject javaAssetManagerRef = 0;
 
 static SDL_Mutex *Android_ActivityMutex = NULL;
+static int Android_ActivityMutexCount = 0; // mk9-lauta (2026-12-23), SDL's own 63a322cd (Android_WaitLifecycleEvent)
 static SDL_Mutex *Android_LifecycleMutex = NULL;
 static SDL_Semaphore *Android_LifecycleEventSem = NULL;
 static SDL_AndroidLifecycleEvent Android_LifecycleEvents[SDL_NUM_ANDROID_LIFECYCLE_EVENTS];
@@ -994,6 +995,16 @@ bool Android_WaitLifecycleEvent(SDL_AndroidLifecycleEvent *event, Sint64 timeout
 {
     bool got_event = false;
 
+    // mk9-lauta (2026-12-23), SDL's own 63a322cd: the activity's lock held by the caller is let go while it waits.
+    // Android's thread needs it to say what it says: with both waiting the app hung (a permission's window at the start).
+    int relock_count = 0;
+    Android_LockActivityMutex();
+    while (Android_ActivityMutexCount > 1) {
+        ++relock_count;
+        Android_UnlockActivityMutex();
+    }
+    Android_UnlockActivityMutex();
+
     while (!got_event && SDL_WaitSemaphoreTimeoutNS(Android_LifecycleEventSem, timeoutNS)) {
         SDL_LockMutex(Android_LifecycleMutex);
         {
@@ -1005,16 +1016,23 @@ bool Android_WaitLifecycleEvent(SDL_AndroidLifecycleEvent *event, Sint64 timeout
         }
         SDL_UnlockMutex(Android_LifecycleMutex);
     }
+
+    while (relock_count > 0) {
+        Android_LockActivityMutex();
+        --relock_count;
+    }
     return got_event;
 }
 
 void Android_LockActivityMutex(void)
 {
     SDL_LockMutex(Android_ActivityMutex);
+    ++Android_ActivityMutexCount;
 }
 
 void Android_UnlockActivityMutex(void)
 {
+    --Android_ActivityMutexCount;
     SDL_UnlockMutex(Android_ActivityMutex);
 }
 
@@ -1622,7 +1640,12 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeSetenv)(
 
     // This is only called at startup, to initialize the environment
     // Note that we call setenv() directly to avoid affecting SDL environments
-    setenv(utfname, utfvalue, 1); // This should NOT be SDL_setenv()
+    // mk9-lauta (2026-12-23): not again for one that already has the value: SDLActivity.onCreate sets them all before
+    // any other thread reads the environment, and this second time comes from the game's
+    const char *current = getenv(utfname);
+    if (!current || SDL_strcmp(current, utfvalue) != 0) {
+        setenv(utfname, utfvalue, 1); // This should NOT be SDL_setenv()
+    }
 
     if (SDL_strcmp(utfname, SDL_HINT_ANDROID_ALLOW_RECREATE_ACTIVITY) == 0) {
         // Special handling for this hint, which needs to persist outside the normal application flow
