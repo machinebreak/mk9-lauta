@@ -56,7 +56,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr auto kHiEvery = std::chrono::seconds(1);
 constexpr auto kPingEvery = std::chrono::seconds(3);
-constexpr auto kGone = std::chrono::seconds(12);
+constexpr auto kGone = std::chrono::seconds(20);  // (12 until 1.4.8: a lobby's link that falls takes ~10 to be back)
 constexpr auto kJoinFor = std::chrono::seconds(10);
 constexpr size_t kMaxLines = 100;
 constexpr int kMaxMachines = 4;
@@ -161,6 +161,7 @@ bool PictureDue(const std::string& who) {
 
 // The picture of a hash this game has (its own, or the rival's for a spectator), as the relay's message; null if none.
 json PictureMessage(const std::string& hash) {
+  if (lobby::Fragile()) return nullptr;  // (mk9-lauta, 2026-12-23: the biggest thing a room says, and it can wait)
   const std::string data = avatars::Read(hash);
   if (data.empty()) return nullptr;
   return {{"room", "av"}, {"h", hash}, {"d", avatars::Base64(data)}};
@@ -1178,6 +1179,12 @@ void Pump() {
   {
     std::lock_guard<std::mutex> lock(g.mutex);
     const auto now = Clock::now();
+    // mk9-lauta (2026-12-23): a new link to the lobby: the others hear from this one at once
+    static uint32_t links = 0;
+    if (const uint32_t made = lobby::Links(); made != links) {
+      links = made;
+      g.said = g.hi_at = {};
+    }
     if (g.s.phase == Phase::kJoining) {
       if (now - g.hi_at > kHiEvery) {
         g.hi_at = now;

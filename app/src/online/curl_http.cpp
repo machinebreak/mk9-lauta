@@ -419,6 +419,7 @@ void WebSocket::Abort() {
 bool WebSocket::SendRaw(const uint8_t* data, size_t size) {
   Curl& c = Lib();
   size_t done = 0;
+  auto moved = std::chrono::steady_clock::now();
   while (done < size) {
     if (aborted_.load()) return false;
     size_t sent = 0;
@@ -428,12 +429,15 @@ bool WebSocket::SendRaw(const uint8_t* data, size_t size) {
       code = c.easy_send(static_cast<CURL*>(curl_), data + done, size - done, &sent);
     }
     if (code == CURLE_AGAIN) {
+      // (mk9-lauta, 2026-12-23: a dead link takes nothing more: not for ever, as WinHTTP's 8 s)
+      if (std::chrono::steady_clock::now() - moved > std::chrono::seconds(8)) return false;
       pollfd pfd{socket_, POLLOUT, 0};
       ::poll(&pfd, 1, 200);
       continue;
     }
     if (code != CURLE_OK) return false;
     done += sent;
+    moved = std::chrono::steady_clock::now();
   }
   return true;
 }
@@ -442,7 +446,10 @@ bool WebSocket::Fill() {
   Curl& c = Lib();
   uint8_t buffer[16384];
   for (;;) {
-    if (aborted_.load()) return false;
+    if (aborted_.load()) {
+      why_ = "closed here";
+      return false;
+    }
     size_t got = 0;
     CURLcode code;
     {
@@ -454,7 +461,10 @@ bool WebSocket::Fill() {
       ::poll(&pfd, 1, 200);
       continue;
     }
-    if (code != CURLE_OK || got == 0) return false;  // an error, or the server closed the connection
+    if (code != CURLE_OK || got == 0) {  // an error, or the server closed the connection
+      why_ = code != CURLE_OK ? std::string("curl: ") + c.easy_strerror(code) : "the lobby closed it";
+      return false;
+    }
     rx_.insert(rx_.end(), buffer, buffer + got);
     return true;
   }
@@ -530,6 +540,7 @@ bool WebSocket::Receive(std::string* message, size_t max_bytes) {
     switch (opcode) {
       case 0x8:  // close: answered, and the link is over
         SendFrame(0x8, payload.data(), std::min<size_t>(payload.size(), 2));
+        why_ = "the lobby closed it";
         return false;
       case 0x9:  // ping
         if (!SendFrame(0xA, payload.data(), payload.size())) return false;

@@ -25,6 +25,7 @@
 #include <ctime>
 #include <filesystem>
 #include <mutex>
+#include <random>
 #include <thread>
 
 #include <fmt/format.h>
@@ -44,7 +45,20 @@ using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
 constexpr size_t kMaxChat = 200;
-constexpr auto kPingEvery = std::chrono::seconds(25);
+
+// The link (mk9-lauta, 2026-12-23). A player's lobby (wired straight to the provider) said "no connection: retrying"
+// every 20 to 30 s, and after a second time their room was out of the list. Three things did it here: the game spoke
+// only every 25 s, and some networks forget a quiet connection before that; one that died without a word was found out
+// when the system gave up on it; and the new one said the name but not the room, which the lobby lets go with the old
+// one. Now a quiet link is asked for a word soon, one that does not answer is left at once, the next one says the
+// name, the room and what was waiting, and the screens tell the player only when that takes a while.
+constexpr auto kQuiet = std::chrono::seconds(10);         // nothing heard for this long: a ping
+constexpr auto kQuietInRoom = std::chrono::seconds(4);    // in a room (its players speak every 3 s; 12 s and one is gone)
+constexpr auto kNoAnswer = std::chrono::seconds(8);       // and nothing for this long after it: the link is dead
+constexpr auto kNoAnswerInRoom = std::chrono::seconds(5);
+constexpr auto kGrace = std::chrono::seconds(6);          // a link that fell is not told before this
+constexpr auto kLasted = std::chrono::seconds(5);         // one that lasted this long comes back at once
+constexpr auto kUnlisted = std::chrono::seconds(5);       // the open room missing from the list for this long: again
 
 // Once the DNS failed for the lobby's name, every connection after goes straight to its address (no 8 s wait first).
 std::atomic<bool> g_by_address{false};
@@ -347,6 +361,22 @@ std::string HttpUrl(const Url& url, const std::string& path) {
 
 class Client {
  public:
+  // The room this game hosts, as its message for the lobby (null: none), said now and at every new link.
+  void Host(json message) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      host_ = std::move(message);
+      host_said_ = Clock::now();
+      host_wrong_ = {};
+      if (!running_) return;
+      PushLocked(host_.is_null() ? json{{"t", "unhost"}} : host_);
+    }
+    send_cv_.notify_one();
+  }
+
+  uint32_t Links() const { return links_.load(std::memory_order_relaxed); }
+  bool Fragile() const { return fragile_.load(std::memory_order_relaxed); }
+
   void Start(const std::string& name) {
     std::unique_lock<std::mutex> lock(mutex_);
     wanted_name_ = name;
@@ -375,7 +405,9 @@ class Client {
     if (sender_.joinable()) sender_.join();
     std::lock_guard<std::mutex> lock(mutex_);
     running_ = false;
+    host_ = nullptr;
     state_.link = Link::kOff;
+    state_.up = false;
     ++state_.version;
   }
 
@@ -654,35 +686,87 @@ class Client {
   void Run() {
     int retry_s = 1;
     while (!Stopping()) {
-      SetLink(Link::kConnecting);
+      Down(Link::kConnecting);
+      bool lasted = false;
       if (Connect()) {
-        retry_s = 1;
-        SetLink(Link::kOnline);
         std::string name, country;
         {
           std::lock_guard<std::mutex> lock(mutex_);
           name = wanted_name_;
           country = country_;
+          heard_ = up_at_ = Clock::now();
+          asked_ = false;
+          got_ = got_bytes_ = 0;
+          drop_why_.clear();
         }
         json hello = {{"t", "hello"}, {"v", 2}, {"sub", true}, {"name", name}};
         if (!country.empty()) hello["country"] = country;
         SendNow(hello);
         // mk9-lauta (2026-11-11): a new link is nobody's guest: the room's join again (the profile room's comes with
-        // the lobby's "me", once it has said the name)
-        json join;
+        // the lobby's "me", once it has said the name). mk9-lauta (2026-12-23): and nobody's host
+        json join, host;
         {
           std::lock_guard<std::mutex> lock(mutex_);
           if (!guest_room_.empty()) join = JoinLocked();
+          host = host_;
+          host_said_ = Clock::now();
+          host_wrong_ = {};
         }
         if (!join.is_null()) SendNow(join);
-        ReceiveLoop();
+        if (!host.is_null()) SendNow(host);
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          ready_ = state_.up = true;  // what was waiting goes after those
+          state_.link = Link::kOnline;
+          ++state_.version;
+        }
+        links_.fetch_add(1, std::memory_order_relaxed);
+        send_cv_.notify_one();
+        const std::string why = ReceiveLoop();
         CloseSocket();
+        lasted = Fell(why);
       }
       if (Stopping()) break;
-      SetLink(Link::kRetrying);
-      for (int i = 0; i < retry_s * 10 && !Stopping(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-      retry_s = std::min(retry_s * 2, 30);
+      Down(Link::kRetrying);
+      // one that had lasted comes back at once (not everybody's at the same instant: the lobby itself may have started
+      // again); one that does not come, or falls right away, waits more each time
+      int wait_ms = retry_s * 1000;
+      if (lasted) {
+        retry_s = 1;
+        wait_ms = 100 + int(std::random_device{}() % 600);
+      } else {
+        retry_s = std::min(retry_s * 2, 30);
+      }
+      for (; wait_ms > 0 && !Stopping(); wait_ms -= 100) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+  }
+
+  // No link: the screens are told, but for the first seconds of one that fell (kGrace).
+  void Down(Link link) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_.link == link || (state_.link == Link::kOnline && Clock::now() - down_at_ < kGrace)) return;
+    state_.link = link;
+    ++state_.version;
+  }
+
+  // The link that was up fell: into the log with why. true: it had lasted.
+  bool Fell(const std::string& why) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = Clock::now();
+    ready_ = state_.up = false;
+    ++state_.version;
+    down_at_ = now;
+    if (stopping_) return false;
+    const auto seconds = [](Clock::duration d) { return std::chrono::duration<double>(d).count(); };
+    REXLOG_WARN("[lobby] the connection fell after {:.1f} s ({}; {} messages, {} bytes received, the last {:.1f} s "
+                "before): connecting again", seconds(now - up_at_), drop_why_.empty() ? why : drop_why_, got_, got_bytes_,
+                seconds(now - heard_));
+    // twice in three minutes: a network that cuts it (by its time, by what goes through it, by a big message)
+    if (last_fall_ != Clock::time_point{} && now - last_fall_ < std::chrono::minutes(3) && !fragile_.exchange(true)) {
+      REXLOG_WARN("[lobby] this connection keeps falling: no pictures through it from now on");
+    }
+    last_fall_ = now;
+    return now - up_at_ >= kLasted;
   }
 
 #if defined(_WIN32)
@@ -766,14 +850,12 @@ class Client {
       connect_ = connect;
       socket_ = socket;
     }
-    last_ping_ = Clock::now();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       state_.link_error.clear();
       state_.link_code = state_.link_status = 0;
     }
     REXLOG_INFO("[lobby] connected to {}{}", text, address_set ? " (at its address: no DNS)" : "");
-    send_cv_.notify_one();
     return true;
   }
 #else
@@ -831,14 +913,12 @@ class Client {
       std::lock_guard<std::mutex> lock(socket_mutex_);
       socket_ = std::move(socket);
     }
-    last_ping_ = Clock::now();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       state_.link_error.clear();
       state_.link_code = state_.link_status = 0;
     }
     REXLOG_INFO("[lobby] connected to {}{}", text, address_set ? " (at its address: no DNS)" : "");
-    send_cv_.notify_one();
     return true;
   }
 #endif
@@ -855,7 +935,8 @@ class Client {
     connect_ = session_ = nullptr;
   }
 
-  void ReceiveLoop() {
+  // Until the link is over: why.
+  std::string ReceiveLoop() {
     std::string message;
     std::vector<char> buffer(64 * 1024);
     for (;;) {
@@ -864,13 +945,17 @@ class Client {
         std::lock_guard<std::mutex> lock(socket_mutex_);
         socket = socket_;
       }
-      if (!socket) return;
+      if (!socket) return "closed here";
       DWORD read = 0;
       WINHTTP_WEB_SOCKET_BUFFER_TYPE type{};
-      if (WinHttpWebSocketReceive(socket, buffer.data(), DWORD(buffer.size()), &read, &type) != NO_ERROR) return;
-      if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) return;
+      if (const DWORD error = WinHttpWebSocketReceive(socket, buffer.data(), DWORD(buffer.size()), &read, &type);
+          error != NO_ERROR) {
+        return fmt::format("WinHTTP error {}", error);
+      }
+      if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) return "the lobby closed it";
+      Heard(read);
       message.append(buffer.data(), read);
-      if (message.size() > 256 * 1024) return;
+      if (message.size() > 256 * 1024) return "a message too long";
       if (type == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE)
         continue;
       OnMessage(message);
@@ -888,7 +973,8 @@ class Client {
     if (socket) socket->Abort();  // a receive waiting on it returns at once; it goes when its last user lets go
   }
 
-  void ReceiveLoop() {
+  // Until the link is over: why.
+  std::string ReceiveLoop() {
     std::string message;
     for (;;) {
       std::shared_ptr<net::WebSocket> socket;
@@ -896,76 +982,110 @@ class Client {
         std::lock_guard<std::mutex> lock(socket_mutex_);
         socket = socket_;
       }
-      if (!socket) return;
-      if (!socket->Receive(&message, 256 * 1024)) return;
+      if (!socket) return "closed here";
+      if (!socket->Receive(&message, 256 * 1024)) return socket->Why();
+      Heard(message.size());
       OnMessage(message);
       message.clear();
     }
   }
 #endif
 
-  // Sends what is queued, and a ping every 25 s, while the link is up.
+  // Something came through the link: it is alive.
+  void Heard(size_t bytes) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    heard_ = Clock::now();
+    asked_ = false;
+    got_bytes_ += bytes;
+  }
+
+  // mutex_ held: the open room this game hosts is not in the lobby's list as it should be (what it said got lost with a
+  // link, or a quick match took the room and never came), for a while now: said again.
+  bool UnlistedLocked(Clock::time_point now) {
+    if (host_.is_null() || !host_.value("open", false)) return false;
+    const std::string code = host_.value("room", ""), status = host_.value("status", "");
+    const bool right = std::any_of(state_.rooms.begin(), state_.rooms.end(), [&](const lobby::Room& r) {
+      return r.code == code && r.playing == (status == "playing");
+    });
+    if (right) {
+      host_wrong_ = {};
+      return false;
+    }
+    if (host_wrong_ == Clock::time_point{}) host_wrong_ = now;
+    if (now - host_wrong_ < kUnlisted || now - host_said_ < kUnlisted) return false;
+    host_wrong_ = {};
+    host_said_ = now;
+    return true;
+  }
+
+  // Sends what is queued while the link is up, and watches over it (kQuiet).
   void SendLoop() {
     for (;;) {
       std::string text;
+      bool dead = false, queued = false;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        send_cv_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_ || (!outbox_.empty() && Up()); });
+        send_cv_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_ || (!outbox_.empty() && ready_); });
         if (stopping_) return;
-        if (Up() && Clock::now() - last_ping_ > kPingEvery) {
-          last_ping_ = Clock::now();
+        const auto now = Clock::now();
+        const bool room = !guest_room_.empty() || !host_.is_null();
+        if (!ready_) {
+          if (state_.link == Link::kOnline && now - down_at_ > kGrace) {
+            state_.link = Link::kRetrying;
+            ++state_.version;
+          }
+        } else if (asked_ && now - asked_at_ > (room ? kNoAnswerInRoom : kNoAnswer)) {
+          dead = true;
+          drop_why_ = "it went silent: no answer to a ping";
+        } else if (!asked_ && now - heard_ > (room ? kQuietInRoom : kQuiet)) {
+          asked_ = true;
+          asked_at_ = now;
           text = R"({"t":"ping"})";
-        } else if (!outbox_.empty() && Up()) {
+        } else if (UnlistedLocked(now)) {
+          REXLOG_INFO("[lobby] the room {} is not in the list as it should: said again", host_.value("room", ""));
+          text = host_.dump(-1, ' ', false, json::error_handler_t::replace);
+        } else if (!outbox_.empty()) {
           text = std::move(outbox_.front());
           outbox_.pop_front();
+          queued = true;
         }
       }
-      if (!text.empty()) SendText(text);
+      if (dead) {
+        CloseSocket();  // the receiving thread connects again
+      } else if (!text.empty() && !SendText(text)) {
+        if (queued) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          outbox_.push_front(std::move(text));  // for the next link
+        }
+        CloseSocket();
+      }
     }
   }
 
 #if defined(_WIN32)
-  bool Up() {
-    std::lock_guard<std::mutex> lock(socket_mutex_);
-    return socket_ != nullptr;
-  }
-
   void SendNow(const json& message) { SendText(message.dump(-1, ' ', false, json::error_handler_t::replace)); }
 
-  void SendText(const std::string& text) {
+  bool SendText(const std::string& text) {
     std::lock_guard<std::mutex> lock(socket_mutex_);  // one send at a time; receiving goes on meanwhile
-    if (!socket_) return;
-    WinHttpWebSocketSend(socket_, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, const_cast<char*>(text.data()),
-                         DWORD(text.size()));
+    return socket_ && WinHttpWebSocketSend(socket_, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                                           const_cast<char*>(text.data()), DWORD(text.size())) == NO_ERROR;
   }
 #else
-  bool Up() {
-    std::lock_guard<std::mutex> lock(socket_mutex_);
-    return socket_ != nullptr;
-  }
-
   void SendNow(const json& message) { SendText(message.dump(-1, ' ', false, json::error_handler_t::replace)); }
 
-  void SendText(const std::string& text) {
+  bool SendText(const std::string& text) {
     std::shared_ptr<net::WebSocket> socket;
     {
       std::lock_guard<std::mutex> lock(socket_mutex_);
       socket = socket_;
     }
-    if (socket) socket->SendText(text);  // one frame at a time (curl_http.h); receiving goes on meanwhile
+    return socket && socket->SendText(text);  // one frame at a time (curl_http.h); receiving goes on meanwhile
   }
 #endif
 
   bool Stopping() {
     std::lock_guard<std::mutex> lock(mutex_);
     return stopping_;
-  }
-
-  void SetLink(Link link) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_.link == link) return;
-    state_.link = link;
-    ++state_.version;
   }
 
   static std::string Str(const json& m, const char* key) {
@@ -989,6 +1109,9 @@ class Client {
       room.country = Str(r, "cc");
       room.playing = Str(r, "status") == "playing";
       room.since = Int(r, "since");
+      // twice in the list: its host has a new link and the lobby has not let go of the old one yet (it waits 90 s)
+      const auto same = std::find_if(rooms.begin(), rooms.end(), [&](const Room& o) { return o.code == room.code; });
+      if (same != rooms.end()) rooms.erase(same);  // (oldest first: the new one's stays)
       rooms.push_back(std::move(room));
     }
     return rooms;
@@ -1038,6 +1161,7 @@ class Client {
     if (!m.is_object()) return;
     const std::string t = Str(m, "t");
     std::lock_guard<std::mutex> lock(mutex_);
+    ++got_;
     if (t == "pong") return;
     if (t == "sig") {
       json data = m.value("data", json());
@@ -1115,7 +1239,15 @@ class Client {
   std::deque<Event> events_, ice_, profiles_;
   std::string guest_room_, guest_id_;  // the room this game joined as its guest ("" none: Join)
   std::string pf_room_;                // this game's profile room (profiles.h; "" until the lobby says the name)
-  Clock::time_point last_ping_{};
+  json host_;                          // the room this game hosts, as said to the lobby (null none: Host)
+  Clock::time_point host_said_{}, host_wrong_{};  // when, and since when the list does not have it so
+  // the link: said hello (what is queued goes), a ping without its answer yet; since when, last heard, fallen
+  bool ready_ = false, asked_ = false;
+  Clock::time_point up_at_{}, heard_{}, asked_at_{}, down_at_{}, last_fall_{};
+  uint64_t got_ = 0, got_bytes_ = 0;   // the messages and bytes it brought
+  std::string drop_why_;               // why this game let go of it ("": it fell by itself)
+  std::atomic<uint32_t> links_{0};
+  std::atomic<bool> fragile_{false};
   std::thread worker_, sender_;
 
 #if defined(_WIN32)
@@ -1151,10 +1283,12 @@ void SetName(const std::string& name) { TheClient().Send({{"t", "name"}, {"name"
 void SetCountry(const std::string& country) { TheClient().SetCountry(country); }
 void Chat(const std::string& text) { TheClient().Send({{"t", "chat"}, {"text", text}}); }
 void Host(const std::string& room, const std::string& title, bool open, bool playing) {
-  TheClient().Send({{"t", "host"}, {"room", room}, {"title", title}, {"open", open}, {"mode", "fight"},
+  TheClient().Host({{"t", "host"}, {"room", room}, {"title", title}, {"open", open}, {"mode", "fight"},
                     {"status", playing ? "playing" : "waiting"}});
 }
-void Unhost() { TheClient().Send({{"t", "unhost"}}); }
+void Unhost() { TheClient().Host(nullptr); }
+uint32_t Links() { return TheClient().Links(); }
+bool Fragile() { return TheClient().Fragile(); }
 void Join(const std::string& room, const std::string& id) { TheClient().Join(room, id); }
 void Quick() { TheClient().Send({{"t", "quick"}, {"mode", "fight"}}); }
 void SigToHost(const std::string& room, const nlohmann::json& data) {
