@@ -65,8 +65,24 @@ Besides:
   with ARM's own decoder (`tools/android/astc_check`): 56 dB the DXT1, 49 dB the DXT5, some 12 and 170 ns a block on
   a PC. DXT5A and DXN, which this game hardly uses, are decoded to one and two bytes a texel. Without ASTC all of them
   are decoded.
-- **One pipeline at a time on Mali and PowerVR** (`mk9_pipeline_workers`): the port of another game with this same
-  renderer found their drivers crashing with several at once.
+- **One pipeline at a time**, whatever the GPU (`mk9_pipeline_workers`). The port of another game with this same renderer
+  found the drivers of Mali and PowerVR crashing with several at once;
+  [Epic](https://forums.unrealengine.com/t/android-vulkan-psoprecache/2698274) knows of crashes in the shader compiler of
+  Adreno 700 drivers, still not fixed, that stopped with a single thread; and
+  [older Mali drivers](https://community.arm.com/support-forums/f/graphics-gaming-and-vr-forum/54875/vulkan-s-creategraphicspipelines-takes-too-much-time)
+  make one at a time anyway. Letting a pipeline go and saving the driver's cache wait for their turn too
+  (`plume_vulkan.cpp`, `LockSerialPipelines`).
+- **Pipelines made ahead.** The APK carries a list of the pairs of shaders and states the game draws with
+  (`pipeline_list.bin`): each is built by a background thread, below the game's in priority, once the game has loaded its
+  two shaders, and a fight waits for those it still lacks as it starts, 15 seconds at most (`render/pipeline.cpp`). The
+  most asked for go first. What a phone draws that the list lacks goes to its own file in the app's folder.
+  - It is the PC release's list without what 14 Arcade runs of three random fights never asked for: 2,661 of 5,380
+    (`tools/android/pipeline_list.py`, from runs with `--mk9_pipeline_use_log=<file>`; `tools/android/build_apk.ps1` packs
+    `out/pc/pipeline_list_phone.bin`). A run asks for some 230. With this list 453 are built as the game starts and some
+    82 with each fight, not 1,074 and 160, and three of a run's are missing: a PC's cores make the whole list in no time,
+    a phone's do not.
+  - With 4 GB of memory a built one is let go at once, and the driver's cache gives it back when a draw asks for it
+    (`mk9_prebuild_keep`).
 - **Fewer passes, that read less** (`renut_vulkan_tile_passes`). A phone's GPU draws by tiles: it reads a pass's images
   from memory at its start and writes them back at its end, which is most of what it asks of the memory, and of the
   battery. The same frame of a paused fight, at 480p, went from 80 MB of it to 28 and from 14 passes to 9, with no

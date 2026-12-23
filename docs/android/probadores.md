@@ -26,8 +26,8 @@ corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versió
 3. Copiá la ISO al celular (por cable, desde la PC, a la carpeta Descargas por ejemplo). Tiene que ser el archivo `.iso`:
    si lo bajaste comprimido (`.zip`, `.rar`, `.7z`), descomprimilo antes. Si está en Drive o en otra nube, bajalo primero.
 4. En el juego tocá **Elegir la ISO...** y buscala. Se revisa que sea la versión europea y se copian ~7 GB a la carpeta
-   del juego. Tarda unos minutos: dejá el juego abierto (la pantalla no se apaga sola). Si se corta, abrilo de nuevo y
-   elegí la ISO otra vez: lo que había quedado a medias se borra solo.
+   del juego. Tarda unos minutos y mientras tanto podés usar otra app: una notificación dice cuánto va. Si se corta,
+   abrilo de nuevo y elegí la ISO otra vez: lo que había quedado a medias se borra solo.
 5. Listo: el juego arranca. Las próximas veces abre directo.
 
 Si ya tenés el juego instalado y sale una beta nueva, el menú (el botón de arriba a la izquierda) la encuentra en
@@ -80,9 +80,17 @@ a 60 en gama media y alta (30 o más en gama baja) y sin que el calor lo frene.
 4. Mandá los logs (ícono **MK9 logs**) con el modelo del celular y el escenario.
 
 Cada minuto, los logs anotan una línea `[perf]` con la velocidad del juego y de la imagen (el promedio y el segundo
-más lento), qué parte de los cuadros se dibujó, el estado térmico de Android (0 normal, 1 leve, 2 moderado, 3 severo:
-desde ahí Android baja la velocidad del celular) y la temperatura de la batería. Con un escenario ya ayuda; con varios,
-mejor.
+más lento), qué parte de los cuadros se dibujó, cuánto trabajó el procesador en cada cuadro, el estado térmico de Android
+(0 normal, 1 leve, 2 moderado, 3 severo: desde ahí Android baja la velocidad del celular) y la temperatura de la batería.
+Con un escenario ya ayuda; con varios, mejor.
+
+## Qué probar además
+
+- **Una llamada, o ir a otra app, en plena pelea**: el juego se tiene que callar y, al volver, estar en su menú de pausa
+  con el sonido andando.
+- **Mandar el código de la sala por WhatsApp**: la sala sigue abierta y una notificación avisa cuando entra tu rival.
+- **Conectar o sacar los auriculares** (con cable o Bluetooth) mientras jugás: el sonido tiene que seguir.
+- **Apagar la pantalla un rato** y volver.
 
 ## Lo que se sabe hasta ahora
 
@@ -93,7 +101,16 @@ mejor.
   del juego. Hasta la beta 3 se descomprimían y ocupaban entre cuatro y ocho veces más, y a un celular con poca memoria
   Android le podía cerrar el juego. Desde la beta 4 se pasan a ASTC, que sí leen. Si alguna textura se ve mal, los
   logs dicen cómo se cargan.
-- **Batería y calor**: desde la beta 4 cada cuadro mueve menos de la mitad de memoria que antes, con la misma imagen.
+- **Batería y calor**: desde la beta 4 cada cuadro mueve menos de la mitad de memoria que antes, con la misma imagen. Y
+  las betas 1 a 3 tenían un núcleo del procesador ocupado todo el tiempo sin hacer nada (un error de SDL, arreglado).
+- **Salir del juego un momento**: desde la beta 4, al ir a otra app el juego se pausa, se calla y casi no gasta. Antes
+  seguía andando y sonando de fondo. Una sala abierta sigue abierta hasta 15 minutos (antes, al que entraba nadie le
+  contestaba); la primera vez Android pide permiso para las notificaciones. Una pelea online no se puede pausar: sigue en
+  silencio hasta que vuelvas.
+- **Cierres al abrir y con el sonido**: desde la beta 4 están los arreglos de SDL (la ventana, el sonido y los mandos)
+  para un cierre al arrancar en algunos Mali y otro cuando Android corta el sonido.
+- **Primeras peleas**: desde la beta 4 el celular prepara los gráficos de cada escenario y luchador durante las cargas;
+  la primera vez puede salir "Preparando los gráficos" antes de la pelea.
 - **Las GPU de cada celular**: las betas 1 a 3 le pedían a Vulkan cosas que la mayoría de los celulares no tiene, y
   según el driver el juego no abría, se cerraba o dibujaba mal. Desde la beta 4 usa lo que cada GPU tiene. Está
   revisado en una PC que se hace pasar por esos celulares (Mali-G52, G57, G76 y G720, Adreno 610, 618, 650 y 740,
