@@ -115,6 +115,7 @@ struct HostTexture {
   // 'resolves' counts the resolves into it.
   std::unique_ptr<HostTexture> words;  // a bare target: texture and layout
   std::unique_ptr<plume::RenderFramebuffer> depth_framebuffer;
+  std::unique_ptr<plume::RenderFramebuffer> depth_alone_framebuffer;  // mk9-lauta: without the words (tile_passes)
   // banjo-nx (2026-10-18): a resolve destination as the target of DrawResolveCopy (draw.cpp), made at its first one.
   std::unique_ptr<plume::RenderFramebuffer> copy_framebuffer;
   uint64_t resolves = 0;

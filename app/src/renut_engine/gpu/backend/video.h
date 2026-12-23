@@ -21,6 +21,7 @@
 
 #include <plume_render_interface.h>
 
+#include "renut_engine/gpu/render/draw_sets.h"
 #include "renut_engine/gpu/render/upload_ring.h"
 
 namespace renut::gpu {
@@ -36,6 +37,8 @@ constexpr uint32_t kNullTextureSlot = 0;        // 2D, transparent black; retire
 constexpr uint32_t kNullTexture3DSlot = 1;
 constexpr uint32_t kNullTextureCubeSlot = 2;
 constexpr uint32_t kFirstDynamicTextureSlot = 3;
+// mk9-lauta (2026-12-22): one of integers, where the draws bind sets of their own (render/draw_sets.h PerDraw).
+constexpr uint32_t kNullTextureUintSlot = kTextureDescriptorCount - 1;
 constexpr uint32_t kLinearClampSamplerSlot = 0;
 constexpr uint32_t kPointClampSamplerSlot = 1;
 constexpr uint32_t kFirstDynamicSamplerSlot = 2;
@@ -149,8 +152,12 @@ struct VideoState {
   std::atomic<bool> resize_requested{false};
 
   // Bindless tables, shared by every pipeline layout.
+  // Written through SetTextureSlotLocked and SetSamplerSlotLocked only. mk9-lauta (2026-12-22): null where each draw
+  // binds a set of its own (render/draw_sets.h PerDraw).
   std::unique_ptr<plume::RenderDescriptorSet> texture_set;
   std::unique_ptr<plume::RenderDescriptorSet> sampler_set;
+  // mk9-lauta (2026-12-22): Vulkan: both tables again as the one set the game's draws bind (render/draw_sets.h).
+  std::unique_ptr<plume::RenderDescriptorSet> draw_table_set;
   std::vector<bool> texture_slot_used;
   uint32_t texture_slots_in_use = 0;  // dynamic slots taken (TextureSlotsInUseLocked)
   std::vector<bool> sampler_slot_used;
@@ -160,6 +167,8 @@ struct VideoState {
   std::unique_ptr<plume::RenderTextureView> null_texture_3d_view;
   std::unique_ptr<plume::RenderTexture> null_texture_cube;
   std::unique_ptr<plume::RenderTextureView> null_texture_cube_view;
+  std::unique_ptr<plume::RenderTexture> null_texture_uint;  // kNullTextureUintSlot
+  std::unique_ptr<plume::RenderTextureView> null_texture_uint_view;
   // banjo-nx: banjo_renut_diag_poison_slots' magenta texture, which slots given back point at (null without the key).
   std::unique_ptr<plume::RenderTexture> poison_texture;
   std::unique_ptr<plume::RenderTextureView> poison_texture_view;
@@ -183,6 +192,10 @@ struct VideoState {
   std::unique_ptr<plume::RenderPipeline> depth_resolve_pipeline[2];
   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): the same with the words target's writes masked off.
   std::unique_ptr<plume::RenderPipeline> depth_resolve_float_pipeline[2];
+  // mk9-lauta (2026-12-23): renut_vulkan_tile_passes on Vulkan: the GPU draws by tiles, so what a pass has bound costs a
+  // read and a write of all of it. The depth only again, for a pass without the words target.
+  bool tile_passes = false;
+  std::unique_ptr<plume::RenderPipeline> depth_resolve_alone_pipeline[2];
   // Host mip levels of scaled resolve destinations (textures.cpp); null when
   // it failed to build, which leaves them single-level.
   std::unique_ptr<plume::RenderShader> texture_mip_ps;
@@ -317,6 +330,12 @@ public:
   static uint32_t AllocateTextureSlotLocked();
   static void SetTextureSlotLocked(uint32_t slot, plume::RenderTexture *texture,
                                    plume::RenderTextureView *view);
+  static void SetSamplerSlotLocked(uint32_t slot, plume::RenderSampler *sampler);
+  // For draws of the utility layout (set before): the bindless tables, and before each draw its push constants.
+  // mk9-lauta (2026-12-22): where each draw binds a set of its own (render/draw_sets.h PerDraw), the push binds it.
+  static void BindUtilityTablesLocked(plume::RenderCommandList *cmd, UtilityReads reads = UtilityReads::Texture);
+  static void PushUtilityLocked(plume::RenderCommandList *cmd, UtilityPush push,
+                                UtilityReads reads = UtilityReads::Texture);
   // Rewritten to the null texture once the in-flight frames are done with it.
   static void FreeTextureSlotLocked(uint32_t slot);
   // The bindless texture slots taken (freed ones count until the in-flight

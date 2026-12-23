@@ -45,9 +45,13 @@ REXCVAR_DEFINE_BOOL(renut_capture_overlay, false, "Banjo/Renut",
 
 // banjo-nx (2026-10-18, the deko3d depth of field): one of the game's textures on screen and in the captures in place of
 // the frame, to compare a pass's inputs between the back ends (the [trace] resolve lines name the headers).
+// mk9-lauta (2026-12-23): the same frames of a paused fight drawn the two ways, to compare them pixel by pixel.
+REXCVAR_DEFINE_DOUBLE(renut_vulkan_tile_passes_until_s, 0.0, "MK9/Renderer",
+                      "Test: renut_vulkan_tile_passes goes off this many seconds after the first frame (0: it stays)");
 REXCVAR_DEFINE_STRING(banjo_renut_diag_show_texture, "", "Banjo/Renut",
                       "Diagnostic: show the host texture of this guest texture header (hex address, as the [trace] "
-                      "resolve lines name them) instead of the frame, on screen and in captures");
+                      "resolve lines name them; or \"scene\", the drawing before its post-processing and its text) "
+                      "instead of the frame, on screen and in captures");
 REXCVAR_DEFINE_DOUBLE(banjo_renut_diag_show_gamma, 1.0, "Banjo/Renut",
                       "Diagnostic: banjo_renut_diag_show_texture's exponent (depth near 1 shows with 64 or so)");
 
@@ -277,8 +281,7 @@ void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uin
 
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setPipeline(s.present_pipeline.get());
-  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  Video::BindUtilityTablesLocked(cmd, UtilityReads::Present);
 
   UtilityPush push{};
   // The frame's share of the texture, less what the fit trims from its edges.
@@ -298,7 +301,7 @@ void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uin
                                  ? g_gamma.slot
                                  : 0u;
   push.param1 = std::bit_cast<float>(ramp_slot);
-  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  Video::PushUtilityLocked(cmd, push, UtilityReads::Present);
   cmd->drawInstanced(3, 1, 0, 0);
 }
 
@@ -467,10 +470,9 @@ void ServeCaptureLocked(VideoState &s, const PresentImage *image) {
 
 // banjo_renut_diag_show_texture: the texture to show instead of the frame, when it has a 2D host texture and slot.
 bool DiagTextureImageLocked(PresentImage &out) {
-  static const u32 va = [] {
-    const std::string v = REXCVAR_GET(banjo_renut_diag_show_texture);
-    return v.empty() ? 0u : u32(std::strtoul(v.c_str(), nullptr, 16));
-  }();
+  static const std::string asked = REXCVAR_GET(banjo_renut_diag_show_texture);
+  static const u32 named = asked.empty() ? 0u : u32(std::strtoul(asked.c_str(), nullptr, 16));
+  const u32 va = asked == "scene" ? SceneTextureLocked() : named;
   if (!va)
     return false;
   HostTexture *t = FindHostTextureLocked(va);
@@ -520,6 +522,14 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   if (s.swap_chain->needsResize() || s.resize_requested.exchange(false, std::memory_order_acq_rel))
     RebuildSwapChain(s);
   UpdateGammaRampLocked(s);  // sa2-nx (2026-10-20): before the capture and the scan-out, which both apply it
+  if (const double until = REXCVAR_GET(renut_vulkan_tile_passes_until_s); until > 0.0 && s.tile_passes) {
+    static const auto first = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - first).count() >= until) {
+      s.tile_passes = false;
+      plume::SetVulkanTilePasses(false);
+      RGPU_INFO("Passes: no longer made for a GPU that draws by tiles (renut_vulkan_tile_passes_until_s)");
+    }
+  }
   ServeCaptureLocked(s, image);  // banjo-nx: test captures (banjo_renut_capture.h)
   if (s.swap_framebuffers.empty()) {
     // Minimized or failed resize: keep the frame ring moving without a present.
@@ -567,7 +577,8 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     covers = fit.viewport.x <= 0.0f && fit.viewport.y <= 0.0f && fit.viewport.x + fit.viewport.width >= float(out_w) &&
              fit.viewport.y + fit.viewport.height >= float(out_h);
   }
-  if (!covers)
+  // mk9-lauta (2026-12-23): a GPU that draws by tiles clears them for nothing, and reads an older frame into them if not.
+  if (!covers || s.tile_passes)
     cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
 
   if (scan_out)

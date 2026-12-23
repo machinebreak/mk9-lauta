@@ -100,10 +100,10 @@ std::string ActivityPath(bool native_library_dir) {
 
 bool IsAdreno() { return access("/dev/kgsl-3d0", F_OK) == 0; }
 
-bool WantTurnip(bool system_usable) {
+bool WantTurnip(bool system_complete) {
   const std::string choice = REXCVAR_GET(mk9_gpu_driver);
   if (choice == "system" || !IsAdreno()) return false;
-  return choice == "turnip" || !system_usable;
+  return choice == "turnip" || !system_complete;
 }
 
 bool LoadTurnip(std::string* why) {

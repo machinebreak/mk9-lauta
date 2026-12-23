@@ -228,6 +228,8 @@ namespace plume {
         VulkanDevice *device = nullptr;
 
         VulkanDescriptorSet(VulkanDevice *device, const RenderDescriptorSetDesc &desc);
+        // mk9-lauta (2026-12-22): one of a pool that is the caller's (Renut's render/draw_sets.cpp): bound, not written here.
+        VulkanDescriptorSet(VulkanDevice *device, VkDescriptorSet vk) : vk(vk), device(device) { }
         ~VulkanDescriptorSet() override;
         void setBuffer(uint32_t descriptorIndex, const RenderBuffer *buffer, uint64_t bufferSize, const RenderBufferStructuredView *bufferStructuredView, const RenderBufferFormattedView *bufferFormattedView) override;
         void setTexture(uint32_t descriptorIndex, const RenderTexture *texture, RenderTextureLayout textureLayout, const RenderTextureView *textureView) override;
@@ -298,9 +300,17 @@ namespace plume {
         bool depthAttachmentReadOnly = false;
         uint32_t width = 0;
         uint32_t height = 0;
+        // mk9-lauta (2026-12-23): the pass's description, and the passes that differ from it in what they do with its
+        // images (SetVulkanTilePasses), by which of them they clear: bit i the colour i, then the depth and the stencil.
+        static constexpr uint32_t ClearDepthBit = 8, ClearStencilBit = 9;
+        std::vector<VkAttachmentDescription> attachments;
+        std::vector<VkAttachmentReference> colorReferences;
+        VkAttachmentReference depthReference = {};
+        mutable std::vector<std::pair<uint32_t, VkRenderPass>> clearingPasses;
 
         VulkanFramebuffer(VulkanDevice *device, const RenderFramebufferDesc &desc);
         ~VulkanFramebuffer() override;
+        VkRenderPass passThatClears(uint32_t clears) const;
         uint32_t getWidth() const override;
         uint32_t getHeight() const override;
         bool contains(const VulkanTexture *attachment) const;
@@ -329,6 +339,13 @@ namespace plume {
         const VulkanPipelineLayout *activeGraphicsPipelineLayout = nullptr;
         const VulkanPipelineLayout *activeRaytracingPipelineLayout = nullptr;
         VkRenderPass activeRenderPass = VK_NULL_HANDLE;
+        uint32_t tracedDraws = 0;  // mk9-lauta (2026-12-23): MK9_TRACE_PASSES
+        uint32_t tracedFirst = 0;  // the first draw's vertices: 3 to 6 are a rectangle, which may cover the images whole
+        // Clears of whole images of targetFramebuffer that its next pass begins with (VulkanFramebuffer's bits).
+        uint32_t pendingClears = 0;
+        VkClearValue pendingClearColors[8] = {};
+        VkClearValue pendingClearDepth = {};
+        std::vector<const VulkanTexture *> discarded;  // discardTexture's, until a pass begins on them
 
         // Redundant state filtering. Vulkan state lives until the command buffer is reset, so a
         // bind that repeats what is already bound only costs driver time (on NVK, binding the same
@@ -398,7 +415,11 @@ namespace plume {
         void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
         void checkActiveRenderPass();
         void resetStateCache();
-        void endActiveRenderPass();
+        void endActiveRenderPass(const char *why = "?");
+        bool clearLater(const RenderRect *clearRects, uint32_t clearRectsCount) const;
+        void clearDiscarded();
+        bool takeDiscarded(const VulkanTexture *image);
+        void endActiveRenderPassFor(const RenderTexture *first, const RenderTexture *second, const char *why);
         void setDescriptorSet(VkPipelineBindPoint bindPoint, const VulkanPipelineLayout *pipelineLayout, const RenderDescriptorSet *descriptorSet, uint32_t setIndex);
     };
 
@@ -490,6 +511,9 @@ namespace plume {
         std::unique_ptr<RenderBuffer> nullBuffer;
         bool loadStoreOpNoneSupported = false;
         bool nullDescriptorSupported = false;
+        bool depthClampSupported = false;  // mk9-lauta (2026-12-22)
+        bool samplerAnisotropySupported = false;
+        bool astcDecodeModeSupported = false;
 #if defined(__SWITCH__)
         bool frameGenerationCapable = false;
 #endif

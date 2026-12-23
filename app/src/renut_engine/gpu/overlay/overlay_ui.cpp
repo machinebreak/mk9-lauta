@@ -947,7 +947,7 @@ bool EnsurePipeline() {
     return g_pipeline != nullptr;
   plume::RenderDevice *device = Video::Device();
   g_vs = CreateHostShader(device, RENUT_HOST_SHADER(overlay_vs), "overlay_vs");
-  g_ps = CreateHostShader(device, RENUT_HOST_SHADER(overlay_ps), "overlay_ps");
+  g_ps = CreateHostShader(device, RENUT_HOST_SHADER(overlay_ps), "overlay_ps", true);
   if (g_vs && g_ps) {
     const plume::RenderInputElement elements[] = {
         plume::RenderInputElement("POSITION", 0, 0, plume::RenderFormat::R32G32_FLOAT, 0,
@@ -1261,8 +1261,7 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
   cmd->setGraphicsPipelineLayout(State().utility_layout.get());
   cmd->setPipeline(g_pipeline.get());
-  cmd->setGraphicsDescriptorSet(State().texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(State().sampler_set.get(), 1);
+  Video::BindUtilityTablesLocked(cmd);
   const plume::RenderVertexBufferView vertex_view(vertices.ref, vertices.size);
   cmd->setVertexBuffers(0, &vertex_view, 1, &kVertexSlot);
   const plume::RenderIndexBufferView index_view(
@@ -1292,7 +1291,7 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
       continue;
     cmd->setScissors(plume::RenderRect(left, top, right, bottom));
     push.texture_index = it->second.slot;
-    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    Video::PushUtilityLocked(cmd, push);
     cmd->drawIndexedInstanced(command.index_count, 1, command.index_offset,
                               int32_t(command.vertex_offset), 0);
   }

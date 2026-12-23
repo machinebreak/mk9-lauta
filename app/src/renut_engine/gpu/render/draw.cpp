@@ -401,6 +401,8 @@ struct Bound {
   // banjo-nx: the uniform buffer sets 5-7 last bound (Vulkan), and their offsets.
   const plume::RenderDescriptorSet *constant_sets[3] = {};
   uint32_t constant_offsets[3] = {};
+  // mk9-lauta (2026-12-22): the last draw's own set (render/draw_sets.h PerDraw).
+  const plume::RenderDescriptorSet *own_set = nullptr;
 };
 Bound g_bound;
 
@@ -408,7 +410,7 @@ Bound g_bound;
 // most draws in a row reuse the vertex shader's constants, and many the pixel shader's.
 void BindConstantSet(plume::RenderCommandList *cmd, uint32_t set_index, plume::RenderDescriptorSet *set,
                      uint64_t offset) {
-  const uint32_t slot = set_index - kVertexConstantsSet;
+  const uint32_t slot = set_index - ConstantsSet(kVertexConstantsSet);
   const uint32_t offset32 = uint32_t(offset);
   if (g_bound.constant_sets[slot] == set && g_bound.constant_offsets[slot] == offset32)
     return;
@@ -427,8 +429,8 @@ bool SameReference(const plume::RenderBufferReference &a, const plume::RenderBuf
   return a.ref == b.ref && a.offset == b.offset;
 }
 
-// plume's Vulkan pipelines have one viewport and scissor per color target
-// (all dynamic), each of which a draw must have set; they all get the same.
+// Every color target gets the same viewport and scissor. mk9-lauta (2026-12-22): Vulkan's pipelines have one for all of
+// them (plume_vulkan.cpp): 'color_count' is 1 there.
 void SetViewport(plume::RenderCommandList *cmd, const plume::RenderViewport &viewport,
                  const plume::RenderRect &scissor, uint32_t color_count) {
   // Every index set so far is rewritten, so none keeps an older value.
@@ -1244,6 +1246,37 @@ bool GatherTargets(const GuestDevice &device, Targets &t) {
   return true;
 }
 
+// mk9-lauta (2026-12-22): whether the depth target does not reach over all of the colour one, in host pixels: 256x256
+// against 320x256 in the fights, and at a render scale below 1 the scene's against the post-processing buffers. Vulkan
+// asks every attachment to be at least the framebuffer's size (VUID-VkFramebufferCreateInfo-flags-04533), which plume
+// makes the smallest one's: with such a depth target bound, the rest of the colour one would be out of reach.
+bool DepthFallsShort(const Targets &t) {
+  return t.depth && t.color_count &&
+         (t.depth->scale.Size(t.depth->width) < t.scale.Size(t.width) ||
+          t.depth->scale.Size(t.depth->height) < t.scale.Size(t.height));
+}
+
+// Such a depth target, for a draw on Vulkan: left out when the draw does not use it (RB_DEPTHCONTROL's stencil, test and
+// write bits), as the post-processing's, or when its pixels are not the colour's (another render scale); otherwise the
+// draw keeps to what both have.
+void FitDepth(Targets &t, u32 depth_control) {
+  if (!DepthFallsShort(t))
+    return;
+  const bool used = (depth_control & 7) != 0;
+  static uint32_t logged = 0;
+  if (LogLimited(logged, 8)) {
+    RGPU_INFO("Depth target of {}x{} at {:.3g}x with a colour target of {}x{} at {:.3g}x (depth control {:X}): {}",
+              t.depth->width, t.depth->height, t.depth->scale.Factor(), t.width, t.height, t.scale.Factor(), depth_control,
+              used && t.depth->scale == t.scale ? "drawn where both reach" : "drawn without depth");
+  }
+  if (!used || t.depth->scale != t.scale) {
+    t.depth = nullptr;
+    return;
+  }
+  t.width = std::min(t.width, t.depth->width);
+  t.height = std::min(t.height, t.depth->height);
+}
+
 // gpu_profile: draws into 't', by their host size and attachments.
 uint32_t TargetsProfileLabel(const Targets &t) {
   HostSurface *first = t.color_count ? t.colors[0] : t.depth;
@@ -1272,6 +1305,37 @@ uint32_t ShaderProfileLabel(const Targets &t, const ShaderRecord *ps, const Pipe
   const uint32_t label = gpu_profile::Label(name);
   labels.emplace(k, label);
   return label;
+}
+
+// mk9-lauta (2026-12-23): what BindTargets bound last, and the list's passBreaks and the surfaces' epoch then: with no
+// more since, the pass on them is still open and they are still there.
+Targets g_open_targets;
+uint64_t g_open_breaks = UINT64_MAX;
+uint64_t g_open_epoch = UINT64_MAX;
+
+// On a GPU that draws by tiles a change of targets costs a write and a read of all of them. The game ends its frame on
+// one colour target and one depth target, taking now both, now the depth alone (its stencil), now the colour alone (the
+// 30 draws of the bars and the text): such a draw stays in the open pass, with the other target bound and left alone (no
+// depth test, no colour written). True: 'pass' has the targets to bind and 'key' is their pipeline's, which the list has
+// built ahead (pipeline.cpp, PassTwin).
+bool JoinPass(const Targets &t, PipelineKey &key, Targets &pass) {
+  auto &s = State();
+  const Targets &open = g_open_targets;
+  if (!s.tile_passes || !g_bound.framebuffer || g_open_breaks != s.command_list->passBreaks ||
+      g_open_epoch != SurfaceEpochLocked())
+    return false;
+  if (open.color_count != 1 || !open.depth || open.width != t.width || open.height != t.height ||
+      open.scale != t.scale || DepthFallsShort(open))
+    return false;
+  if (!(t.color_count == 1 && !t.depth && t.colors[0] == open.colors[0]) &&
+      !(t.color_count == 0 && t.depth == open.depth))
+    return false;
+  PipelineKey twin = key;
+  if (!PassTwin(twin) || twin.color_formats[0] != open.colors[0]->format || twin.depth_format != open.depth->format)
+    return false;
+  key = twin;
+  pass = open;
+  return true;
 }
 
 bool BindTargets(const Targets &t) {
@@ -1345,6 +1409,11 @@ bool BindTargets(const Targets &t) {
   if (g_bound.framebuffer != framebuffer) {
     State().command_list->setFramebuffer(framebuffer);
     g_bound.framebuffer = framebuffer;
+  }
+  if (State().tile_passes) {
+    g_open_targets = t;
+    g_open_breaks = State().command_list->passBreaks;
+    g_open_epoch = SurfaceEpochLocked();
   }
   return true;
 }
@@ -2140,6 +2209,15 @@ void FillTextures(const GuestDevice &device, u32 fetch_mask, SharedConstants &sc
     }
     sc.texture_indices[dim][r] = index;
     sc.sampler_indices[r] = SamplerWord(SamplerSlotLocked(fetch, binding.lod_scale));
+    // mk9-lauta (2026-12-23): said once each: half the phones' GPUs do not filter a 32-bit float (docs/android/gpus.md)
+    if (fx.float_sampled) {
+      static bool said[2] = {};
+      const bool filtered = fetch.MagFilter() != TextureFilter::Point || fetch.MinFilter() != TextureFilter::Point;
+      if (!std::exchange(said[filtered], true))
+        RGPU_INFO("A depth the game drew is sampled {} ({:08X}, filters {} {} {})",
+                  filtered ? "FILTERED" : "at its points", texture_va, u32(fetch.MagFilter()), u32(fetch.MinFilter()),
+                  u32(fetch.MipFilter()));
+    }
     if (memo) {
       m.va = texture_va;
       std::memcpy(m.device, fetch.dword, sizeof(m.device));
@@ -2970,7 +3048,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     std::memset(g_bound.zero_stream.cpu, 0, kZeroStreamSize);
   }
   const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-  const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+  const plume::RenderInputSlot zero_slot(IsVulkan() ? VulkanZeroStreamSlot(layout) : kZeroStreamSlot, 0);
   SetVertexBuffer(cmd, zero_view, zero_slot);
   return true;
 }
@@ -4529,6 +4607,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       g_targets_reuse.targets = targets;
     }
   }
+  if (IsVulkan())
+    FitDepth(targets, u32(device.dev().m_ControlPacket.DepthControl));  // mk9-lauta (2026-12-22)
   // banjo-nx (2026-10-20, NOT exact, banjo_renut_fur_shells = N > 1, the user's call): the fur family's meshes are drawn
   // once a shell, shell by shell (each shell draws every part of the body: RenderDoc of Ryujinx shows the same four
   // parts repeating); of each part's draws in a frame (the same shaders and index range) every Nth is drawn, the first
@@ -4760,6 +4840,14 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   if (textures_reused && targets_reuse_on)
     treuse.seq = chain.seq;
   g_handover_targets = nullptr;
+  // mk9-lauta (2026-12-22): without descriptor indexing the draw binds a set of its own textures, and the words name
+  // their places in it. From here on 'sc' has those.
+  plume::RenderDescriptorSet *own_set = nullptr;
+  if (draw_sets::PerDraw()) {
+    own_set = draw_sets::ForDraw(texture_mask, sc.texture_indices, sc.sampler_indices);
+    if (!own_set)
+      return false;
+  }
 
   const d3d::Device &dev = device.dev();
   const u8 *bools = reinterpret_cast<const u8 *>(&dev.m_Constants.VertexShaderB[0]);
@@ -5077,15 +5165,18 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   struct PipelineReuse {
     uint64_t seq = 0, lookups = 0, epoch = 0;
     plume::RenderPipeline *pipeline = nullptr;
+    bool joined = false;
   };
   static PipelineReuse preuse;
   plume::RenderPipeline *pipeline = nullptr;
+  Targets pass;
+  const bool joined = JoinPass(targets, key, pass);  // mk9-lauta (2026-12-23): 'key' is that pass's from here on
   // The prebuild epoch read once, before the test and the lookup (found by banjo-nx's verify run): a prebuild worker
   // finishing a specialised pipeline between this draw's lookup (which returned the generic one) and a later read
   // would put its bump into the stored epoch, and the next draw would reuse the generic pipeline.
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
   if (reused && preuse.pipeline && preuse.seq + 1 == hint.seq && preuse.lookups == PipelineLookupsLocked() &&
-      preuse.epoch == prebuild_epoch) {
+      preuse.epoch == prebuild_epoch && preuse.joined == joined) {
     pipeline = preuse.pipeline;
     if (reuse_verify) {
       plume::RenderPipeline *made = GetPipelineLocked(key, {host_vs, host_ps, &declaration->layout});
@@ -5100,23 +5191,34 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     pipeline = GetPipelineLocked(key, {host_vs, host_ps, &declaration->layout});
   }
   if (reuse_on)
-    preuse = {hint.seq, PipelineLookupsLocked(), prebuild_epoch, pipeline};
-  if (!pipeline || !BindTargets(targets))
+    preuse = {hint.seq, PipelineLookupsLocked(), prebuild_epoch, pipeline, joined};
+  if (!pipeline || !BindTargets(joined ? pass : targets))
     return false;
   plume::RenderCommandList *cmd = s.command_list;
-  SetViewport(cmd, viewport.viewport, viewport.scissor, targets.color_count);
+  SetViewport(cmd, viewport.viewport, viewport.scissor, IsVulkan() ? 1 : targets.color_count);
 
   if (!g_bound.layout) {
     cmd->setGraphicsPipelineLayout(s.draw_layout.get());
-    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 1);
-    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 2);
-    cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 3);
-    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 4);
+    if (IsVulkan()) {
+      // mk9-lauta (2026-12-22): one set (render/draw_sets.h): the table, or this draw's below
+      if (s.draw_table_set)
+        cmd->setGraphicsDescriptorSet(s.draw_table_set.get(), kDrawTableSet);
+      g_bound.own_set = nullptr;
+    } else {
+      cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+      cmd->setGraphicsDescriptorSet(s.texture_set.get(), 1);
+      cmd->setGraphicsDescriptorSet(s.texture_set.get(), 2);
+      cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 3);
+      cmd->setGraphicsDescriptorSet(s.texture_set.get(), 4);
+    }
     g_bound.layout = true;
     g_bound.pipeline = nullptr;
     std::fill(std::begin(g_bound.root_set), std::end(g_bound.root_set), false);
     std::fill(std::begin(g_bound.constant_sets), std::end(g_bound.constant_sets), nullptr);
+  }
+  if (own_set && g_bound.own_set != own_set) {
+    cmd->setGraphicsDescriptorSet(own_set, kDrawTableSet);
+    g_bound.own_set = own_set;
   }
   if (g_bound.pipeline != pipeline) {
     // banjo-nx: NVK's prefetch hint (the Switch); the record worker gives it itself, on the core that binds.
@@ -5171,9 +5273,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
         g_bound.shared_words_set = false;
       }
 #endif
-      BindConstantSet(cmd, kVertexConstantsSet, vs_alloc.float_constants_set, vs_alloc.ref.offset);
-      BindConstantSet(cmd, kPixelConstantsSet, ps_alloc.float_constants_set, ps_alloc.ref.offset);
-      BindConstantSet(cmd, kSharedConstantsSet, sc_alloc.shared_constants_set, sc_alloc.ref.offset);
+      BindConstantSet(cmd, ConstantsSet(kVertexConstantsSet), vs_alloc.float_constants_set, vs_alloc.ref.offset);
+      BindConstantSet(cmd, ConstantsSet(kPixelConstantsSet), ps_alloc.float_constants_set, ps_alloc.ref.offset);
+      BindConstantSet(cmd, ConstantsSet(kSharedConstantsSet), sc_alloc.shared_constants_set, sc_alloc.ref.offset);
     }
   } else {
     SetRootDescriptor(cmd, vs_alloc.ref, kDrawRootVertexConstants);
@@ -5408,6 +5510,26 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   }
   if (rect.right <= rect.left || rect.bottom <= rect.top)
     return;
+  if (IsVulkan() && DepthFallsShort(t)) {
+    // mk9-lauta (2026-12-22): the colour targets on their own, whole; then the depth one as far as it reaches
+    if (flags & 0xF) {
+      Targets colors = t;
+      colors.depth = nullptr;
+      ClearTargets(colors, flags & 0xF, rect, color, depth, stencil);
+    }
+    if (flags & 0x30) {
+      Targets only;
+      only.depth = t.depth;
+      only.width = only.guest_width = t.depth->width;
+      only.height = only.guest_height = t.depth->height;
+      only.scale = t.depth->scale;
+      const plume::RenderRect reach(std::min(rect.left, int32_t(only.width)), std::min(rect.top, int32_t(only.height)),
+                                    std::min(rect.right, int32_t(only.width)),
+                                    std::min(rect.bottom, int32_t(only.height)));
+      ClearTargets(only, flags & 0x30, reach, color, depth, stencil);
+    }
+    return;
+  }
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): before the target is bound for the clear.
   if (t.depth && t.depth->handed)
     DepthHandOverBeforeBindLocked(t.depth, &rect, flags);
@@ -5476,8 +5598,29 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
   gpu_profile::Mark(s, kProfileLabel);
   TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::COLOR_WRITE);
-  TransitionTextureLocked(dest->words.get(), plume::RenderTextureLayout::COLOR_WRITE);
-  cmd->setFramebuffer(dest->depth_framebuffer.get());
+  // mk9-lauta (2026-12-23): a GPU that draws by tiles: words nothing reads stay out of the pass, and what the resolve
+  // covers whole is not read first.
+  bool alone = false;
+  if (s.tile_passes) {
+    if (!words && s.depth_resolve_alone_pipeline[variant]) {
+      if (!dest->depth_alone_framebuffer) {
+        const plume::RenderTexture *targets[] = {dest->texture.get()};
+        dest->depth_alone_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
+      }
+      alone = dest->depth_alone_framebuffer != nullptr;
+    }
+    const plume::RenderRect drawn =
+        ScaleRect(plume::RenderRect(dest_x, dest_y, dest_x + (src.x2 - src.x1), dest_y + (src.y2 - src.y1)), scale);
+    if (drawn.left <= 0 && drawn.top <= 0 && drawn.right >= int32_t(dest->alloc_width) &&
+        drawn.bottom >= int32_t(dest->alloc_height)) {
+      cmd->discardTexture(dest->texture.get());
+      if (words)
+        cmd->discardTexture(dest->words->texture.get());
+    }
+  }
+  if (!alone)
+    TransitionTextureLocked(dest->words.get(), plume::RenderTextureLayout::COLOR_WRITE);
+  cmd->setFramebuffer(alone ? dest->depth_alone_framebuffer.get() : dest->depth_framebuffer.get());
   // Pixel coordinates are destination texels.
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(dest->alloc_width),
                                           float(dest->alloc_height)));
@@ -5485,10 +5628,10 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
                                                dest_y + (src.y2 - src.y1)),
                              surface->scale));
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
-  cmd->setPipeline(words ? s.depth_resolve_pipeline[variant].get() : s.depth_resolve_float_pipeline[variant].get());
-  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
-  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 2);  // banjo-nx: the stencil view, read as uint
+  cmd->setPipeline(alone   ? s.depth_resolve_alone_pipeline[variant].get()
+                   : words ? s.depth_resolve_pipeline[variant].get()
+                           : s.depth_resolve_float_pipeline[variant].get());
+  Video::BindUtilityTablesLocked(cmd, UtilityReads::Depth);
   UtilityPush push{};
   push.scale[0] = push.scale[1] = 1.0f;
   push.translate[0] = float(scale.Coord(src.x1) - scale.Coord(dest_x));
@@ -5508,7 +5651,7 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
   push.param0 = GpuTextureFormat(surface->format_word & 0x3F) == GpuTextureFormat::Fmt24_8_Float
                     ? 1.0f
                     : 0.0f;
-  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  Video::PushUtilityLocked(cmd, push, UtilityReads::Depth);
   cmd->drawInstanced(3, 1, 0, 0);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
   // mk9-nx (2026-10-24, mk9_diag_dump_depth): the resolved float depth, read back once.
@@ -5634,7 +5777,9 @@ bool HandOverResolveLocked(HostSurface *s, HostTexture *d, const ClearRect &src,
                            bool words) {
   const bool whole = src.x1 == 0 && src.y1 == 0 && src.x2 == int32_t(s->width) && src.y2 == int32_t(s->height) &&
                      dest_x == 0 && dest_y == 0;
-  const bool can = IsDeko3D() && banjo::renut_gpu::DepthHandOverOn() && !words && whole && s->texture &&
+  // (mk9-lauta, 2026-12-23: also on Vulkan for a GPU that draws by tiles.)
+  const bool can = (IsDeko3D() || State().tile_passes) && banjo::renut_gpu::DepthHandOverOn() && !words && whole &&
+                   s->texture &&
                    s->samples == plume::RenderSampleCount::COUNT_1 && d->width == s->width &&
                    d->height == s->height && d->scale == s->scale && d->alloc_width == s->scale.Size(s->width) &&
                    d->alloc_height == s->scale.Size(s->height) && d->dimension == TextureDimension::Tex2D &&
@@ -5659,6 +5804,10 @@ bool HandOverResolveLocked(HostSurface *s, HostTexture *d, const ClearRect &src,
   d->handed_writes = s->writes;
   ++s->handed;
   g_handed.push_back(d);
+  // mk9-lauta (2026-12-23): readable from here, between two passes: at its first bind the barrier would cut the pass
+  // that samples it in two.
+  if (State().tile_passes)
+    TransitionSurfaceLocked(s, plume::RenderTextureLayout::SHADER_READ);
   ++g_texture_epoch;
   banjo::renut_gpu::CountHandOver(0);
   return true;
@@ -5771,15 +5920,14 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
                                      int32_t(host_y) + (rect.bottom - rect.top)));
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setPipeline(pipeline.get());
-  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  Video::BindUtilityTablesLocked(cmd);
   UtilityPush push{};
   push.scale[0] = push.scale[1] = 1.0f;
   push.translate[0] = float(rect.left - int32_t(host_x));
   push.translate[1] = float(rect.top - int32_t(host_y));
   push.texture_index = source_slot;
   push.sampler_index = kPointClampSamplerSlot;
-  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  Video::PushUtilityLocked(cmd, push);
   cmd->drawInstanced(3, 1, 0, 0);
   banjo::renut_gpu::CountDrawnResolve();
   // The draw path binds its own layout, pipeline, targets and viewport again.
@@ -5953,6 +6101,9 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
   return h ? h : 1;
 }
 
+// The colour resolves of the front buffer's size other than its own; one a frame in this game.
+static u32 g_scene_texture = 0;
+
 void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *source_rect,
                         u32 dest_texture_va, const d3d::TextureFetchConstant *dest_format,
                         i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
@@ -6053,6 +6204,11 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
       const uint32_t slice = volume ? 0 : dest_slice;
       const uint32_t z = volume ? dest_slice : 0;
       const bool fits = fit(dest, src);
+      if (dest_texture_va != s.last_front_buffer) {
+        const HostTexture *front = FindHostTextureLocked(s.last_front_buffer);
+        if (front && front->width == dest->width && front->height == dest->height)
+          g_scene_texture = dest_texture_va;
+      }
       const uint64_t sig = fits ? ResolveSignature(surface, src, dest_x, dest_y, dest_level, dest_slice) : 0;
       if (fits && banjo::renut_gpu::ResolveSkipOn() && dest->resolve_signature == sig) {
         // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the same resolve of an unchanged source is in dest already.
@@ -6237,6 +6393,10 @@ bool ReadRenderTargetLocked(const u8 *device_state, u32 source, u32 &width, u32 
   Video::RetireLocked(std::move(output));
   Video::RetireLocked(std::move(readback));
   return read_back;
+}
+
+u32 SceneTextureLocked() {
+  return g_scene_texture;
 }
 
 bool FrontBufferWrittenLocked(u32 texture_va) {

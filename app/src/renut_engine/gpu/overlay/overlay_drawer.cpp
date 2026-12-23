@@ -158,7 +158,7 @@ bool EnsureResourcesLocked() {
     return false;
   r.failed = true;
   r.vs = CreateHostShader(device, RENUT_HOST_SHADER(overlay_vs), "overlay_vs");
-  r.ps = CreateHostShader(device, RENUT_HOST_SHADER(overlay_ps), "overlay_ps");
+  r.ps = CreateHostShader(device, RENUT_HOST_SHADER(overlay_ps), "overlay_ps", true);
   if (!r.vs || !r.ps)
     return false;
   r.triangles = CreateOverlayPipeline(device, r.vs.get(), r.ps.get(),
@@ -345,8 +345,7 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
   cmd->setFramebuffer(framebuffer);
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
   cmd->setGraphicsPipelineLayout(State().utility_layout.get());
-  cmd->setGraphicsDescriptorSet(State().texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(State().sampler_set.get(), 1);
+  Video::BindUtilityTablesLocked(cmd);
 
   // Scissors are in the pixels of the size the frame was recorded at; the
   // window may have been resized since.
@@ -401,7 +400,7 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
     push.translate[1] = frame->translate[1];
     push.texture_index = TextureSlotLocked(call.texture.get());
     push.sampler_index = call.texture ? call.texture->sampler_slot : kLinearClampSamplerSlot;
-    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    Video::PushUtilityLocked(cmd, push);
     if (indexed)
       cmd->drawIndexedInstanced(call.count, 1, call.index_offset, call.base_vertex, 0);
     else

@@ -21,8 +21,15 @@ const ShaderCacheEntry *FindShaderEntry(uint64_t hash);
 
 // Builds the active backend's shader from a cache entry (decompressing the
 // cache on first use). nullptr on failure.
+// mk9-lauta (2026-12-22): 'outputs': the ones a vertex shader has where the pipelines' shaders are fitted to each
+// other (draw_sets::FitsShaders), the input locations of the pixel shader it goes with.
 std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *device,
-                                                        const ShaderCacheEntry &entry);
+                                                        const ShaderCacheEntry &entry, uint32_t outputs = 0);
+
+// mk9-lauta (2026-12-22): Vulkan: the input locations of a shader CreateCachedShader made, bit i = location i: a vertex
+// shader's as the declarations' layouts name them (vertex_format.h); its pipeline takes those alone, at InputLocation
+// (spirv_adapt.h). All of them for a shader not made yet.
+uint32_t ShaderInputLocations(const ShaderCacheEntry &entry);
 
 // For a shader FindShaderEntry did not find (the game compiles a few at
 // runtime, which no dump of its files has): writes its container to the

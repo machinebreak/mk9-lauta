@@ -87,6 +87,12 @@ namespace plume {
         NVIDIA = 0x10DE,
         INTEL = 0x8086,
         APPLE = 0x106B,
+        // mk9-lauta (2026-12-23): the phones'
+        ARM = 0x13B5,
+        QUALCOMM = 0x5143,
+        IMAGINATION = 0x1010,
+        SAMSUNG = 0x144D,
+        HUAWEI = 0x19E5,
     };
     
     enum class RenderFormat {
@@ -172,6 +178,9 @@ namespace plume {
         // mk9-lauta (2026-12-15): RGBA8 read linearised (BC textures decoded on the CPU, fetched with gamma). At the
         // end: the values before it are compared as numbers elsewhere (BC3_UNORM is 61).
         R8G8B8A8_UNORM_SRGB,
+        // mk9-lauta (2026-12-22): Vulkan, where the device has them (textureCompressionASTC): the phones' GPUs.
+        ASTC_4X4_UNORM,
+        ASTC_4X4_UNORM_SRGB,
         MAX
     };
 
@@ -617,6 +626,8 @@ namespace plume {
         case RenderFormat::BC6H_SF16:
         case RenderFormat::BC7_UNORM:
         case RenderFormat::BC7_UNORM_SRGB:
+        case RenderFormat::ASTC_4X4_UNORM:
+        case RenderFormat::ASTC_4X4_UNORM_SRGB:
             return 16;
         default:
             assert(false && "Unknown format.");
@@ -704,6 +715,8 @@ namespace plume {
         case RenderFormat::BC7_TYPELESS:
         case RenderFormat::BC7_UNORM:
         case RenderFormat::BC7_UNORM_SRGB:
+        case RenderFormat::ASTC_4X4_UNORM:
+        case RenderFormat::ASTC_4X4_UNORM_SRGB:
             return 4;
         default:
             assert(false && "Unknown format.");
@@ -1835,6 +1848,8 @@ namespace plume {
         // Formats. mk9-lauta (2026-12-15): BC1-BC5 sampled textures (Vulkan's textureCompressionBC: Mali and PowerVR
         // have none, nor some Adreno drivers; Renut decodes them on the CPU there).
         bool textureCompressionBC = true;
+        // mk9-lauta (2026-12-22): ASTC textures of 8 bits a component (Vulkan's textureCompressionASTC_LDR: every phone's).
+        bool textureCompressionASTC = false;
 
         // HDR.
         bool preferHDR = false;

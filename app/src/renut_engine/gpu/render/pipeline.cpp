@@ -71,6 +71,7 @@ REXCVAR_DEFINE_INT32(mk9_async_compile_boost, 0x3A, "MK9/Renderer",
 #endif
 
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/render/draw_sets.h"  // mk9-lauta (2026-12-22)
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/guest/resources.h"
@@ -83,6 +84,12 @@ REXCVAR_DEFINE_INT32(mk9_async_compile_boost, 0x3A, "MK9/Renderer",
 REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.bin", "Nuts&Bolts/Graphics",
                       "The pipelines the renderer has built, which it builds ahead of use at the "
                       "next start (delete it to start over)");
+REXCVAR_DEFINE_INT32(mk9_pipeline_workers, 0, "MK9/Renderer",
+                     "How many threads prepare the graphics pipelines at once. 0: what the processor allows (up to 4), "
+                     "or one on a Mali or a PowerVR, whose drivers have crashed with several at once. 1: never two at "
+                     "once, on any thread. Takes effect after a restart")
+    .range(0, 8)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_INT32(mk9_test_prebuild_sleep_ms, 0, "MK9/Renderer",
                      "Tests: a listed pipeline's build first waits this many milliseconds (a first start with the "
                      "driver's cache empty: a fight's start then waits for them, mk9_prebuild_wait_s). 0 = none")
@@ -326,6 +333,17 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   desc.pipelineLayout = s.draw_layout.get();
   desc.vertexShader = inputs.vertex_shader;
   desc.pixelShader = inputs.pixel_shader;
+  // mk9-lauta (2026-12-22): on the GPUs that take fewer vectors between the two than the recompiled shaders have
+  std::unique_ptr<plume::RenderShader> fitted;
+  if (IsVulkan() && draw_sets::FitsShaders() && key.pixel_shader) {
+    const uint32_t read = ShaderInputLocations(*static_cast<const ShaderCacheEntry *>(key.pixel_shader));
+    if (read != 0) {  // (inputs.vertex_shader has none: as a depth-only draw takes it)
+      fitted = CreateCachedShader(s.device.get(), *static_cast<const ShaderCacheEntry *>(key.vertex_shader), read);
+      if (!fitted)
+        return nullptr;
+      desc.vertexShader = fitted.get();
+    }
+  }
   if (key.rectangle_list)
     desc.geometryShader = s.rectangle_list_gs.get();
   if (key.point_sprite)
@@ -493,6 +511,32 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   desc.inputSlotsCount = slot_count;
   desc.inputElements = layout.input_elements.data();
   desc.inputElementsCount = uint32_t(layout.input_elements.size());
+  // mk9-lauta (2026-12-22): Vulkan: the inputs the vertex shader reads alone, where its SPIR-V has them now
+  // (spirv_adapt.h compact_inputs), and the streams they come from. The layout has one for each of the 23 locations a
+  // shader may name (Direct3D 12 wants them), and some phones' GPUs take 16.
+  std::vector<plume::RenderInputElement> read;
+  if (IsVulkan()) {
+    const uint32_t inputs = ShaderInputLocations(*static_cast<const ShaderCacheEntry *>(key.vertex_shader));
+    const u32 zero_slot = VulkanZeroStreamSlot(layout);
+    slots[slot_count - 1].index = zero_slot;
+    uint32_t streams = 0;
+    for (const plume::RenderInputElement &element : layout.input_elements) {
+      if (element.location >= 32 || !((inputs >> element.location) & 1u))
+        continue;
+      read.push_back(element);
+      read.back().location = InputLocation(inputs, element.location);
+      if (element.slotIndex == kZeroStreamSlot)
+        read.back().slotIndex = zero_slot;
+      streams |= 1u << read.back().slotIndex;
+    }
+    slot_count = uint32_t(std::remove_if(slots, slots + slot_count,
+                                         [&](const plume::RenderInputSlot &slot) {
+                                           return !((streams >> slot.index) & 1u);
+                                         }) - slots);
+    desc.inputSlotsCount = slot_count;
+    desc.inputElements = read.data();
+    desc.inputElementsCount = uint32_t(read.size());
+  }
 
   auto pipeline = s.device->createGraphicsPipeline(desc);
   if (GraphicsPipelineCreated(pipeline.get())) {
@@ -809,6 +853,14 @@ std::vector<std::unique_ptr<Job>> LoadList() {
     auto job = std::make_unique<Job>();
     if (DecodeRecord(data, data_size, *job) && seen.insert(job->hash).second)
       jobs.push_back(std::move(job));
+    if (State().tile_passes) {
+      auto twin = std::make_unique<Job>();
+      if (DecodeRecord(data, data_size, *twin) && PassTwin(twin->key)) {
+        twin->hash = HashKey(twin->key);
+        if (seen.insert(twin->hash).second)
+          jobs.push_back(std::move(twin));
+      }
+    }
     at += size;
   }
   if (v3) {
@@ -943,7 +995,10 @@ void StartWorkersLocked() {
   g_prebuild.started = true;
   // Leave the render and game threads their cores.
   const u32 cores = std::max(1u, std::thread::hardware_concurrency());
-  const u32 workers = banjo::renut_gpu::PrebuildWorkers(std::clamp(cores / 2, 1u, 4u));  // banjo-nx
+  const u32 asked = u32(REXCVAR_GET(mk9_pipeline_workers));  // mk9-lauta (2026-12-23)
+  const u32 workers = OnePipelineAtATime() ? 1u
+                      : asked              ? asked
+                                           : banjo::renut_gpu::PrebuildWorkers(std::clamp(cores / 2, 1u, 4u));  // banjo-nx
   g_prebuild.workers = workers;
   // banjo-nx: not std::thread::detach, which throws on the Switch (package 24's crash); a thread that is never
   // joined, with a stack of its own size there (banjo_renut_tuning.h). StopPipelinePrebuild waits for the workers.
@@ -1039,17 +1094,21 @@ bool BuildDrawLayout(VideoState &s) {
 
   plume::RenderPipelineLayoutBuilder layout;
   layout.begin(false, true);
-  layout.addDescriptorSet(textures);  // space0 Texture2D[]
-  layout.addDescriptorSet(textures);  // space1 Texture3D[]
-  layout.addDescriptorSet(textures);  // space2 TextureCube[]
-  layout.addDescriptorSet(samplers);  // space3 SamplerState[]
-  layout.addDescriptorSet(textures);  // space4 Texture2DArray[] (stacked textures)
+  if (IsVulkan()) {
+    layout.addDescriptorSet(draw_sets::TableBuilder());  // mk9-lauta (2026-12-22): four sets (render/draw_sets.h)
+  } else {
+    layout.addDescriptorSet(textures);  // space0 Texture2D[]
+    layout.addDescriptorSet(textures);  // space1 Texture3D[]
+    layout.addDescriptorSet(textures);  // space2 TextureCube[]
+    layout.addDescriptorSet(samplers);  // space3 SamplerState[]
+    layout.addDescriptorSet(textures);  // space4 Texture2DArray[] (stacked textures)
+  }
   plume::RenderDescriptorSetBuilder constants;
   constants.begin();
   constants.addConstantBufferDynamic(0);
   constants.end();
   if (UsesVulkanBindings()) {  // banjo-nx: and deko3d
-    // banjo-nx: the guest shaders' constants (sets 5-7, kVertexConstantsSet...).
+    // banjo-nx: the guest shaders' constants (ConstantsSet).
     layout.addDescriptorSet(constants);
     layout.addDescriptorSet(constants);
     layout.addDescriptorSet(constants);
@@ -1432,6 +1491,32 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     g_last_pipeline = result;
   }
   return result;
+}
+
+bool PassTwin(PipelineKey &key) {
+  constexpr auto kColor = plume::RenderFormat::R8G8B8A8_UNORM;
+  constexpr auto kDepth = plume::RenderFormat::D32_FLOAT_S8_UINT;
+  if (key.samples != 1)
+    return false;
+  if (key.color_count == 1 && key.color_formats[0] == kColor && key.depth_format == plume::RenderFormat::UNKNOWN) {
+    key.depth_format = kDepth;
+    return true;
+  }
+  if (key.color_count == 0 && key.depth_format == kDepth && (key.depth_control & 7) == 1) {  // the stencil alone
+    key.color_count = 1;
+    key.color_formats[0] = kColor;
+    key.color_mask = 0;
+    return true;
+  }
+  return false;
+}
+
+bool OnePipelineAtATime() {
+  const int32_t asked = REXCVAR_GET(mk9_pipeline_workers);
+  if (asked != 0 || !IsVulkan() || !State().device)
+    return asked == 1;
+  const plume::RenderDeviceVendor vendor = State().device->getDescription().vendor;
+  return vendor == plume::RenderDeviceVendor::ARM || vendor == plume::RenderDeviceVendor::IMAGINATION;
 }
 
 void StartPipelinePrebuild() {

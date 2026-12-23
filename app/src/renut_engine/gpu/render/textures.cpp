@@ -205,6 +205,8 @@ plume::RenderFormat GammaFormat(const TextureFormatInfo &info) {
     return F::BC2_UNORM_SRGB;
   case F::BC3_UNORM:
     return F::BC3_UNORM_SRGB;
+  case F::ASTC_4X4_UNORM:  // (mk9-lauta 2026-12-22: DXT1/3/5 on those GPUs)
+    return F::ASTC_4X4_UNORM_SRGB;
   default:
     return host;
   }
@@ -575,13 +577,14 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
       // mk9-nx (2026-10-26, mk9_button_icons, from usf4-nx): a texture that may be one of the Xbox button atlases is
       // read now and drawn over before the copy. plume's BC3_UNORM (61): the layout they come in.
       // (mk9-lauta 2026-11-15: or its sRGB twin, 62, when the game fetches the atlas with gamma: mk9_texture_gamma)
-      // (mk9-lauta 2026-12-15: or DXT5 decoded on the CPU, for a GPU without BC textures: painted on its BC3 blocks,
-      // then decoded)
-      const bool decoded_bc3 = t.info.conversion == TexelConversion::BC3;
+      // (mk9-lauta 2026-12-15: or DXT5 decoded on the CPU, or rewritten as ASTC, for a GPU without BC textures: painted
+      // on its BC3 blocks, then converted)
+      const bool converted_bc3 =
+          t.info.conversion == TexelConversion::BC3 || t.info.conversion == TexelConversion::AstcBC3;
       const bool icon = level == 0 && !is_3d_data &&
-                        (u32(t.info.host) == 61 || u32(t.info.host) == 62 || decoded_bc3) &&
+                        (u32(t.info.host) == 61 || u32(t.info.host) == 62 || converted_bc3) &&
                         mk9::button_icons::Candidate(w, h);
-      if (icon && decoded_bc3) {
+      if (icon && converted_bc3) {
         TextureFormatInfo blocks_info = t.info;
         blocks_info.conversion = TexelConversion::Copy;
         blocks_info.decoded_blocks = false;
@@ -591,15 +594,19 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
         ReadLevel(blocks_info, fetch, src, blocks_w, blocks_h, 1, blocks.data(), blocks_pitch,
                   blocks_pitch * blocks_h);
         mk9::button_icons::Paint(blocks.data(), w, h, blocks_pitch);
-        for (uint32_t y = 0; y < blocks_h; ++y)
-          DecodeBlockRow(t.info.conversion, blocks.data() + size_t(y) * blocks_pitch, dst + size_t(y) * row_pitch,
-                         blocks_w, row_pitch / bs);
+        for (uint32_t y = 0; y < blocks_h; ++y) {
+          const uint8_t *row = blocks.data() + size_t(y) * blocks_pitch;
+          if (t.info.decoded_blocks)
+            DecodeBlockRow(t.info.conversion, row, dst + size_t(y) * row_pitch, blocks_w, row_pitch / bs);
+          else
+            ConvertTexels(t.info.conversion, row, dst + size_t(y) * row_pitch, blocks_w);
+        }
       } else if (defer_read && !dump && !icon) {
         g_pending_fills.push_back({t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch});
       } else {
         ReadLevel(t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch);
       }
-      if (icon && !decoded_bc3)
+      if (icon && !converted_bc3)
         mk9::button_icons::Paint(dst, w, h, row_pitch);
       if (dump) {
         static std::unordered_set<uint64_t> dumped;
@@ -673,7 +680,7 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   fetch.Size(width, height, depth);
   t.dimension = HostDimension(fetch);
   t.guest_format = fetch.Format();
-  t.info = GetTextureFormatInfo(fetch.Format(), AllSigned(fetch));
+  t.info = GetTextureFormatInfo(fetch.Format(), AllSigned(fetch), fetch.Dimension() == TextureDimension::Tex3D);
   // mk9-lauta (2026-11-15): gamma RGB, read linearised (mk9_texture_gamma); the fetch's sign bits are in the cache's
   // key, so the same memory fetched without gamma has a host texture of its own
   static const bool gamma = REXCVAR_GET(mk9_texture_gamma);
@@ -807,6 +814,7 @@ void Retire(HostTexture &t) {
     }
     t.words_views.clear();
     Video::RetireLocked(std::move(t.depth_framebuffer));
+    Video::RetireLocked(std::move(t.depth_alone_framebuffer));
     Retire(*t.words);
     t.words.reset();
     std::erase_if(g_depth_words, [&t](const auto &entry) { return entry.second == &t; });
@@ -1223,6 +1231,7 @@ uint64_t g_texture_epoch = 1;  // banjo-nx (2026-10-19, CPU proposal 2)
 uint64_t g_depth_epoch = 1;    // banjo-nx (2026-10-19, render-thread proposal 3)
 
 void AdvanceTextureFrameLocked() {
+  draw_sets::AdvanceFrame();  // mk9-lauta (2026-12-22)
   ++g_frame;
   g_texture_frame = g_frame;
   ApplyUnlocksLocked();
@@ -1853,8 +1862,7 @@ void UpdateResolveMipsLocked(HostTexture *texture, const plume::RenderRect &rect
     cmd->setFramebuffer(l.scratch->framebuffer.get());
     cmd->setGraphicsPipelineLayout(s.utility_layout.get());
     cmd->setPipeline(pipeline);
-    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-    cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+    Video::BindUtilityTablesLocked(cmd);
     // Pixel coordinates are texels of the level.
     cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
     cmd->setScissors(l.region);
@@ -1863,7 +1871,7 @@ void UpdateResolveMipsLocked(HostTexture *texture, const plume::RenderRect &rect
     push.texture_index = source;
     push.sampler_index = kPointClampSamplerSlot;
     push.param0 = 2.0f;
-    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    Video::PushUtilityLocked(cmd, push);
     cmd->drawInstanced(3, 1, 0, 0);
     source = ScratchSlot(*l.scratch);
   }
@@ -2064,7 +2072,7 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
   if (!sampler)
     return kLinearClampSamplerSlot;
   s.sampler_slot_used[slot] = true;
-  s.sampler_set->setSampler(slot, sampler.get());
+  Video::SetSamplerSlotLocked(slot, sampler.get());
   g_sampler_objects.push_back(std::move(sampler));
   g_samplers.emplace(key, slot);
   return slot;

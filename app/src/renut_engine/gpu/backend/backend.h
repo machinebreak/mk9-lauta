@@ -63,6 +63,12 @@ std::unique_ptr<plume::RenderInterface> CreateRenderInterface();
 // reason when it cannot.
 bool VulkanCanDraw(plume::RenderDevice *device, std::string *why);
 
+// mk9-lauta (2026-12-22): what phones' Vulkan devices differ in (docs/android/gpus.md); true on the other back ends.
+// Whether 16-bit unorm textures can be filtered (no Mali, Xclipse or Adreno 500 does it), and whether a geometry
+// shader may read that many components (a Mali, 64).
+bool FiltersUnorm16(plume::RenderDevice *device);
+bool GeometryReads(plume::RenderDevice *device, uint32_t components);
+
 // Buffer flags for how the renderer uses a buffer, per backend. plume's
 // Vulkan buffers take their usage from particular flags: a device address
 // (vk::RawBufferLoad/Store in the shaders) only with CONSTANT, a storage
@@ -117,9 +123,11 @@ struct HostShaderBlob {
   size_t dxbc_size = 0;
 };
 
+// 'utility': a pixel shader of the utility layout, which reads the bindless tables (mk9-lauta, 2026-12-22: Vulkan
+// without descriptor indexing takes it adapted: render/draw_sets.h).
 std::unique_ptr<plume::RenderShader> CreateHostShader(plume::RenderDevice *device,
                                                       const HostShaderBlob &blob,
-                                                      const char *name);
+                                                      const char *name, bool utility = false);
 
 } // namespace renut::gpu
 

@@ -5,6 +5,7 @@
 
 #include "renut_engine/gpu/backend/backend.h"      // banjo-nx (2026-10-19): IsDeko3D
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // banjo-nx (2026-10-19): Depth24On
+#include "renut_engine/gpu/render/bc_to_astc.h"   // mk9-lauta (2026-12-22)
 
 #include <cstring>
 
@@ -146,13 +147,12 @@ plume::RenderStencilOp ConvertStencilOp(u32 op) {
 }
 
 namespace {
-bool g_host_bc = true;
+BlockTextures g_block_textures = BlockTextures::Sampled;
 }  // namespace
 
-void SetHostBlockCompression(bool supported) { g_host_bc = supported; }
-bool HostBlockCompression() { return g_host_bc; }
+void SetHostBlockTextures(BlockTextures textures) { g_block_textures = textures; }
 
-TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed) {
+TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed, bool volume) {
   using F = plume::RenderFormat;
   using C = TexelConversion;
   auto plain = [](F host, u32 bytes) {
@@ -161,10 +161,16 @@ TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed) 
   auto expand = [](F host, C conversion, u32 guest_bytes, u32 host_bytes) {
     return TextureFormatInfo{host, conversion, 1, guest_bytes, host_bytes, false};
   };
-  auto bc = [](F host, u32 bytes) {
+  auto bc = [volume](F host, u32 bytes) {
+    // mk9-lauta (2026-12-22): DXT1/3/5 as ASTC where the host has that (bc_to_astc.h)
+    if (g_block_textures == BlockTextures::Astc && !volume &&
+        (host == F::BC1_UNORM || host == F::BC2_UNORM || host == F::BC3_UNORM)) {
+      const C rewritten = host == F::BC1_UNORM ? C::AstcBC1 : host == F::BC2_UNORM ? C::AstcBC2 : C::AstcBC3;
+      return TextureFormatInfo{F::ASTC_4X4_UNORM, rewritten, 4, bytes, 16, true};
+    }
     // mk9-lauta (2026-12-15): a host without BC textures gets the blocks decoded (DecodeBlockRow): DXT1/3/5 to RGBA8,
     // DXT5A to R8, DXN to R8G8
-    if (!g_host_bc) {
+    if (g_block_textures != BlockTextures::Sampled) {
       const C decoded = host == F::BC1_UNORM   ? C::BC1
                         : host == F::BC2_UNORM ? C::BC2
                         : host == F::BC3_UNORM ? C::BC3
@@ -347,6 +353,15 @@ void ConvertTexels(TexelConversion conversion, const uint8_t *src, uint8_t *dst,
   case TexelConversion::BC4:
   case TexelConversion::BC5:
   case TexelConversion::Unsupported:
+    break;
+  case TexelConversion::AstcBC1:
+    AstcFromBC1(src, dst, count);
+    break;
+  case TexelConversion::AstcBC2:
+    AstcFromBC2(src, dst, count);
+    break;
+  case TexelConversion::AstcBC3:
+    AstcFromBC3(src, dst, count);
     break;
   }
 }

@@ -365,6 +365,10 @@ void ApplyDefaults() {
   if (info.ram && info.ram <= 6 * kGB && !rex::cvar::HasNonDefaultValue("banjo_renut_memory_policy")) {
     rex::cvar::SetFlagByName("banjo_renut_memory_policy", "true");
     rex::cvar::SetFlagByName("banjo_renut_stream_cache_mb", "64");
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-22): and half as many textures of the screens before kept; a fight's are some 100 MB
+    if (!rex::cvar::HasNonDefaultValue("mk9_textures_cap_mb")) rex::cvar::SetFlagByName("mk9_textures_cap_mb", "256");
+#endif
     REXLOG_INFO("[hardware] {} MB of RAM: the renderer saves memory (banjo_renut_memory_policy)", info.ram >> 20);
   }
   // mk9-lauta (2026-11-11): the graphics API, when the player has not chosen one (each start: a later release may
