@@ -595,7 +595,8 @@ std::vector<std::string> Init(int argc, char** argv) {
       app.add_option_function<std::string>(
           "--" + entry.name,
           [&entry](const std::string& val) { ApplyFromSource(entry, val, Source::kCommandLine); },
-          entry.description);
+          entry.description)
+          ->take_last();  // mk9-lauta (2026-12-23): given twice, the last one; it was an error that left all of them out
     }
   }
 

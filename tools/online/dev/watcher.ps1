@@ -2,6 +2,7 @@
 param([int]$Delay = 50, [int]$Seconds = 170, [string]$Extra = '', [string]$Snaps = '110,140,165', [string]$Name = 'watch')
 Start-Sleep -Seconds $Delay
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+. (Join-Path $PSScriptRoot '..\test_env.ps1')
 $exe = Join-Path $root 'out\pc\mk9.exe'
 $a = @('--audio_mute=true', '--window_start_minimized=true', '--sa2_renderer=renut', '--renut_gpu_backend=d3d12',
        "--log_file=logs/$Name.log", "--user_data_root=$root\out\inst_$Name", '--mk9_net_room=WATCH1', '--mk9_net_role=watch',

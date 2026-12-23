@@ -7,6 +7,7 @@
 #       [-Snapshots "60,90"] [-Hash] [-HashFrom 1] [-Checks] [-SyncRanges "83380000-834D0000"]
 #       [-Room CODE -Lobby ws://127.0.0.1:8791/lobby?game=mk9pc] [-Extra "--name=value ..."] [-Profiles inst]
 #       [-HostExtra "--name=value ..."] [-GuestExtra "--name=value ..."] [-HostAffinity 0x0F] [-GuestAffinity 0xF0]
+#       [-Backend d3d12] [-GuestBackend vulkan]   (-GuestBackend: the guest's, when it is another)
 #       [-SkipLogos] [-Dir out\pc_test]   (-Dir: a copy of the build to run, so the build can go on meanwhile)
 #
 # The test scripts are timed with the boot's logo movies playing, so the sessions here keep them
@@ -38,10 +39,12 @@ param(
     [string]$Room = '',
     [string]$Lobby = 'ws://127.0.0.1:8791/lobby?game=mk9pc',
     [string]$Profiles = 'inst',
-    [ValidateSet('vulkan', 'd3d12')][string]$Backend = 'd3d12',
+    [ValidateSet('vulkan', 'd3d12', 'd3d11')][string]$Backend = 'd3d12',
+    [ValidateSet('', 'vulkan', 'd3d12', 'd3d11')][string]$GuestBackend = '',
     [string]$Dir = 'out\pc'
 )
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot 'test_env.ps1')
 $dir = if ([IO.Path]::IsPathRooted($Dir)) { $Dir } else { Join-Path $root $Dir }
 $exe = Join-Path $dir 'mk9.exe'
 New-Item -ItemType Directory -Force (Join-Path $root 'out\f3'), (Join-Path $root "out\$($Profiles)_host"), (Join-Path $root "out\$($Profiles)_guest") | Out-Null
@@ -51,7 +54,8 @@ Get-CimInstance Win32_Process -Filter "Name='mk9.exe'" -ErrorAction SilentlyCont
 Remove-Item (Join-Path $dir 'logs\pair_*.log') -ErrorAction SilentlyContinue
 
 function Args-For([string]$role) {
-    $a = @('--audio_mute=true', '--window_start_minimized=true', '--sa2_renderer=renut', "--renut_gpu_backend=$Backend",
+    $api = if ($role -eq 'guest' -and $GuestBackend) { $GuestBackend } else { $Backend }
+    $a = @('--audio_mute=true', '--window_start_minimized=true', '--sa2_renderer=renut', "--renut_gpu_backend=$api",
            "--log_file=logs/pair_$role.log", "--user_data_root=$root\out\$($Profiles)_$role", "--mk9_net_delay=$Delay",
            "--mk9_net_skip_logos=$(if ($SkipLogos) { 'true' } else { 'false' })", '--mk9_discord_presence=false')
     if ($Room) {

@@ -25,6 +25,7 @@ param(
     [string]$NativeFrames = ''
 )
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot 'test_env.ps1')
 $dir = Join-Path $root 'out\pc'
 $exe = Join-Path $dir 'mk9.exe'
 $scriptList = $Scripts -split ','

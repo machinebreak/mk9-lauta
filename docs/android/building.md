@@ -46,13 +46,33 @@ The Android build never runs the code generator: it does not touch `app/mk9_mani
 `Android/data/<package>/files` on the phone's shared storage (reachable over USB): `mk9.toml`, `logs`, `cache`,
 `user_data` and, until the installer can read the disc image in place, `game_root` (the extracted game).
 
+## The emulator, as fast as a phone
+
+`tools\android\emulator.ps1 -Start` boots the emulator and gives its apps a fast clock (`tools/android/fastclock`; the
+image stays as it is, it lasts until the next boot; `-SlowClock` leaves it out). Without it every read of the clock is a
+trip out of the virtual machine, 7 to 20 us: under Windows' hypervisor platform the virtual CPUs have their time stamp
+counters seconds apart, so its Linux drops them and reads the emulated HPET. The game reads the clock with every render
+command: 13 frames a second in the character select, where the same APK now runs at 60.
+
+The arm64 APK, the one the players get, runs there too through the emulator's ARM translator: 60 frames a second in the
+menus, some 35 in a fight, and minutes of loading. It is the way to check the ARM code against the PC without a phone: a
+room between both with `--mk9_net_timeout_s=240` on each side (the session's greeting waits that long for the one that
+loads) and scripts by frames (`--mk9_input_script_frames=true`); the PC's log counts the frames whose state was equal
+(`frames' sync checked`) and says `DESYNC` at the first that was not.
+
 ## Turnip (Adreno)
 
 The arm64 APK carries Mesa's Turnip (`app/android/prebuilt/arm64-v8a/libvulkan_freedreno.so`) and libadrenotools'
-hooks (built from `app/thirdparty/libadrenotools` with the app). On an Adreno whose own driver cannot draw the game
-(a Vulkan 1.1 driver without buffer device addresses), the renderer loads Turnip instead (`src/mk9_gpu_driver_android.cpp`;
-`mk9_gpu_driver = auto|system|turnip`, F2 > Gráficos on an Adreno). Two starts with Turnip in a row that do not reach
-the game's frames make the next ones keep to the system's driver (`turnip_start.txt` in the app's folder).
+hooks (built from `app/thirdparty/libadrenotools` with the app). On an Adreno whose own driver cannot draw the game, or
+is one of 2019-2021 without 64-bit integers in shaders (most of the 6xx: `gpus.md`), the renderer loads Turnip instead
+(`src/mk9_gpu_driver_android.cpp`; `mk9_gpu_driver = auto|system|turnip`, Opciones > Gráficos on an Adreno). When Turnip
+makes no device, and after two starts with it in a row that do not reach the game's frames (`turnip_start.txt` in the
+app's folder), the game keeps to the system's driver.
+
+## The phones' GPUs
+
+What each family of GPU lacks, what the renderer does about it and how to play the PC build as one of them, with the
+validation layer: `gpus.md`.
 
 To build Turnip again (another Mesa release), in WSL: `tools/android/build_turnip.sh [version]` (what it needs is at
 its top).

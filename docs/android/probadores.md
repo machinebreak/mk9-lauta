@@ -6,11 +6,12 @@ corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versió
 ## Qué hace falta
 
 - **Un celular con Android 10 o más nuevo y procesador de 64 bits** (arm64): casi todos los de 2019 en adelante.
-- **Vulkan con direcciones de búfer** (VK_KHR_buffer_device_address) en el driver de la GPU: alcanza con Vulkan 1.1 si
-  tiene esa extensión. La mayoría de los Exynos (Mali y Xclipse), MediaTek Dimensity y Helio G (Mali-G57, G68, G77,
-  G610, G710 y más nuevos) la tienen con el sistema actualizado. En los **Snapdragon** (Adreno 600 y 700) cuyo driver
-  no alcanza, el juego usa solo **Turnip**, el driver libre de Mesa que viene dentro del APK. Si el celular no puede de
-  ninguna forma, el juego lo dice al abrir y deja el detalle en los logs.
+- **Vulkan 1.1 con direcciones de búfer** (VK_KHR_buffer_device_address) en el driver de la GPU: la tienen los Mali
+  desde el G72, los Xclipse, los PowerVR BXM, los Maleoon y los Snapdragon con Adreno 600 o más nuevo, con el sistema
+  actualizado. No la tienen los Adreno 500 (Snapdragon 630, 636, 660, 835) ni los PowerVR GE8320 (Helio G25, G35, P35):
+  en esos no puede andar. En un Adreno 600 con el driver viejo, el juego usa primero **Turnip**, el driver libre de Mesa
+  que viene dentro del APK, y si no anda el del celular. Si el celular no puede de ninguna forma, el juego lo dice al
+  abrir y deja el detalle en los logs.
 - **Tu copia de Mortal Kombat Komplete Edition de Xbox 360** como imagen `.iso` (la misma que usás en la PC).
 - **Espacio libre**: unos 8 GB para el juego, más lo que ocupa la ISO mientras se instala (unos 7,5 GB). Después de
   instalar podés borrar la ISO.
@@ -54,6 +55,9 @@ jugar con Wi-Fi; con datos móviles anda, pero el rollback se nota más.
    - **qué pasó** (no abre, pantalla negra, se cerró en tal momento, gráficos rotos, lento);
    - **cómo anda**: los FPS en el menú y en una pelea (Opciones > Interfaz > Cuadros por segundo), y si se calienta.
 
+Si el juego **se cerró solo**, abrilo de nuevo: en el menú sale un aviso con el botón **Mandar los logs** (en Android
+11 o más nuevo). Esos logs ya dicen por qué Android lo cerró: un error, la memoria o porque no respondía.
+
 Los logs no tienen datos personales: dicen qué hizo el juego, el modelo de la GPU y su driver.
 
 ## Prueba de 20 minutos (rendimiento y calor)
@@ -77,18 +81,28 @@ mejor.
 - Probado en el emulador de Android (gráficos de PC): instala, juega Arcade y Práctica con el dedo, entra a salas
   online contra la PC con rollback.
 - **No probado todavía en celulares reales**: para eso es esta beta.
-- **Mali y PowerVR**: no leen las texturas comprimidas del juego; esta beta las descomprime en el procesador (usa más
-  memoria). Si un Mali muestra algo mal, los logs dicen qué.
-- **Snapdragon y Turnip**: si el driver de fábrica del Adreno no alcanza (Vulkan 1.1 viejo, o sin enteros de 64 bits
-  en los shaders, como casi todos los Adreno 600), el juego arranca con Turnip. Se puede elegir a mano en F2 >
-  Gráficos > Driver de la GPU (Automático, El del celular o Turnip; se aplica al reiniciar). Si Turnip no llega a
-  arrancar dos veces seguidas, el juego vuelve al driver del sistema.
+- **Memoria**: los Mali, los PowerVR, los Xclipse y varios Adreno 600 (610, 618, 660) no leen las texturas comprimidas
+  del juego. Hasta la beta 3 se descomprimían y ocupaban entre cuatro y ocho veces más, y a un celular con poca memoria
+  Android le podía cerrar el juego. Desde la beta 4 se pasan a ASTC, que sí leen. Si alguna textura se ve mal, los
+  logs dicen cómo se cargan.
+- **Batería y calor**: desde la beta 4 cada cuadro mueve menos de la mitad de memoria que antes, con la misma imagen.
+- **Las GPU de cada celular**: las betas 1 a 3 le pedían a Vulkan cosas que la mayoría de los celulares no tiene, y
+  según el driver el juego no abría, se cerraba o dibujaba mal. Desde la beta 4 usa lo que cada GPU tiene. Está
+  revisado en una PC que se hace pasar por esos celulares (Mali-G52, G57, G76 y G720, Adreno 610, 618, 650 y 740,
+  Xclipse, PowerVR, Maleoon), no en los celulares: falta que alguien lo pruebe en el suyo.
+- **Snapdragon y Turnip**: con un driver viejo del Adreno 600 (sin enteros de 64 bits en los shaders), el juego arranca
+  con Turnip. Se puede elegir a mano en el menú, Opciones > Gráficos > Driver de la GPU (Automático, El del celular o
+  Turnip; se aplica al reiniciar). Si Turnip no llega a arrancar dos veces seguidas, el juego vuelve al driver del
+  sistema.
+- **Sonido**: desde la beta 4 sale siempre en estéreo; antes se le daban al celular los seis canales del juego, y en
+  algunos podían faltar las voces o todo el sonido.
 - **Calidad automática**: la primera vez se elige según la GPU. Los de gama alta (Snapdragon 865 / 888 / 8 Gen 1 y más
   nuevos, Dimensity 9000, Exynos 2200 y más nuevos) arrancan en Consola (720p); los de gama media en Baja (480p); los
   demás en Muy baja: 480p y, si no llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a 60). Se cambia en
-  F2 > Gráficos.
-- **Reportes de la beta 1**: un Snapdragon 732G (Adreno 618, Vulkan 1.1.128) se cerraba después de bajar los trajes de
-  Vita: el juego pedía Vulkan 1.2 y se cerraba sin avisar. Desde la beta 2 usa Turnip y, si un celular no puede, lo
-  dice en pantalla. Un Helio G95 (Mali-G76) no abría: hacen falta sus logs para saber por qué.
+  el menú, Opciones > Gráficos.
+- **Reportes de las primeras betas**: un Snapdragon 732G (Adreno 618, Vulkan 1.1.128) se cerraba después de bajar los
+  trajes de Vita: el juego pedía Vulkan 1.2 y se cerraba sin avisar. Desde la beta 2 usa Turnip y, si un celular no
+  puede, lo dice en pantalla. Un Helio G95 (Mali-G76) no abría: su GPU no tiene dos de las cosas que el juego pedía
+  hasta la beta 3.
 - El rendimiento en gama baja y media está por medirse: los FPS de cada reporte son los que van a decidir las calidades
   automáticas de la versión final.

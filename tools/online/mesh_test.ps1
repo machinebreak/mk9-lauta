@@ -27,6 +27,7 @@ param(
     [string]$Dir = 'out\pc'
 )
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot 'test_env.ps1')
 $dir = if ([IO.Path]::IsPathRooted($Dir)) { $Dir } else { Join-Path $root $Dir }
 $exe = Join-Path $dir 'mk9.exe'
 $scriptList = if ($Scripts) { $Scripts -split ',' } else { @() }

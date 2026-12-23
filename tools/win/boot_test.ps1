@@ -19,6 +19,7 @@ $env:REX_MK9_SNAPSHOT_S = $Snapshots
 $env:REX_MK9_INPUT_SCRIPT = $Script
 $env:REX_MK9_INPUT_SCRIPT_FILE = $ScriptFile
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot '..\online\test_env.ps1')
 $exePath = (Resolve-Path (Join-Path $root $Exe)).Path
 $dir = Split-Path $exePath
 # A test instance left over from an interrupted run keeps the exe locked (the next link fails with "permission
@@ -29,9 +30,7 @@ Get-CimInstance Win32_Process -Filter "Name='$(Split-Path $exePath -Leaf)'" -Err
         Wait-Process -Id $_.ProcessId -Timeout 20 -ErrorAction SilentlyContinue
     }
 $started = Get-Date
-# Test runs are always muted and minimized (environment beats mk9.toml), so they never take over the desktop.
-$env:REX_AUDIO_MUTE = 'true'
-$env:REX_WINDOW_START_MINIMIZED = 'true'
+# (Test runs are always muted, minimized and out of the lobby: test_env.ps1; the environment beats mk9.toml.)
 $p = Start-Process -FilePath $exePath -WorkingDirectory $dir -PassThru -WindowStyle Minimized
 $p.WaitForExit($Seconds * 1000) | Out-Null
 if ($p.HasExited) {

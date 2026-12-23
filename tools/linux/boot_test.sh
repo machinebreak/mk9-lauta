@@ -45,6 +45,8 @@ for _ in $(seq 50); do [ -e "/tmp/.X11-unix/X$disp" ] && break; sleep 0.1; done
 # /dev/shm makes the next start die with SIGBUS. Note the ones that exist now and remove this run's afterwards.
 shm_before="$(ls /dev/shm 2>/dev/null | grep '^xenia_memory_' || true)"
 cd "$run"
+# no lobby and no Discord status, even with a command line the game cannot read (tools/online/test_env.ps1)
+export REX_MK9_LOBBY_URL="${REX_MK9_LOBBY_URL:-off}" REX_MK9_DISCORD_PRESENCE=false REX_AUDIO_MUTE=true
 snap_args=()
 [ -n "$shots" ] && snap_args=(--mk9_snapshot_s="$(echo $shots | tr ' ' ',')")
 DISPLAY=":$disp" LD_LIBRARY_PATH="$root/sdk/out/linux-amd64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$exe" --audio_mute=true --window_start_minimized=false --log_file="$log" "${snap_args[@]}" "$@" > "$run/stdout.log" 2>&1 &

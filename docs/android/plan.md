@@ -1,7 +1,10 @@
 # MK9 by Lauta en Android: plan
 
-> Estado: plan del 2026-12-15, sin código todavía. Es la guía del /goal del port: cada fase termina con algo que se
-> puede mostrar (un log, una captura, un número).
+> El plan del 2026-12-15, la guía del port: cada fase termina con algo que se puede mostrar (un log, una captura, un
+> número). Estado al 2026-12-23: el código de todas las fases está hecho y probado en el emulador, contra la PC y con la
+> PC haciéndose pasar por 17 celulares (`gpus.md`). Falta todo lo que pide celulares de verdad: que arranque y se vea
+> igual en cada familia de GPU, los fps, el calor, las 200 peleas cruzadas y la semana de beta. Cómo reportarlo está en
+> `probadores.md`.
 
 ## 1. Qué vamos a hacer
 
