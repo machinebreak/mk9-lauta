@@ -308,12 +308,14 @@ const std::vector<Option>& NoticeOptions() {
        "En una sesión, BACK + la cruz manda una frase: arriba \"¡Buena pelea!\", derecha \"¿Otra?\", abajo \"Un segundo\", "
        "izquierda \"Me tengo que ir\".", false, true},
       {"mk9_notice_room", "Novedades de la sala", {}, "Quién entra, quién se va y quién está listo, con los mensajes.", false, true},
+#if !defined(__ANDROID__)  // (a phone has one window, and pauses the game behind another)
       {"mk9_notice_focus", "Aviso de teclado en otra ventana", {},
        "Si jugás con teclado y otra ventana lo tiene, un renglón abajo lo dice unos segundos. Con mando no aparece.", false,
        true},
       {"mk9_online_notify", "Avisar con otra ventana adelante", {},
        "El ícono del juego titila y suena un aviso cuando entra un rival, aparece una partida rápida o te escriben.", false,
        true},
+#endif
   };
   return options;
 }
@@ -492,9 +494,28 @@ bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values
     }
     if (!found) lines.push_back(TomlLine(key, value));
   }
+  std::string text;
+  for (const std::string& line : lines) text += line + "\r\n";
+  // mk9-lauta (2026-12-23): written aside and put in its place once it is whole: with the disk full, writing over it left
+  // the player with an empty one
+  std::filesystem::path aside = path;
+  aside += ".new";
+  std::error_code ec;
+  if (std::ofstream out(aside, std::ios::binary | std::ios::trunc); out) {
+    out.write(text.data(), std::streamsize(text.size()));
+    out.close();
+    if (!out) {
+      std::filesystem::remove(aside, ec);
+      return false;
+    }
+    std::filesystem::rename(aside, path, ec);
+    if (!ec) return true;
+    std::filesystem::remove(aside, ec);
+  }
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) return false;
-  for (const std::string& line : lines) out << line << "\r\n";
+  out.write(text.data(), std::streamsize(text.size()));
+  out.close();
   return bool(out);
 }
 
@@ -1227,7 +1248,15 @@ class Options : public renut::gpu::overlay::Dialog {
     ImDrawList* list = ImGui::GetBackgroundDrawList();
     const std::string text = shown + 2 < game ? Tf("{} FPS (juego a {})", shown, game) : fmt::format("{} FPS", shown);
     const float size = U(15.0f), w = TextWidth(Face::kStrong, size, text), h = U(24.0f);
-    const ImVec2 at(U(8.0f), U(6.0f));
+    ImVec2 at(U(8.0f), U(6.0f));
+    // (a phone: past the camera and the menu's button)
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    float right = 0;
+    ScreenEdges(screen, &at.x, &right);
+    if (mk9::touch::Visible()) {
+      right = screen.x;
+      mk9::touch::ClearBand(at.y, at.y + h, &at.x, &right);
+    }
     const ImU32 dark = IM_COL32(6, 3, 3, 170);
     list->AddRectFilledMultiColor(at, ImVec2(at.x + w + U(44.0f), at.y + h), dark, Fade(dark, 0), Fade(dark, 0), dark);
     Text(list, Face::kStrong, size, ImVec2(at.x + U(8.0f), at.y + (h - size * 1.24f) * 0.5f), game >= 58 ? color::kGood : color::kWarn, text, 0, true);
@@ -1313,7 +1342,7 @@ class Options : public renut::gpu::overlay::Dialog {
         for (const Option& o : *list) later |= o.restart && key == o.key;
       }
       later |= key == "renut_gpu_adapter" || key == "monitor" || key == "window_width";
-      later |= key == kButtonIconsOption.key || key == "mk9_vita_costumes";
+      later |= key == kButtonIconsOption.key || key == "mk9_vita_costumes" || key == "mk9_gpu_driver";
       // mk9-lauta (2026-11-17): F1, F2 and the other windows change language at once (the game, at its next start)
       if (key == "user_language") i18n::FollowGame(value.c_str());
     }

@@ -211,7 +211,8 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
 
   // A phone or a small window: the steps in a row, the step to the edges.
   void Small(const ImVec2& size) {
-    const float side = std::round(U(14.0f));
+    float side = std::round(U(14.0f)), end = side;
+    ScreenEdges(size, &side, &end);
     ImGui::SetCursorScreenPos(ImVec2(side, std::round(U(6.0f))));
     std::vector<std::string> labels;
     for (const char* name : kStepNames) labels.push_back(T(name));
@@ -219,13 +220,13 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     const char* skip = T("Saltar");
     const float h = std::round(U(40.0f)), skip_w = step_ < kDone ? ButtonWidth(skip, h, ButtonKind::kQuiet) : 0.0f;
-    if (Tabs("##steps", labels, &chosen, size.x - side * 2.0f - skip_w)) Go(Step(chosen + 1));
+    if (Tabs("##steps", labels, &chosen, size.x - side - end - skip_w)) Go(Step(chosen + 1));
     if (step_ < kDone) {
-      ImGui::SetCursorScreenPos(ImVec2(size.x - side - skip_w, std::round(U(6.0f))));
+      ImGui::SetCursorScreenPos(ImVec2(size.x - end - skip_w, std::round(U(6.0f))));
       if (Button("##skip", skip, ImVec2(skip_w, h), ButtonKind::kQuiet)) Finish(false);
     }
     ImGui::PopItemFlag();
-    const ImVec2 page(side, std::round(U(56.0f))), page_end(size.x - side, size.y - std::round(U(10.0f)));
+    const ImVec2 page(side, std::round(U(56.0f))), page_end(size.x - end, size.y - std::round(U(10.0f)));
     Panel(ImGui::GetWindowDrawList(), page, page_end, false);
     Content(page, page_end, ImVec2(U(18.0f), U(14.0f)));
   }

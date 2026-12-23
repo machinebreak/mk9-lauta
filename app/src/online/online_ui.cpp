@@ -668,6 +668,9 @@ class Online : public renut::gpu::overlay::Dialog {
 #if defined(_WIN32)
             ? T("Tu conexión no encuentra el servidor del online (falla el DNS). Probá cambiar el DNS de Windows a 1.1.1.1 "
                 "y 8.8.8.8, o conectarte con otra red (por ejemplo, los datos del celular).")
+#elif defined(__ANDROID__)
+            ? T("Tu conexión no encuentra el servidor del online (falla el DNS). Probá con otra red (los datos del celular en "
+                "vez del Wi-Fi, o al revés) o, en los Ajustes de Android, buscá DNS privado y poné one.one.one.one.")
 #else
             ? T("Tu conexión no encuentra el servidor del online (falla el DNS). Probá cambiar el DNS de tu conexión a "
                 "1.1.1.1 y 8.8.8.8 (en la configuración de red del escritorio), o conectarte con otra red (por ejemplo, "
