@@ -2,6 +2,8 @@
 
 #include "mk9_small_window.h"
 
+#include <algorithm>
+#include <cfloat>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,10 @@
 #include "../../sdk/thirdparty/imgui/backends/imgui_impl_sdl3.h"
 #include "../../sdk/thirdparty/imgui/backends/imgui_impl_sdlrenderer3.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#if defined(__ANDROID__)
+#include "mk9_brand.h"
+#include "ui/mk_style.h"
+#endif
 
 namespace mk9::small_window {
 namespace {
@@ -57,7 +63,8 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
   float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
   if (!(scale >= 1.0f)) scale = 1.0f;
 #if defined(__ANDROID__)
-  const SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL;  // for the OpenGL ES renderer (make_renderer below)
+  // for the OpenGL ES renderer (make_renderer below); (2026-12-23) without Android's bars over it, as the game's window
+  const SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN;
 #else
   const SDL_WindowFlags window_flags = 0;
 #endif
@@ -113,6 +120,15 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
   if (const unsigned char* data = renut::gpu::overlay::EmbeddedFont(2, &size)) {
     look.title = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), int(size), 34.0f * scale, &config);
   }
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-23): the menus' style (ui/start_screens.h)
+  ImFont* strong = nullptr;
+  if (const unsigned char* data = renut::gpu::overlay::EmbeddedFont(1, &size)) {
+    strong = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), int(size), 18.0f * scale, &config);
+  }
+  ui::UseFonts(strong, look.title);
+  ui::ApplyStyle();
+#endif
   ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
   ImGui_ImplSDLRenderer3_Init(renderer);
   SDL_RaiseWindow(window);
@@ -136,7 +152,12 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
         others.push_back(event);
         continue;
       }
+      // mk9-lauta (2026-12-23): ImGui forgets where the mouse is when the window loses the focus (the file picker), and
+      // SDL does not say it again for a press in the very same place (a test's; a finger's never is): said with each press
+      if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.windowID == id) io.AddMousePosEvent(event.button.x, event.button.y);
       ImGui_ImplSDL3_ProcessEvent(&event);
+      // a finger off the screen is nowhere: the button it touched does not stay lit as under a mouse
+      if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.which == SDL_TOUCH_MOUSEID) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
       if (event.type == SDL_EVENT_QUIT ||
           (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == id)) {
         if (!close || close()) open = false;
@@ -167,6 +188,12 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
       SDL_Delay(16);
       continue;
     }
+    if (SDL_Rect safe; SDL_GetWindowSafeArea(window, &safe)) {
+      look.cut_left = float(std::max(safe.x, 0));
+      look.cut_top = float(std::max(safe.y, 0));
+      look.cut_right = std::max(io.DisplaySize.x - float(safe.x + safe.w), 0.0f);
+      look.cut_bottom = std::max(io.DisplaySize.y - float(safe.y + safe.h), 0.0f);
+    }
 #endif
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -188,6 +215,10 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
 
   if (renderer) ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
+#if defined(__ANDROID__)
+  brand::Forget();
+  ui::UseFonts(nullptr, nullptr);
+#endif
   ImGui::DestroyContext(context);
   ImGui::SetCurrentContext(previous);
   if (renderer) SDL_DestroyRenderer(renderer);

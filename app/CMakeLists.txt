@@ -98,6 +98,7 @@ set(MK9_SOURCES
     src/ui/mk_style.cpp
     src/ui/hub.cpp
     src/ui/notices.cpp
+    src/ui/start_screens.cpp
     # The release's logo and Lauta's networks: the welcome, F2, the main menu's corner (mk9_brand.h).
     src/mk9_brand.cpp
     # mk9-lauta (2026-12-15): the on-screen touch controls (Android; a PC with mk9_touch_controls = on)

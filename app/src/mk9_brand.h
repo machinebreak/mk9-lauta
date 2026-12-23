@@ -43,6 +43,9 @@ inline constexpr const char* kDownloadUrl = "https://github.com/machinebreak/mk9
 float LogoHeight(float width);
 // The logo at the cursor, `width` px wide, centered in the content region when center (an ImGui item).
 void Logo(float width, bool center = true);
+// mk9-lauta (2026-12-23): the ImGui context the pictures are in is about to end (the small window's before the game):
+// they are read again in the next one that shows them.
+void Forget();
 // The logo at a position of a draw list.
 void LogoAt(ImDrawList* list, const ImVec2& pos, float width, ImU32 tint = IM_COL32_WHITE);
 // A network's icon, `size` px square, in `color` (the icons are white: the color tints them).

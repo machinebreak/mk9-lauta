@@ -440,6 +440,17 @@
        {"Your desktop's file picker could not be opened: drag the ISO or the folder onto this window.",
         "Não foi possível abrir o seletor de arquivos da sua área de trabalho: arraste a ISO ou a pasta para esta "
         "janela."}},
+      {"Android no pudo abrir su selector de archivos. Instalá un administrador de archivos (por ejemplo, Files de "
+       "Google) y volvé a probar.",
+       {"Android could not open its file picker. Install a file manager (Files by Google, for example) and try again.",
+        "O Android não conseguiu abrir o seletor de arquivos. Instale um gerenciador de arquivos (por exemplo, o Files "
+        "do Google) e tente de novo."}},
+      {"Ese archivo está en la nube: bajalo al celular y elegilo desde ahí.",
+       {"That file is in the cloud: download it to the phone and choose it from there.",
+        "Esse arquivo está na nuvem: baixe-o para o celular e escolha-o dali."}},
+      {"Ese archivo está comprimido (.zip, .rar o .7z): descomprimilo y elegí la imagen .iso que tiene adentro.",
+       {"That file is an archive (.zip, .rar or .7z): extract it and choose the .iso image inside.",
+        "Esse arquivo está compactado (.zip, .rar ou .7z): descompacte-o e escolha a imagem .iso que está dentro."}},
       {"  ({} %, {} de {} MB)", {"  ({} %, {} of {} MB)", "  ({} %, {} de {} MB)"}},
       {"¡Listo! Arrancando el juego...", {"Done! Starting the game...", "Pronto! Iniciando o jogo..."}},
       {"Leyendo la imagen...", {"Reading the image...", "Lendo a imagem..."}},
@@ -619,15 +630,48 @@
       {"Bloqueo", {"Block", "Bloqueio"}},
       {"Postura", {"Flip stance", "Virar"}},
       {"Pareja", {"Tag", "Dupla"}},
-      {"Para jugar hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, "
-       "guardada en el celular. Se revisa que sea la versión correcta y se prepara una sola vez: se copian ~7 GB "
-       "a la carpeta del juego (después podés borrar la ISO). Hacen falta unos 8 GB libres.",
-       {"To play you need your copy of Mortal Kombat Komplete Edition for Xbox 360: the disc's .iso image, saved on "
-        "the phone. It is checked to be the right version and prepared only once: ~7 GB are copied to the game's "
-        "folder (you can delete the ISO afterwards). About 8 GB of free space are needed.",
-        "Para jogar é preciso a sua cópia de Mortal Kombat Komplete Edition de Xbox 360: a imagem .iso do disco, "
-        "salva no celular. Verifica-se que é a versão certa e prepara-se uma única vez: copiam-se ~7 GB para a pasta "
-        "do jogo (depois você pode apagar a ISO). São necessários uns 8 GB livres."}},
+      // (2026-12-23) its pages in the menus' style (ui/start_screens.cpp)
+      {"Instalar el juego", {"Install the game", "Instalar o jogo"}},
+      {"Hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, guardada en el "
+       "celular.",
+       {"You need your copy of Mortal Kombat Komplete Edition for Xbox 360: the disc's .iso image, saved on the phone.",
+        "É preciso a sua cópia de Mortal Kombat Komplete Edition de Xbox 360: a imagem .iso do disco, salva no "
+        "celular."}},
+      {"Se revisa que sea la versión europea y se copian unos 7 GB, una sola vez.",
+       {"It is checked to be the European version and about 7 GB are copied, only once.",
+        "Verifica-se que é a versão europeia e copiam-se uns 7 GB, uma única vez."}},
+      {"Cuando termina, el juego arranca solo y podés borrar la ISO.",
+       {"When it ends, the game starts by itself and you can delete the ISO.",
+        "Quando termina, o jogo inicia sozinho e você pode apagar a ISO."}},
+      {"Con menos de 4 GB de memoria, Android puede cerrar el juego en medio de una pelea.",
+       {"With less than 4 GB of memory, Android may close the game in the middle of a fight.",
+        "Com menos de 4 GB de memória, o Android pode fechar o jogo no meio de uma luta."}},
+      {"Copiando el juego", {"Copying the game", "Copiando o jogo"}},
+      {"Dejá el juego abierto: tarda unos minutos y se hace una sola vez.",
+       {"Keep the game open: it takes a few minutes and is done only once.",
+        "Deixe o jogo aberto: leva alguns minutos e só é feito uma vez."}},
+      {"Arrancando el juego...", {"Starting the game...", "Iniciando o jogo..."}},
+      {"Este celular no puede con el juego", {"This phone cannot run the game", "Este celular não consegue rodar o jogo"}},
+      {"A su GPU ({}) le falta algo que el juego usa para dibujar todo, y sin eso no arranca.",
+       {"Its GPU ({}) lacks something the game draws everything with, and without it the game does not start.",
+        "Falta à GPU dele ({}) algo que o jogo usa para desenhar tudo, e sem isso ele não inicia."}},
+      {"Android no le da Vulkan al juego en este celular, y sin eso no puede dibujar nada.",
+       {"On this phone Android gives the game no Vulkan, and without it nothing can be drawn.",
+        "Neste celular o Android não dá Vulkan ao jogo, e sem isso ele não consegue desenhar nada."}},
+      {"Te lo decimos antes de copiar los 7 GB: así no gastás tiempo ni espacio. En un celular más nuevo, anda.",
+       {"We tell you before the 7 GB are copied, so you lose neither time nor space. On a newer phone, it runs.",
+        "Avisamos antes de copiar os 7 GB: assim você não perde tempo nem espaço. Em um celular mais novo, ele roda."}},
+      {"Instalarlo igual", {"Install it anyway", "Instalar mesmo assim"}},
+      {"Este celular", {"This phone", "Este celular"}},
+      {"sin Vulkan", {"no Vulkan", "sem Vulkan"}},
+      {"Memoria", {"Memory", "Memória"}},
+      {"Espacio libre", {"Free space", "Espaço livre"}},
+      {"{} GB", {"{} GB", "{} GB"}},
+      {"{} GB: es poca", {"{} GB: not much", "{} GB: é pouca"}},
+      {"{} GB, faltan {}", {"{} GB, {} short", "{} GB, faltam {}"}},
+      {"Si cerrás el juego, la descarga sigue la próxima vez que lo abras.",
+       {"If you close the game, the download goes on the next time you open it.",
+        "Se você fechar o jogo, o download continua na próxima vez que você abrir."}},
       // --- Android: the updater and F2 > Acerca de
       {"Instalar ahora", {"Install now", "Instalar agora"}},
       {"Mandar los logs", {"Send the logs", "Enviar os logs"}},

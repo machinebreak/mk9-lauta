@@ -156,6 +156,17 @@ const Link& LinkOf(Social social) { return kLinks[int(social)]; }
 
 float LogoHeight(float width) { return width * kLogoAspect; }
 
+void Forget() {
+  const auto forget = [](Picture& p) {
+    if (!p.texture) return;
+    ImGui::UnregisterUserTexture(p.texture);
+    IM_DELETE(p.texture);
+    p.texture = nullptr;
+  };
+  for (Picture& logo : g_logos) forget(logo);
+  forget(g_icons);
+}
+
 void LogoAt(ImDrawList* list, const ImVec2& pos, float width, ImU32 tint) {
   Picture& picture = LogoFor(width);
   ImTextureData* texture = Texture(picture);

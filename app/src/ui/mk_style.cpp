@@ -62,9 +62,11 @@ const Ink kInkFaint{IM_COL32(190, 172, 152, 255), IM_COL32(140, 116, 92, 255), I
 
 namespace {
 
+ImFont *g_strong = nullptr, *g_condensed = nullptr;  // UseFonts
+
 ImFont* FontOf(Face face) {
-  ImFont* font = face == Face::kStrong      ? renut::gpu::overlay::StrongFont()
-                 : face == Face::kCondensed ? renut::gpu::overlay::TitleFont()
+  ImFont* font = face == Face::kStrong      ? (g_strong ? g_strong : renut::gpu::overlay::StrongFont())
+                 : face == Face::kCondensed ? (g_condensed ? g_condensed : renut::gpu::overlay::TitleFont())
                                             : ImGui::GetIO().FontDefault;
   return font ? font : ImGui::GetFont();
 }
@@ -73,6 +75,11 @@ ImFont* FontOf(Face face) {
 constexpr float kCondensedCapital = 0.70f;
 
 }  // namespace
+
+void UseFonts(ImFont* strong, ImFont* condensed) {
+  g_strong = strong;
+  g_condensed = condensed;
+}
 
 std::string Upper(std::string_view text) {
   std::string out;

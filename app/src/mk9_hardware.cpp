@@ -46,6 +46,9 @@
 #pragma comment(lib, "d3d12.lib")
 #else
 REXCVAR_DECLARE(std::string, renut_gpu_adapter);  // the renderer's (renut_engine/gpu/backend/backend.cpp)
+#if defined(__ANDROID__)
+REXCVAR_DECLARE(bool, renut_vulkan_test_unusable);  // there too: tests, a GPU that cannot
+#endif
 #endif
 
 REXCVAR_DEFINE_STRING(mk9_preset_detected, "", "MK9",
@@ -147,7 +150,41 @@ void QueryD3D12(IDXGIAdapter1* adapter, Info& info) {
 // else the best kind: discrete, integrated, virtual, the CPU's; the first of it). A CPU's (llvmpipe, lavapipe) counts as
 // none, as DXGI's Basic Render Driver on Windows. An integrated GPU's memory is the PC's (Vulkan gives a share of the
 // RAM as its own): none of its own, as the first start's screen says it on Windows (first_run_ui.cpp).
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-23): whether the renderer can draw with a phone's GPU: its driver has buffer device addresses, which
+// the vertices are read by, or it is an Adreno 6xx or later, which Mesa's Turnip draws with (mk9_gpu_driver_android.h).
+// Without them: the Adreno 5xx and before, the PowerVR GE8xxx (docs/android/gpus.md).
+bool CanDraw(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysicalDevice device, const VkPhysicalDeviceProperties& p) {
+  if (REXCVAR_GET(renut_vulkan_test_unusable)) return false;
+#if defined(__aarch64__)
+  if (p.vendorID == 0x5143 && (p.deviceID >> 24) >= 6) return true;  // 6xx, 7xx (07 or 43), 8xx (44)
+#endif
+  if (p.apiVersion < VK_API_VERSION_1_1) return false;
+  const auto extensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(get(instance, "vkEnumerateDeviceExtensionProperties"));
+  const auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(get(instance, "vkGetPhysicalDeviceFeatures2"));
+  if (!extensions || !features2) return true;  // not known: the renderer finds out
+  bool there = p.apiVersion >= VK_API_VERSION_1_2;
+  uint32_t count = 0;
+  if (!there && extensions(device, nullptr, &count, nullptr) == VK_SUCCESS) {
+    std::vector<VkExtensionProperties> list(count);
+    if (extensions(device, nullptr, &count, list.data()) < VK_SUCCESS) return true;
+    for (const VkExtensionProperties& e : list) there |= std::strcmp(e.extensionName, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) == 0;
+  }
+  if (!there) return false;
+  VkPhysicalDeviceBufferDeviceAddressFeatures addresses{};
+  addresses.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+  VkPhysicalDeviceFeatures2 features{};
+  features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  features.pNext = &addresses;
+  features2(device, &features);
+  return addresses.bufferDeviceAddress;
+}
+#endif
+
 void QueryVulkan(bool details, Info& info) {
+#if defined(__ANDROID__)
+  info.cannot_draw = true;  // until a device says otherwise
+#endif
   void* library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
   if (!library) library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
   if (!library) return;
@@ -198,6 +235,9 @@ void QueryVulkan(bool details, Info& info) {
       if (named) break;
     }
   }
+#if defined(__ANDROID__)
+  if (best != VK_NULL_HANDLE) info.cannot_draw = !CanDraw(get, instance, best, chosen);
+#endif
   if (best != VK_NULL_HANDLE && chosen.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
     info.gpu = chosen.deviceName;
     info.vendor = chosen.vendorID;
@@ -314,23 +354,26 @@ std::string ChoosePreset(const Info& info) {
   return "Baja";
 }
 
+#if defined(__ANDROID__)
+void LogPhone() {
+  const auto prop = [](const char* name) {
+    char value[PROP_VALUE_MAX] = {};
+    __system_property_get(name, value);
+    return std::string(value);
+  };
+  std::string chip = prop("ro.soc.manufacturer");
+  chip += (chip.empty() ? "" : " ") + prop("ro.soc.model");  // Android 12 and later
+  if (prop("ro.soc.model").empty()) chip = prop("ro.board.platform");
+  REXLOG_INFO("[hardware] phone: {} {} ({}), Android {} (API {})", prop("ro.product.manufacturer"),
+              prop("ro.product.model"), chip, prop("ro.build.version.release"), prop("ro.build.version.sdk"));
+}
+#endif
+
 void ApplyDefaults() {
   const bool chosen = !REXCVAR_GET(mk9_preset_detected).empty();
   const Info info = Detect(true);
 #if defined(__ANDROID__)
-  // mk9-lauta (2026-12-16): which phone, for the testers' logs (its maker, model, chip and Android)
-  {
-    const auto prop = [](const char* name) {
-      char value[PROP_VALUE_MAX] = {};
-      __system_property_get(name, value);
-      return std::string(value);
-    };
-    std::string chip = prop("ro.soc.manufacturer");
-    chip += (chip.empty() ? "" : " ") + prop("ro.soc.model");  // Android 12 and later
-    if (prop("ro.soc.model").empty()) chip = prop("ro.board.platform");
-    REXLOG_INFO("[hardware] phone: {} {} ({}), Android {} (API {})", prop("ro.product.manufacturer"),
-                prop("ro.product.model"), chip, prop("ro.build.version.release"), prop("ro.build.version.sdk"));
-  }
+  LogPhone();
 #endif
   REXLOG_INFO("[hardware] {} (vendor {:04X}, {} MB of its own), {} MB of RAM, {} threads", info.gpu, info.vendor,
               info.vram >> 20, info.ram >> 20, info.threads);
@@ -349,6 +392,7 @@ void ApplyDefaults() {
   } else {
     REXLOG_WARN("[hardware] no Vulkan GPU on this PC (its driver missing?): the game needs one");
   }
+  if (info.cannot_draw) REXLOG_WARN("[hardware] the renderer cannot draw with that GPU (no buffer device addresses)");
 #else
   if (info.d3d12) {
     REXLOG_INFO("[hardware] Direct3D 12 there: resource binding tier {}, resource heap tier {}, shader model {}.{}, {} "

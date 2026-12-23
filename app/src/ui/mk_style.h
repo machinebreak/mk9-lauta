@@ -74,6 +74,9 @@ std::vector<std::string> Lines(Face face, float size, std::string_view text, flo
 
 // The ImGui style everything here is drawn over (inputs, popups, tables, scrollbars).
 void ApplyStyle();
+// The bold and the title font of a window with an ImGui context of its own, before the overlay's (mk9_small_window.h);
+// null: the overlay's again.
+void UseFonts(ImFont* strong, ImFont* condensed);
 
 // --- frames -----------------------------------------------------------------------------------------------------------
 

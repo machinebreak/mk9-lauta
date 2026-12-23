@@ -27,6 +27,7 @@
 #include "ui/mk_art.h"
 #include "ui/mk_style.h"
 #include "ui/notices.h"
+#include "ui/start_screens.h"
 
 namespace {
 
@@ -350,6 +351,70 @@ const Shown first_pad("first_pad", [] { Menu(); }, -1, [] {
   if (n > 46) ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadDpadRight, true);
 });
 const Shown first_done("first_done", [] { Menu(); }, -1, nullptr, [] { FirstRun(5); });
+
+// A phone's pages before the game, where neither the overlay nor the game's art are (--scale: the phone's density).
+void Start(const std::function<void(const StartScreen&)>& draw) {
+  mk9::i18n::FollowGame(preview::g_options.language.c_str());
+  ApplyStyle();
+  const ImGuiIO& io = ImGui::GetIO();
+  ImGui::SetNextWindowPos(ImVec2(0, 0));
+  ImGui::SetNextWindowSize(io.DisplaySize);
+  ImGui::Begin("##small_window", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+  draw({preview::g_options.scale, ImVec4(io.DisplaySize.x * 0.036f, 0, 0, 0)});  // (a camera's hole at the left)
+  ImGui::End();
+}
+Installing Phone(const char* gpu, int gigabytes, double free) {
+  Installing s;
+  s.gpu = gpu;
+  s.memory = (uint64_t(gigabytes) << 30) - (300ull << 20);
+  s.free_known = true;
+  s.free = uint64_t(free * 1e9);
+  s.needed = 7529796391;
+  return s;
+}
+const preview::Add install("install", [] { Start([](const StartScreen& on) { DrawInstalling(Phone("Mali-G57 MC2", 6, 23.4), false, on); }); });
+const preview::Add install_poor("install_poor", [] { Start([](const StartScreen& on) { DrawInstalling(Phone("Adreno (TM) 610", 3, 4.2), false, on); }); });
+const preview::Add install_stopped("install_stopped", [] {
+  Start([](const StartScreen& on) {
+    Installing s = Phone("Adreno (TM) 740", 12, 61);
+    s.status = mk9::i18n::T("no es la versión que usa mk9-lauta (Mortal Kombat Komplete Edition de Xbox 360, la europea: En, Fr, De, Es, It, Pt).");
+    DrawInstalling(s, false, on);
+  });
+});
+const preview::Add install_cannot("install_cannot", [] {
+  Start([](const StartScreen& on) {
+    Installing s = Phone("PowerVR Rogue GE8320", 4, 30);
+    s.gpu_cannot = true;
+    DrawInstalling(s, true, on);
+  });
+});
+const preview::Add install_copy("install_copy", [] {
+  Start([](const StartScreen& on) {
+    Installing s = Phone("Mali-G57 MC2", 6, 20);
+    s.running = true;
+    s.total = 7261360935;
+    s.done = 3120000000;
+    s.status = "Asset/CHAR_Scorpion_A_SCRIPTASSETS.xxx";
+    DrawInstalling(s, false, on);
+  });
+});
+const preview::Add install_done("install_done", [] {
+  Start([](const StartScreen& on) {
+    Installing s = Phone("Mali-G57 MC2", 6, 16);
+    s.finished = true;
+    s.total = s.done = 7261360935;
+    DrawInstalling(s, false, on);
+  });
+});
+const preview::Add install_download("install_download", [] {
+  Start([](const StartScreen& on) {
+    DrawDownloading({mk9::i18n::T("Descargando a Kratos"),
+                     mk9::i18n::T("Kratos se suma al juego (una sola vez, unos 96 MB). Cuando termine, el juego arranca con él, listo "
+                                  "para jugar online con los que también lo tienen."),
+                     "41 de 96 MB", mk9::i18n::T("Si cerrás el juego, la descarga sigue la próxima vez que lo abras."), 0.43f},
+                    on);
+  });
+});
 
 // over a fight
 const Shown fight("fight", [] { preview::Usual(); preview::Together(); preview::Session(); });
