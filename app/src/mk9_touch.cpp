@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -19,6 +20,7 @@
 #include <SDL3/SDL.h>
 
 #include <rex/cvar.h>
+#include <rex/input/change_queue.h>
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
 #include <rex/logging.h>
@@ -70,6 +72,54 @@ std::atomic<uint32_t> g_buttons{0};   // XINPUT_GAMEPAD buttons
 std::atomic<uint32_t> g_triggers{0};  // lt | rt << 8
 std::atomic<uint32_t> g_stick{0};     // uint16 lx | uint16 ly << 16
 std::atomic<bool> g_shown{false};     // drawn now (the fingers count only then)
+// mk9-lauta (2026-12-23): the same as the game's frames take it: each press and release in the order the fingers did
+// them, none lost to a frame that took long (rex/input/change_queue.h).
+struct TouchPad {
+  uint16_t buttons = 0;
+  bool lt = false, rt = false;
+  int x = 0, y = 0;  // the stick: -1, 0, 1 (up is 1)
+};
+constexpr uint16_t kStickLeft = 16, kStickRight = 17, kStickDown = 18, kStickUp = 19, kLeftTrigger = 20,
+                   kRightTrigger = 21;  // the queue's controls; 0-15, the buttons by bit
+std::mutex g_changes_mutex;
+rex::input::ChangeQueue g_changes;
+TouchPad g_noted;  // as the fingers have it now
+
+void NoteChanges(const TouchPad& now) {
+  std::lock_guard lock(g_changes_mutex);
+  const uint64_t at_us = SDL_GetTicksNS() / 1000;
+  const auto note = [&](uint16_t control, bool before, bool after) {
+    if (before != after) g_changes.Push(at_us, control, after);
+  };
+  for (uint16_t bit = 0; bit < 16; ++bit) note(bit, (g_noted.buttons >> bit) & 1, (now.buttons >> bit) & 1);
+  // (the way let go before the way taken: a finger crossing the stick is one of each)
+  for (const bool pressed : {false, true}) {
+    const auto way = [&](uint16_t control, bool before, bool after) {
+      if (after == pressed) note(control, before, after);
+    };
+    way(kStickLeft, g_noted.x < 0, now.x < 0);
+    way(kStickRight, g_noted.x > 0, now.x > 0);
+    way(kStickDown, g_noted.y < 0, now.y < 0);
+    way(kStickUp, g_noted.y > 0, now.y > 0);
+  }
+  note(kLeftTrigger, g_noted.lt, now.lt);
+  note(kRightTrigger, g_noted.rt, now.rt);
+  g_noted = now;
+}
+
+void ApplyChange(TouchPad& pad, const rex::input::ChangeQueue::Change& c) {
+  const auto way = [&](int& axis, int side) {
+    if (c.down) axis = side;
+    else if (axis == side) axis = 0;
+  };
+  if (c.control < 16) pad.buttons = uint16_t(c.down ? pad.buttons | 1u << c.control : pad.buttons & ~(1u << c.control));
+  if (c.control == kStickLeft) way(pad.x, -1);
+  if (c.control == kStickRight) way(pad.x, 1);
+  if (c.control == kStickDown) way(pad.y, -1);
+  if (c.control == kStickUp) way(pad.y, 1);
+  if (c.control == kLeftTrigger) pad.lt = c.down;
+  if (c.control == kRightTrigger) pad.rt = c.down;
+}
 // auto: who played last, a controller or a finger (SDL ticks). A connected controller alone hides nothing: phones and
 // the emulator list devices that SDL takes for pads (the emulator's keyboard is one); one being used does.
 std::atomic<uint64_t> g_last_pad_input{0};
@@ -364,6 +414,7 @@ void Publish() {
     g_stick_frame.store(g_frame.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
   }
   g_stick.store(stick, std::memory_order_relaxed);
+  NoteChanges({uint16_t(buttons), lt, rt, int(g_stick_dx), int(-g_stick_dy)});
 }
 
 // The stick's direction from a finger: 8 ways (a fighting game's inputs are digital), with a dead centre.
@@ -729,9 +780,29 @@ class TouchInputDriver final : public rex::input::InputDriver {
     out.push_back(info);
   }
 
+  // mk9-lauta (2026-12-23): the game's frame starts: the fingers' changes it takes
+  void BeginFrame() override {
+    std::lock_guard lock(g_changes_mutex);
+    framed_ = true;
+    g_changes.TakeFrame(SDL_GetTicksNS() / 1000, [this](const auto& change) { ApplyChange(pad_, change); });
+    if (g_changes.empty()) pad_ = g_noted;
+  }
+
   X_RESULT GetDeviceState(DeviceId id, rex::input::X_INPUT_STATE* out_state) override {
     if (id != kTouchDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
     if (!out_state) return X_ERROR_SUCCESS;
+    TouchPad pad;
+    bool framed = false;
+    {
+      std::lock_guard lock(g_changes_mutex);
+      pad = pad_;
+      framed = framed_;
+    }
+    if (framed) {
+      const auto tilt = [](int way) { return uint16_t(int16_t(way * 32767)); };
+      return Answer(pad.buttons, (pad.lt ? 0xFFu : 0u) | (pad.rt ? 0xFF00u : 0u),
+                    uint32_t(tilt(pad.x)) | uint32_t(tilt(pad.y)) << 16, out_state);
+    }
     uint32_t buttons = g_buttons.load(std::memory_order_relaxed);
     uint32_t triggers = g_triggers.load(std::memory_order_relaxed);
     // presses shorter than kMinPressMs still count until it is up (a quick tap reaches the game)
@@ -743,6 +814,10 @@ class TouchInputDriver final : public rex::input::InputDriver {
     }
     uint32_t stick = g_stick.load(std::memory_order_relaxed);
     if (!stick && FrameLeft(g_stick_frame)) stick = g_stick_flick.load(std::memory_order_relaxed);
+    return Answer(buttons, triggers, stick, out_state);
+  }
+
+  X_RESULT Answer(uint32_t buttons, uint32_t triggers, uint32_t stick, rex::input::X_INPUT_STATE* out_state) {
     const uint64_t key = uint64_t(buttons) | uint64_t(triggers) << 16 | uint64_t(stick) << 32;
     if (key != last_key_) {
       ++packet_;
@@ -784,6 +859,8 @@ class TouchInputDriver final : public rex::input::InputDriver {
  private:
   uint32_t packet_ = 1;
   uint64_t last_key_ = 0;
+  TouchPad pad_;         // this frame's (with g_changes_mutex held)
+  bool framed_ = false;
 };
 
 }  // namespace

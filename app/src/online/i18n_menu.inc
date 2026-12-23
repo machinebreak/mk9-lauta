@@ -408,3 +408,18 @@
         "Toque Enviar os logs (ou o ícone MK9 logs) e mande-os no Discord com o modelo do celular."}},
       {"Plugins de código cargados (mk9_plugins en mk9.toml): {}",
        {"Code plugins loaded (mk9_plugins in mk9.toml): {}", "Plugins de código carregados (mk9_plugins no mk9.toml): {}"}},
+      // mk9-lauta (2026-12-23): the keyboard's opposite directions and the release check
+      {"Dos direcciones contrarias a la vez", {"Two opposite directions at once", "Duas direções opostas ao mesmo tempo"}},
+      {"Gana la última", {"The last one wins", "Vale a última"}},
+      {"Se anulan", {"They cancel out", "Se anulam"}},
+      {"Atrás y adelante apretados juntos. Gana la última: atrás, adelante sale aunque todavía no hayas soltado atrás.",
+       {"Back and forward held together. The last one wins: back, forward comes out even if you have not let go of back yet.",
+        "Trás e frente apertados juntos. Vale a última: trás, frente sai mesmo que você ainda não tenha soltado trás."}},
+      {"Movimientos especiales", {"Special moves", "Golpes especiais"}},
+      {"También al soltar el botón", {"On letting go of the button too", "Também ao soltar o botão"}},
+      {"El juego prueba el movimiento dos veces: al apretar el botón y al soltarlo. Apagado, sólo cuenta apretar. Online cada uno "
+       "juega con lo suyo, si los dos tienen esta versión o una más nueva.",
+       {"The game tries the move twice: when you press the button and when you let go of it (release check). Off, only the press "
+        "counts. Online each player uses their own, if both have this version or a newer one.",
+        "O jogo tenta o golpe duas vezes: ao apertar o botão e ao soltá-lo. Desligado, só conta apertar. Online cada um joga com o "
+        "seu, se os dois tiverem esta versão ou uma mais nova."}},

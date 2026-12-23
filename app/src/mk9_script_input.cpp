@@ -41,6 +41,7 @@
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
 #include <rex/logging.h>
+#include <rex/runtime.h>
 #include <fmt/format.h>
 
 #include "mk9_controls.h"
@@ -651,6 +652,12 @@ std::vector<Event> LoadScript() {
 }  // namespace
 
 void NotePackage(const std::string& name) { Reach(name); }
+
+void NewFrame() {
+  auto* runtime = rex::Runtime::instance();
+  auto* input = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
+  if (input) input->NewFrame();
+}
 
 bool OverlayPad(rex::input::X_INPUT_STATE* out) { return ScriptInputDriver::OverlayPad(out); }
 

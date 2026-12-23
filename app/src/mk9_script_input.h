@@ -24,6 +24,10 @@ std::unique_ptr<rex::system::IInputSystem> CreateInputSystem(bool tool_mode);
 void NotePackage(const std::string& name);
 void OnFrame(uint8_t* base);
 
+// mk9-lauta (2026-12-23): a frame of the game's starts: the pads' next read takes what was pressed and let go since the
+// last one, in order (rex/input/change_queue.h).
+void NewFrame();
+
 // mk9-lauta (2026-12-22, tests): the script's "UI:" pad now, the overlay windows' alone; false with none in the script.
 bool OverlayPad(rex::input::X_INPUT_STATE* out);
 

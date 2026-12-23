@@ -74,6 +74,7 @@
 #include "mk9_script_input.h"
 #include "mk9_profile_prompt.h"
 #include "mk9_input_display.h"
+#include "mk9_input_test.h"
 #include "online/online_ui.h"
 #include "options_ui.h"
 #include "ui/hub.h"
@@ -766,7 +767,12 @@ REX_HOOK_RAW(sub_829D5230) {
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - boundary_start).count());
   mk9::virtual_time::FrameStart(base);  // the frame's clock reads count from here (after the boundary's own)
   mk9::fight_state::TestDesync(base, mk9::netplay::LocalPlayer());  // tests (mk9_net_test_desync_frame)
+  // mk9-lauta (2026-12-23): this frame takes what the player did since the last one, in order (a session's inputs do it
+  // as they are made: netplay.cpp ReadLocalPad)
+  mk9::input_test::BeforePads();
+  if (!mk9::netplay::Active()) mk9::script_input::NewFrame();
   __imp__sub_829D5230(ctx, base);
+  mk9::input_test::AfterPads(base);
 }
 
 // The game's random number generator (seed.h): an integer (sub_826D91C0) or a float made integer (sub_826D91E8), each

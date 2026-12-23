@@ -2,6 +2,7 @@
 
 #include "mk9_controls.h"
 
+#include "mk9_input_test.h"
 #include "mk9_platform.h"
 #include "online/i18n.h"
 
@@ -235,13 +236,7 @@ class KeyCapture final : public rex::ui::WindowInputListener {
       case VirtualKey::kF1:
       case VirtualKey::kF2:
       case VirtualKey::kF11:
-      case VirtualKey::kShift:
-      case VirtualKey::kLShift:
-      case VirtualKey::kRShift:
-      case VirtualKey::kControl:
-      case VirtualKey::kLControl:
-      case VirtualKey::kRControl:
-      case VirtualKey::kMenu:
+      case VirtualKey::kMenu:  // (Alt+Tab, Alt+F4; Shift and Ctrl can be a player's key since 2026-12-23)
       case VirtualKey::kLMenu:
       case VirtualKey::kRMenu:
       case VirtualKey::kLWin:
@@ -277,6 +272,28 @@ void StartKeyTest(rex::ui::Window* window) {
   const char* spec = std::getenv("MK9_TEST_KEYS");
   auto* sdl_window = dynamic_cast<rex::ui::WindowSDL*>(window);
   if (!spec || !*spec || !sdl_window) return;
+  // mk9-lauta (2026-12-23): or a timeline of presses and releases (mk9_input_test.h)
+  if (auto items = mk9::input_test::Timeline("MK9_TEST_KEYS"); !items.empty()) {
+    mk9::input_test::Run(std::move(items), [sdl_window, first = true](const mk9::input_test::Item& item) mutable {
+      sdl_window->app_context().CallInUIThreadSynchronous([&] {
+        if (first) {
+          SDL_Event focus{};
+          focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+          sdl_window->HandleWindowEvent(focus);
+          first = false;
+        }
+        for (const auto& [name, down] : item.changes) {
+          SDL_Event e{};
+          e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+          e.key.scancode = SDL_GetScancodeFromName(name.c_str());
+          e.key.key = SDL_GetKeyFromScancode(e.key.scancode, SDL_KMOD_NONE, false);
+          e.key.down = down;
+          sdl_window->HandleKeyEvent(e);
+        }
+      });
+    });
+    return;
+  }
   std::thread([text = std::string(spec), sdl_window] {
     const auto start = std::chrono::steady_clock::now();
     auto deliver = [sdl_window](std::vector<SDL_Event> events) {
@@ -344,6 +361,7 @@ void AttachWindow(rex::ui::Window* window) {
   static KeyCapture capture;
   if (window) window->AddInputListener(&capture, 1000);
   StartKeyTest(window);
+  mk9::input_test::StartPad();
 }
 
 void CaptureNextKey(bool on) {

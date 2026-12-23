@@ -52,6 +52,11 @@ REXCVAR_DEFINE_STRING(input_script, "", "Input",
                       "LX+ LX- LY+ LY- RX+ RX- RY+ RY-; held 0.2 s unless a hold is given. While set, user 0 always "
                       "has a pad connected (works minimized, with no controller) and reads only the script")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// mk9-lauta (2026-12-23): change_queue.h
+REXCVAR_DEFINE_BOOL(input_frame_queue, true, "Input",
+                    "Each frame of the game takes what was pressed and let go since the one before, in order. false: "
+                    "only what is held as it starts, which loses what was done during a frame that took long")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(input_rumble, false, "Input",
                     "Controller vibration (off by default: controllers only get "
                     "zero vibration). true = the game's vibration");
@@ -353,10 +358,18 @@ std::atomic<ReadHook> g_read_hook{nullptr};
 
 void SetReadHook(ReadHook hook) { g_read_hook.store(hook, std::memory_order_release); }
 
+void InputSystem::NewFrame() {
+  if (REXCVAR_GET(input_frame_queue)) new_frame_.store(true, std::memory_order_release);
+}
+
 X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   SCOPE_profile_cpu_f("hid");
   if (const ReadHook hook = g_read_hook.load(std::memory_order_acquire))
     hook();  // sa2-nx (2026-10-20): Renut's late input and latency probe (banjo-nx's input latency set)
+  // mk9-lauta (2026-12-23): after the hook, which may hold the read back to have it as late as the frame allows
+  if (new_frame_.exchange(false, std::memory_order_acq_rel)) {
+    for (auto& driver : drivers_) driver->BeginFrame();
+  }
   if (user_index == 0 && !InputScript().empty()) {  // input_script: only the scripted input
     const ScriptedPress s = ScriptedState();
     static uint32_t packet = 1;
@@ -430,7 +443,7 @@ bool InputSystem::GetControllersState(X_INPUT_STATE* out_state) {
       continue;
     }
     X_INPUT_STATE state = {};
-    if (driver->GetDeviceState(device.id, &state) != X_ERROR_SUCCESS) {
+    if (driver->GetDeviceLiveState(device.id, &state) != X_ERROR_SUCCESS) {  // (mk9-lauta: as it is now)
       continue;
     }
     if (!any) {

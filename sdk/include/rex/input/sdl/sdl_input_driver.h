@@ -16,6 +16,7 @@
 #include <optional>
 #include <vector>
 
+#include <rex/input/change_queue.h>
 #include <rex/input/input_driver.h>
 
 #include <SDL3/SDL.h>
@@ -27,6 +28,12 @@
 
 namespace rex::input::sdl {
 
+// mk9-lauta (2026-12-23), tests: a virtual controller of SDL's, connected at the first call, that plays as a real one
+// (its events come from SDL with their time): a button by SDL's name ("a", "dpleft") pressed or let go (value 0), or an
+// axis ("leftx", "lefttrigger") at value (-1 to 1; a trigger from 0). False when there is no such control or no
+// controller could be made.
+bool SetTestPad(const char* control, float value);
+
 class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener {
  public:
   explicit SDLInputDriver(rex::ui::Window* window, size_t window_z_order);
@@ -35,7 +42,9 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
   X_STATUS Setup() override;
 
   void EnumerateDevices(std::vector<DeviceInfo>& out) override;
+  void BeginFrame() override;
   X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) override;
+  X_RESULT GetDeviceLiveState(DeviceId id, X_INPUT_STATE* out_state) override;
   X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                  X_INPUT_CAPABILITIES* out_caps) override;
   X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) override;
@@ -67,6 +76,13 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
     DeviceId id;
     // Per pad rather than per guest user, so it survives reassignment.
     KeystrokeState keystroke;
+    // mk9-lauta (2026-12-23): the pad as the game has it this frame (BeginFrame): its presses and releases, the sticks'
+    // directions among them, taken in the order they came (change_queue.h). 'state' is the pad as it is now.
+    X_INPUT_GAMEPAD frame;
+    ChangeQueue changes;
+    uint16_t noted_buttons;  // what the changes above are measured from
+    int8_t noted_tilt[4];    // left x, left y, right x, right y: -1, 0, 1
+    bool noted_pull[2];      // the triggers
   };
 
   // WindowListener
@@ -81,6 +97,8 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
   void OnControllerDeviceRemovedLocked(const SDL_Event& event);
   void OnControllerDeviceAxisMotionLocked(const SDL_Event& event);
   void OnControllerDeviceButtonChangedLocked(const SDL_Event& event);
+  // mk9-lauta (2026-12-23): what an event pressed or let go, for the frames
+  void NoteChangesLocked(ControllerState& controller, uint64_t at_ns);
 
   inline uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) const;
   std::optional<size_t> GetControllerIndexFromInstanceID(SDL_JoystickID instance_id);
@@ -101,6 +119,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener 
   std::mutex controllers_mutex_;
   std::mutex event_queue_mutex_;
   std::vector<SDL_Event> pending_events_;
+  bool framed_ = false;  // mk9-lauta: the game says when a frame starts (BeginFrame); with controllers_mutex_ held
   // Never rewound, so a handle held past a disconnect resolves to nothing.
   uint64_t next_device_id_ = 1;
 };

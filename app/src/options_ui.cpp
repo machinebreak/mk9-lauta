@@ -930,6 +930,11 @@ class Options : public renut::gpu::overlay::Dialog {
 
   void DrawControls() {
     DrawTouch();
+    // mk9-lauta (2026-12-23): mk9_release_check.h
+    Section("Movimientos especiales");
+    ToggleRow("mk9_release_check", "También al soltar el botón",
+              "El juego prueba el movimiento dos veces: al apretar el botón y al soltarlo. Apagado, sólo cuenta apretar. Online cada uno "
+              "juega con lo suyo, si los dos tienen esta versión o una más nueva.");
     Section("Teclado");
     bool keyboard = rex::cvar::GetFlagByName("mnk_mode") == "true";
     Row("mnk_mode", T("Jugar con el teclado"), T("El teclado aprieta los botones de un mando: cada tecla, el que dice la tabla."), false,
@@ -955,6 +960,12 @@ class Options : public renut::gpu::overlay::Dialog {
             "teclas apretadas a la vez."), false, [&](const ImVec2& size) {
             if (Switch("##value", &second, size)) SetSecondPlayer(second);
           });
+      // mk9-lauta (2026-12-23, issue #38): a hand goes to the other direction before it leaves the first one
+      static const Option opposites = {"mnk_opposites", "Dos direcciones contrarias a la vez",
+                                       {{"last", "Gana la última"}, {"neutral", "Se anulan"}},
+                                       "Atrás y adelante apretados juntos. Gana la última: atrás, adelante sale aunque todavía no hayas "
+                                       "soltado atrás."};
+      DrawOption(opposites);
       Section(second ? "Teclas del primero" : "Teclas");
       DrawKeys(0);
       if (second) {

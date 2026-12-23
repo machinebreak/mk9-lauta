@@ -38,6 +38,12 @@ class InputDriver {
   virtual void EnumerateDevices(std::vector<DeviceInfo>& out) = 0;
 
   virtual X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) = 0;
+  // mk9-lauta (2026-12-23): a frame of the game starts (InputSystem::NewFrame): GetDeviceState answers the same until
+  // the next one, with the device's changes since the frame before taken in order (change_queue.h). A driver that does
+  // not keep them answers as the device is at each read.
+  virtual void BeginFrame() {}
+  // The device as it is now, whatever the frame has of it (an overlay's reads: they take nothing from the game's).
+  virtual X_RESULT GetDeviceLiveState(DeviceId id, X_INPUT_STATE* out_state) { return GetDeviceState(id, out_state); }
   virtual X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                          X_INPUT_CAPABILITIES* out_caps) = 0;
   virtual X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) = 0;

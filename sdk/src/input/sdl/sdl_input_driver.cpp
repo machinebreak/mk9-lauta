@@ -30,12 +30,62 @@ REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
 REXCVAR_DEFINE_BOOL(hid_background_input, true, "Input",
                     "Controllers drive the game even when its window is not the one in front");
 
+// mk9-lauta (2026-12-23): a finger resting on a trigger is not a press. The game takes any value above 0 for one (its
+// own threshold is 0), and today's pads send 1-10 of 255 at the lightest touch: a guard or a flipped stance nobody asked
+// for in the middle of a special move. XInput's own threshold.
+REXCVAR_DEFINE_INT32(hid_trigger_deadzone, 30, "Input",
+                     "How far a trigger is pulled before the game hears of it (0-254 of 255)")
+    .range(0, 254);
+
 namespace rex::input::sdl {
 
 namespace {
 
 // SDL clamps to SDL_MAX_RUMBLE_DURATION_MS, which is not a public constant.
 constexpr uint32_t kRumbleDurationMs = 0xFFFF;
+
+// mk9-lauta (2026-12-23): the controls of a pad's change queue: its 16 buttons by bit, then each stick axis' two ways
+// (left x, left y, right x, right y), then the two triggers.
+constexpr uint16_t kAxisControls = 16, kTriggerControls = 24;
+// A stick points somewhere past the first and nowhere under the second: apart, so one that rests between them does not
+// change every millisecond. The game's own dead zone (0.25 in Mortal Kombat) falls in the middle.
+constexpr int kTiltOn = 32767 * 30 / 100, kTiltOff = 32767 * 20 / 100;
+
+int Tilted(int value, int before) {
+  if (value > kTiltOn) return 1;
+  if (value < -kTiltOn) return -1;
+  if (before > 0 && value > kTiltOff) return 1;
+  if (before < 0 && value < -kTiltOff) return -1;
+  return 0;
+}
+
+void SetAxis(X_INPUT_GAMEPAD& pad, int axis, int16_t value) {
+  if (axis == 0) pad.thumb_lx = value;
+  if (axis == 1) pad.thumb_ly = value;
+  if (axis == 2) pad.thumb_rx = value;
+  if (axis == 3) pad.thumb_ry = value;
+}
+
+int16_t Axis(const X_INPUT_GAMEPAD& pad, int axis) {
+  return axis == 0   ? int16_t(pad.thumb_lx)
+         : axis == 1 ? int16_t(pad.thumb_ly)
+         : axis == 2 ? int16_t(pad.thumb_rx)
+                     : int16_t(pad.thumb_ry);
+}
+
+void ApplyChange(X_INPUT_GAMEPAD& pad, const ChangeQueue::Change& change) {
+  if (change.control < kAxisControls) {
+    const uint16_t bit = uint16_t(1u << change.control);
+    const uint16_t buttons = pad.buttons;
+    pad.buttons = uint16_t(change.down ? buttons | bit : buttons & ~bit);
+  } else if (change.control < kTriggerControls) {
+    SetAxis(pad, (change.control - kAxisControls) / 2, int16_t(change.value));
+  } else if (change.control == kTriggerControls) {
+    pad.left_trigger = uint8_t(change.value);
+  } else {
+    pad.right_trigger = uint8_t(change.value);
+  }
+}
 
 }  // namespace
 
@@ -199,6 +249,99 @@ X_RESULT SDLInputDriver::GetDeviceCapabilities(DeviceId id, uint32_t flags,
   return X_ERROR_SUCCESS;
 }
 
+bool SetTestPad(const char* control, float value) {
+  static SDL_Joystick* pad = [] {
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    desc.name = "Test pad";
+    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    SDL_Joystick* joystick = id ? SDL_OpenJoystick(id) : nullptr;
+    if (!joystick) REXLOG_WARN("SDL: no virtual controller: {}", SDL_GetError());
+    return joystick;
+  }();
+  if (!pad) return false;
+  if (const SDL_GamepadAxis axis = SDL_GetGamepadAxisFromString(control); axis != SDL_GAMEPAD_AXIS_INVALID) {
+    const bool trigger = axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    const float at = trigger ? value * 2.0f - 1.0f : value;
+    return SDL_SetJoystickVirtualAxis(pad, axis, static_cast<Sint16>(at * 32767.0f));
+  }
+  const SDL_GamepadButton button = SDL_GetGamepadButtonFromString(control);
+  return button != SDL_GAMEPAD_BUTTON_INVALID && SDL_SetJoystickVirtualButton(pad, button, value != 0.0f);
+}
+
+void SDLInputDriver::NoteChangesLocked(ControllerState& controller, uint64_t at_ns) {
+  const X_INPUT_GAMEPAD& pad = controller.state.gamepad;
+  const uint64_t at_us = at_ns / 1000;
+  const uint16_t buttons = pad.buttons;
+  for (uint16_t changed = uint16_t(buttons ^ controller.noted_buttons), bit = 0; changed; ++bit, changed >>= 1) {
+    if (changed & 1) controller.changes.Push(at_us, bit, (buttons >> bit) & 1);
+  }
+  controller.noted_buttons = buttons;
+  for (int axis = 0; axis < 4; ++axis) {
+    const int16_t value = Axis(pad, axis);
+    const int before = controller.noted_tilt[axis], now = Tilted(value, before);
+    if (now == before) continue;
+    const uint16_t control = uint16_t(kAxisControls + axis * 2);  // to the negative side; + 1, to the positive one
+    if (before) controller.changes.Push(at_us, uint16_t(control + (before > 0 ? 1 : 0)), false, now ? 0 : value);
+    if (now) controller.changes.Push(at_us, uint16_t(control + (now > 0 ? 1 : 0)), true, value);
+    controller.noted_tilt[axis] = int8_t(now);
+  }
+  for (int side = 0; side < 2; ++side) {
+    const uint8_t value = side ? pad.right_trigger : pad.left_trigger;
+    const bool now = value != 0;  // (past the dead zone: OnControllerDeviceAxisMotionLocked)
+    if (now == controller.noted_pull[side]) continue;
+    controller.changes.Push(at_us, uint16_t(kTriggerControls + side), now, value);
+    controller.noted_pull[side] = now;
+  }
+}
+
+void SDLInputDriver::BeginFrame() {
+  if (!sdl_events_initialized_ || !SDL_Gamepad_initialized_) return;
+  const bool playing = is_active();
+  auto guard = DrainAndLock();
+  framed_ = true;
+  const uint64_t now_us = SDL_GetTicksNS() / 1000;
+  for (ControllerState& controller : controllers_) {
+    const X_INPUT_GAMEPAD before = controller.frame;
+    auto apply = [&controller](const ChangeQueue::Change& change) { ApplyChange(controller.frame, change); };
+    if (playing) {
+      controller.changes.TakeFrame(now_us, apply);
+    } else {
+      controller.changes.TakeAll(apply);  // a menu in front: what is done meanwhile is not the game's, now or later
+    }
+    // how far the sticks and the triggers are, as it is now, but for those with a change still to come
+    const X_INPUT_GAMEPAD& live = controller.state.gamepad;
+    if (controller.changes.empty()) {
+      controller.frame = live;
+    } else {
+      for (int axis = 0; axis < 4; ++axis) {
+        const uint16_t control = uint16_t(kAxisControls + axis * 2);
+        if (!controller.changes.Waiting(control) && !controller.changes.Waiting(uint16_t(control + 1))) {
+          SetAxis(controller.frame, axis, Axis(live, axis));
+        }
+      }
+      if (!controller.changes.Waiting(kTriggerControls)) controller.frame.left_trigger = live.left_trigger;
+      if (!controller.changes.Waiting(kTriggerControls + 1)) controller.frame.right_trigger = live.right_trigger;
+    }
+    if (std::memcmp(&before, &controller.frame, sizeof(before)) != 0) controller.state_changed = true;
+  }
+}
+
+X_RESULT SDLInputDriver::GetDeviceLiveState(DeviceId id, X_INPUT_STATE* out_state) {
+  if (!sdl_events_initialized_ || !SDL_Gamepad_initialized_) return X_ERROR_DEVICE_NOT_CONNECTED;
+  const bool playing = is_active();
+  if (playing) QueueControllerUpdate();
+  auto guard = DrainAndLock();
+  const ControllerState* controller = FindController(id);
+  if (!controller) return X_ERROR_DEVICE_NOT_CONNECTED;
+  std::memcpy(out_state, &controller->state, sizeof(*out_state));
+  if (!playing) std::memset(&out_state->gamepad, 0, sizeof(out_state->gamepad));
+  return X_ERROR_SUCCESS;
+}
+
 X_RESULT SDLInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
 
@@ -224,6 +367,7 @@ X_RESULT SDLInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
     controller->state_changed = false;
   }
   std::memcpy(out_state, &controller->state, sizeof(*out_state));
+  if (framed_) out_state->gamepad = controller->frame;  // mk9-lauta (2026-12-23): this frame's (BeginFrame)
   if (!is_active) {
     // Simulate an "untouched" controller. When we become active again the
     // pressed buttons aren't lost and will be visible again.
@@ -520,16 +664,19 @@ void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) 
       pad.thumb_ry = ~event.gaxis.value;
       break;
     case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
-      pad.left_trigger = static_cast<uint8_t>(event.gaxis.value >> 7);
+    case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: {
+      int value = event.gaxis.value >> 7;
+      if (value <= REXCVAR_GET(hid_trigger_deadzone)) value = 0;  // mk9-lauta (2026-12-23)
+      (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? pad.left_trigger : pad.right_trigger) =
+          static_cast<uint8_t>(value);
       break;
-    case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
-      pad.right_trigger = static_cast<uint8_t>(event.gaxis.value >> 7);
-      break;
+    }
     default:
       assert_always();
       break;
   }
-  controllers_.at(*idx).state_changed = true;
+  if (!framed_) controllers_.at(*idx).state_changed = true;
+  NoteChangesLocked(controllers_.at(*idx), event.common.timestamp);
 }
 
 void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& event) {
@@ -593,7 +740,8 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
     xbuttons &= ~xbutton;
   }
   controller.state.gamepad.buttons = xbuttons;
-  controller.state_changed = true;
+  if (!framed_) controller.state_changed = true;
+  NoteChangesLocked(controller, event.common.timestamp);
 }
 
 std::optional<size_t> SDLInputDriver::GetControllerIndexFromInstanceID(SDL_JoystickID instance_id) {

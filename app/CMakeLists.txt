@@ -118,6 +118,8 @@ set(MK9_SOURCES
     # mk9-lauta (2026-11-21): the PS Vita version's extra costumes, made from the player's files (mk9_vita_costumes.h).
     src/mk9_vita_costumes.cpp
     src/mk9_controls.cpp
+    src/mk9_release_check.cpp
+    src/mk9_input_test.cpp
     # The main menu's Xbox LIVE entry and its message, in the game's languages, point to this version's online (F1).
     src/mk9_localization.cpp
     # The first start's installer: the player's .iso or folder of the game, checked and extracted (mk9_installer.h).

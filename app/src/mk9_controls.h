@@ -31,7 +31,7 @@ void AttachWindow(rex::ui::Window* window);
 // A key to bind (the options window). After CaptureNextKey(true) the next key pressed goes to the capture only, not to
 // the game, and TakeCapturedKey returns its virtual-key code once (-1 until then); CaptureNextKey(false) stops waiting.
 // The code is the SDK's: the key's position on an English keyboard (the key right of L is Semicolon on any layout), as
-// the game's keyboard reads it. F1, F2, F11 and the modifier keys are left out: they keep their own jobs.
+// the game's keyboard reads it. F1, F2, F11, Alt and the Windows key are left out: they keep their own jobs.
 void CaptureNextKey(bool on);
 int TakeCapturedKey();
 

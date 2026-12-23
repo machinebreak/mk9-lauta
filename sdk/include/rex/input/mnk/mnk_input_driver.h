@@ -10,6 +10,7 @@
  */
 #pragma once
 
+#include <rex/input/change_queue.h>
 #include <rex/input/input_driver.h>
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
@@ -35,6 +36,7 @@ class MnkInputDriver final : public InputDriver,
   X_STATUS Setup() override;
 
   void EnumerateDevices(std::vector<DeviceInfo>& out) override;
+  void BeginFrame() override;
   X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) override;
   X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                  X_INPUT_CAPABILITIES* out_caps) override;
@@ -62,6 +64,8 @@ class MnkInputDriver final : public InputDriver,
   int DeviceIndex(DeviceId id) const;
   X_RESULT GetSecondPlayerState(X_INPUT_STATE* out_state);
   void SetKeyState(uint16_t vk, bool down);
+  // mk9-lauta (2026-12-23), with state_mutex_ held: the keys' changes a frame takes, into keys_
+  void TakeKeysLocked(bool playing);
   void EnqueueKeystroke(uint16_t vk_pad, bool down);
 
   // Called from the guest thread. The rest of the capture path stays on the UI
@@ -77,11 +81,15 @@ class MnkInputDriver final : public InputDriver,
   rex::ui::Window* attached_window_ = nullptr;
 
   std::mutex state_mutex_;
-  bool key_down_[256] = {};
-  // Preserve a press until the guest has sampled it at least once. UI key
-  // down/up pairs may both arrive between two XInputGetState calls.
-  bool key_pressed_[256] = {};
-  bool key_pressed2_[256] = {};  // the same for the second keyboard player's device (mk9-lauta, issue #18)
+  bool key_down_[256] = {};  // the keyboard as it is now
+  // mk9-lauta (2026-12-23): the keys as the game has them this frame: every press and release reaches it, in the order
+  // they were done (change_queue.h). One press latched until the next read, as it was, lost a key pressed twice between
+  // two reads and the order of what a long frame gathered. held_[vk] is 0 for a key that is up, else its place among
+  // the presses (the last one pressed has the highest), for the opposite directions.
+  ChangeQueue key_changes_;
+  uint64_t held_[256] = {};
+  uint64_t presses_ = 0;
+  bool framed_ = false;  // the game says when a frame starts (BeginFrame): only then the changes are taken
 
   // Mouse delta tracking. Fractional because relative motion arrives in
   // fractions of a pixel, and truncating each event drops slow movement.

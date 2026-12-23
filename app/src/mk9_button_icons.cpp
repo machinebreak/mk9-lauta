@@ -419,7 +419,7 @@ std::string KeyLabel(const char *xbox) {
       {"Semicolon", "\x01"}, {"Return", "ENT"}, {"Enter", "ENT"}, {"Escape", "ESC"}, {"Space", "ESP"},
       {"Backspace", "<"},    {"Tab", "TAB"},   {"Up", "^"},      {"Down", "v"},     {"Left", "<"},
       {"Right", ">"},        {"LShift", "SHF"}, {"RShift", "SHF"}, {"LCtrl", "CTL"}, {"RCtrl", "CTL"},
-      {"LAlt", "ALT"},       {"RAlt", "ALT"},
+      {"LAlt", "ALT"},       {"RAlt", "ALT"},  {"Shift", "SHF"},  {"Control", "CTL"},
   };
   for (const Name &n : kNames) {
     if (key == n.name) return n.label;
