@@ -32,7 +32,8 @@ textures uses: runtime arrays, partially bound and updated after they are bound,
 Besides:
 
 - Buffer device addresses, which the vertices are read with, are missing on the Adreno 5xx, and the PowerVR GE8320 has
-  the older extension alone (`VK_EXT_buffer_device_address`): those cannot run the game.
+  the older extension alone (`VK_EXT_buffer_device_address`): those cannot run the game. The installer says so before it
+  copies 7 GB (`CanDraw` in `app/src/mk9_hardware.cpp`; an Adreno 6xx or later always passes: Turnip has them).
 - `R16G16B16A16_UNORM` is not filtered by any Mali, the Xclipse or the Adreno 5xx; `R32_SFLOAT` by the Adreno 610, 618,
   660 and 740's own drivers, PowerVR and the Xclipse.
 - BC textures are missing outside the Adreno 619, 650, 7xx and 8xx; all 29 have ASTC (4x4, 8 bits a component).
@@ -108,6 +109,9 @@ what a phone would read and write back. `--renut_vulkan_tile_passes_until_s=130`
 of a run: pause a fight, take pictures before and after (`REX_MK9_SNAPSHOT_S=120,140` in the environment: seconds from
 the start, into `captures/`), and no pixel may differ. The pause dims what is behind it;
 `--banjo_renut_diag_show_texture=scene` shows that as it is, without the text.
+
+**A phone that cannot.** `--renut_vulkan_test_unusable=true` makes the installer and the renderer take any GPU for one
+that cannot run the game: what the player reads then.
 
 **A lack alone.** `MK9_TEST_GPU_LACKS=dualSrcBlend,logicOp` in the environment hides those features from the renderer
 (their names in `VkPhysicalDeviceFeatures`); `--renut_vulkan_descriptor_indexing=false` and

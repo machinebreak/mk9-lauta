@@ -10,8 +10,8 @@ corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versió
   desde el G72, los Xclipse, los PowerVR BXM, los Maleoon y los Snapdragon con Adreno 600 o más nuevo, con el sistema
   actualizado. No la tienen los Adreno 500 (Snapdragon 630, 636, 660, 835) ni los PowerVR GE8320 (Helio G25, G35, P35):
   en esos no puede andar. En un Adreno 600 con el driver viejo, el juego usa primero **Turnip**, el driver libre de Mesa
-  que viene dentro del APK, y si no anda el del celular. Si el celular no puede de ninguna forma, el juego lo dice al
-  abrir y deja el detalle en los logs.
+  que viene dentro del APK, y si no anda el del celular. Desde la beta 4 no hace falta averiguarlo antes: el instalador
+  mira la GPU, la memoria y el espacio del celular y lo dice **antes** de copiar nada.
 - **Tu copia de Mortal Kombat Komplete Edition de Xbox 360** como imagen `.iso` (la misma que usás en la PC).
 - **Espacio libre**: unos 8 GB para el juego, más lo que ocupa la ISO mientras se instala (unos 7,5 GB). Después de
   instalar podés borrar la ISO.
@@ -20,10 +20,15 @@ corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versió
 
 1. Bajá el `.apk` de la página de la versión en GitHub (la beta para Android) y abrilo. Android pide permiso para
    instalar apps del navegador o del administrador de archivos: aceptalo para esa app.
-2. Copiá la ISO al celular (por cable, desde la PC, a la carpeta Descargas por ejemplo).
-3. Abrí **MK9 by Lauta**. La primera vez aparece el instalador: tocá **Elegir la ISO...** y buscala. Se revisa que sea
-   la versión correcta y se copian ~7 GB a la carpeta del juego (tarda unos minutos; no cierres la app).
-4. Listo: el juego arranca. Las próximas veces abre directo.
+2. Abrí **MK9 by Lauta**. La primera vez aparece el instalador. A la izquierda dice si el celular puede con el juego: la
+   GPU, la memoria y el espacio libre, cada una con un tilde, un aviso o una cruz. Si la GPU tiene la cruz, no hace falta
+   que sigas (se puede instalar igual, pero no va a arrancar).
+3. Copiá la ISO al celular (por cable, desde la PC, a la carpeta Descargas por ejemplo). Tiene que ser el archivo `.iso`:
+   si lo bajaste comprimido (`.zip`, `.rar`, `.7z`), descomprimilo antes. Si está en Drive o en otra nube, bajalo primero.
+4. En el juego tocá **Elegir la ISO...** y buscala. Se revisa que sea la versión europea y se copian ~7 GB a la carpeta
+   del juego. Tarda unos minutos: dejá el juego abierto (la pantalla no se apaga sola). Si se corta, abrilo de nuevo y
+   elegí la ISO otra vez: lo que había quedado a medias se borra solo.
+5. Listo: el juego arranca. Las próximas veces abre directo.
 
 Si ya tenés el juego instalado y sale una beta nueva, el menú (el botón de arriba a la izquierda) la encuentra en
 **Acerca de > Buscar ahora** y la instala sin perder nada (Android pide confirmar).
@@ -57,6 +62,9 @@ jugar con Wi-Fi; con datos móviles anda, pero el rollback se nota más.
 
 Si el juego **se cerró solo**, abrilo de nuevo: en el menú sale un aviso con el botón **Mandar los logs** (en Android
 11 o más nuevo). Esos logs ya dicen por qué Android lo cerró: un error, la memoria o porque no respondía.
+
+Si **no pudiste instalarlo**, mandá los logs igual, con el ícono **MK9 logs**: el instalador anota en `mk9_install.log`
+qué celular es, qué archivo se eligió y qué falló.
 
 Los logs no tienen datos personales: dicen qué hizo el juego, el modelo de la GPU y su driver.
 
@@ -96,6 +104,13 @@ mejor.
   sistema.
 - **Sonido**: desde la beta 4 sale siempre en estéreo; antes se le daban al celular los seis canales del juego, y en
   algunos podían faltar las voces o todo el sonido.
+- **Instalador**: en las betas 1 a 3, si la copia se cortaba cerca del final, lo que quedaba a medias ocupaba el lugar y
+  el instalador decía siempre que no había espacio. Desde la beta 4 lo borra solo.
+- **Toques cortos**: cuando el juego se trababa un momento, un toque rápido podía no llegarle. Desde la beta 4 cada toque
+  cuenta hasta que el juego lo lee.
+- **Cámara, tabletas y plegables**: desde la beta 4, si la cámara tapa un botón o el menú, se corren lo justo. En una
+  tableta o un plegable abierto los botones ya no crecen con la pantalla: van en las esquinas, al tamaño de un celular.
+  Está visto en el emulador con pantallas de 720, 1080 y 1440 líneas, una tableta y un plegable.
 - **Calidad automática**: la primera vez se elige según la GPU. Los de gama alta (Snapdragon 865 / 888 / 8 Gen 1 y más
   nuevos, Dimensity 9000, Exynos 2200 y más nuevos) arrancan en Consola (720p); los de gama media en Baja (480p); los
   demás en Muy baja: 480p y, si no llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a 60). Se cambia en
