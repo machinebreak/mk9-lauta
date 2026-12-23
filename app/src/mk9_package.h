@@ -31,6 +31,16 @@ struct Picture {
   bool ok() const { return width > 0 && height > 0 && rgba.size() == size_t(width) * size_t(height) * 4; }
 };
 
+// A texture as its package keeps it (its blocks, in rows and in this machine's byte order): a quarter of a Picture, or an
+// eighth. For the many that may never be drawn.
+struct Blocks {
+  int width = 0, height = 0;
+  int format = 0;  // the game's: 2 A8R8G8B8, 5 DXT1, 6 DXT3, 7 DXT5
+  std::vector<uint8_t> data;
+  bool ok() const { return width > 0 && height > 0 && !data.empty(); }
+};
+Picture Decode(const Blocks& blocks);
+
 struct Export {
   std::string class_name, name;
   size_t offset = 0, size = 0;  // its bytes in the image
@@ -41,7 +51,8 @@ class Package {
   bool Open(const std::filesystem::path& file, std::string* why);
   const std::vector<Export>& Exports() const { return exports_; }
   // the Texture2D of this name, its biggest mip (empty: not there, or a format not read here)
-  Picture Texture(const std::string& name) const;
+  Blocks TextureBlocks(const std::string& name) const;
+  Picture Texture(const std::string& name) const { return Decode(TextureBlocks(name)); }
   // the first Scaleform movie's bytes (MwyUIMovieData's RawData: "GFX", version 8, uncompressed)
   std::vector<uint8_t> Movie() const;
 

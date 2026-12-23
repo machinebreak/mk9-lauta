@@ -370,9 +370,45 @@ void DecodeBlock(const uint8_t* b, int format, uint8_t out[16][4]) {
   }
 }
 
+// A block's bytes and its side in texels, by format (0 bytes: one not read here).
+uint32_t BlockBytes(int format) { return format == 5 ? 8 : format == 6 || format == 7 ? 16 : format == 2 ? 4 : 0; }
+uint32_t BlockSide(int format) { return format == 2 ? 1 : 4; }
+
 }  // namespace
 
-Picture Package::Texture(const std::string& name) const {
+Picture Decode(const Blocks& blocks) {
+  const uint32_t bytes = BlockBytes(blocks.format), side = BlockSide(blocks.format);
+  if (!blocks.ok() || !bytes) return {};
+  const uint32_t w = uint32_t(blocks.width), h = uint32_t(blocks.height);
+  const uint32_t wb = (w + side - 1) / side, hb = (h + side - 1) / side;
+  if (blocks.data.size() != size_t(wb) * hb * bytes) return {};
+  Picture out;
+  out.width = blocks.width;
+  out.height = blocks.height;
+  out.rgba.assign(size_t(w) * h * 4, 0);
+  uint8_t texels[16][4];
+  const uint8_t* b = blocks.data.data();
+  for (uint32_t by = 0; by < hb; ++by) {
+    for (uint32_t bx = 0; bx < wb; ++bx, b += bytes) {
+      if (side == 1) {
+        uint8_t* o = &out.rgba[(size_t(by) * w + bx) * 4];
+        o[0] = b[1];
+        o[1] = b[2];
+        o[2] = b[3];
+        o[3] = b[0];
+        continue;
+      }
+      DecodeBlock(b, blocks.format, texels);
+      for (int k = 0; k < 16; ++k) {
+        const uint32_t x = bx * 4 + uint32_t(k % 4), y = by * 4 + uint32_t(k / 4);
+        if (x < w && y < h) std::memcpy(&out.rgba[(size_t(y) * w + x) * 4], texels[k], 4);
+      }
+    }
+  }
+  return out;
+}
+
+Blocks Package::TextureBlocks(const std::string& name) const {
   for (const Export& e : exports_) {
     if (e.class_name != "Texture2D" || e.name != name) continue;
     std::vector<Property> props;
@@ -383,8 +419,7 @@ Picture Package::Texture(const std::string& name) const {
     for (const Property& p : props) {
       if (p.name == "Format" && p.type == "ByteProperty" && p.size == 1) format = img_[p.value];
     }
-    const uint32_t bytes = format == 5 ? 8 : format == 6 || format == 7 ? 16 : format == 2 ? 4 : 0;
-    const uint32_t block = format == 2 ? 1 : 4;
+    const uint32_t bytes = BlockBytes(format), block = BlockSide(format);
     if (!bytes) return {};
     // the source art's bulk data (empty when cooked), then the mips: a count, each a bulk header (flags, elements,
     // bytes, its data's offset) with the data right after it, then its width and height. The first with data here
@@ -400,29 +435,15 @@ Picture Package::Texture(const std::string& name) const {
       if (block == 4) {
         for (size_t k = 0; k + 2 <= words.size(); k += 2) std::swap(words[k], words[k + 1]);
       }
-      Picture out;
+      Blocks out;
       out.width = int(w);
       out.height = int(h);
-      out.rgba.assign(size_t(w) * h * 4, 0);
-      uint8_t texels[16][4];
+      out.format = format;
+      out.data.assign(size_t(wb) * hb * bytes, 0);
       for (uint32_t by = 0; by < hb; ++by) {
         for (uint32_t bx = 0; bx < wb; ++bx) {
           const size_t at = TiledOffset(bx, by, wb, bytes);
-          if (at + bytes > words.size()) continue;
-          const uint8_t* b = &words[at];
-          if (block == 1) {
-            uint8_t* o = &out.rgba[(size_t(by) * w + bx) * 4];
-            o[0] = b[1];
-            o[1] = b[2];
-            o[2] = b[3];
-            o[3] = b[0];
-            continue;
-          }
-          DecodeBlock(b, format, texels);
-          for (int k = 0; k < 16; ++k) {
-            const uint32_t x = bx * 4 + uint32_t(k % 4), y = by * 4 + uint32_t(k / 4);
-            if (x < w && y < h) std::memcpy(&out.rgba[(size_t(y) * w + x) * 4], texels[k], 4);
-          }
+          if (at + bytes <= words.size()) std::memcpy(&out.data[(size_t(by) * wb + bx) * bytes], &words[at], bytes);
         }
       }
       return out;

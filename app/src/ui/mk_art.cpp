@@ -8,10 +8,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <rex/logging.h>
@@ -23,6 +25,7 @@
 namespace mk9::ui {
 namespace {
 
+using package::Blocks;
 using package::Package;
 using package::Picture;
 
@@ -58,10 +61,11 @@ struct Level {
 };
 
 struct Piece {
+  Blocks blocks;              // as its package has it, until it is first drawn (Unpack)
   std::vector<Level> levels;  // the biggest first
-  explicit operator bool() const { return !levels.empty(); }
-  int width() const { return levels.empty() ? 0 : levels[0].width; }
-  int height() const { return levels.empty() ? 0 : levels[0].height; }
+  explicit operator bool() const { return blocks.ok() || !levels.empty(); }
+  int width() const { return levels.empty() ? blocks.width : levels[0].width; }
+  int height() const { return levels.empty() ? blocks.height : levels[0].height; }
 };
 
 Piece MakePiece(Picture&& picture, int smallest = 48) {
@@ -80,6 +84,18 @@ Piece MakePiece(Picture&& picture, int smallest = 48) {
     picture = std::move(next);
   }
   return piece;
+}
+
+void Unpack(Piece& piece) {
+  if (!piece.levels.empty() || !piece.blocks.ok()) return;
+  piece = MakePiece(package::Decode(std::exchange(piece.blocks, {})));
+}
+
+// What a piece keeps in memory (its textures are the GPU's).
+size_t Kept(const Piece& piece) {
+  size_t bytes = piece.blocks.data.size();
+  for (const Level& level : piece.levels) bytes += level.picture.rgba.size();
+  return bytes;
 }
 
 Picture Crop(const Picture& p, int x, int y, int w, int h) {
@@ -111,7 +127,8 @@ ImTextureData* Texture(Level& level) {
 
 // The smallest level at least as wide as asked (else the biggest).
 Level* PickLevel(Piece& piece, float width) {
-  if (!piece) return nullptr;
+  Unpack(piece);
+  if (piece.levels.empty()) return nullptr;
   Level* best = &piece.levels[0];
   for (Level& level : piece.levels) {
     if (float(level.width) >= width) best = &level;
@@ -518,23 +535,27 @@ void Load(std::filesystem::path root) {
     return false;
   };
   const auto take = [&](Package& package, const char* name) {
-    std::map<std::string, Picture> whole;
+    std::map<std::string, Picture> whole;  // those cut in pieces
     for (const Source& source : kSources) {
       if (std::string_view(source.package) != name) continue;
-      auto it = whole.find(source.texture);
-      if (it == whole.end()) it = whole.emplace(source.texture, package.Texture(source.texture)).first;
-      Picture picture = source.w ? Crop(it->second, source.x, source.y, source.w, source.h) : it->second;
-      Piece piece = MakePiece(std::move(picture));
+      Piece piece;
+      if (source.w) {
+        auto it = whole.find(source.texture);
+        if (it == whole.end()) it = whole.emplace(source.texture, package.Texture(source.texture)).first;
+        piece = MakePiece(Crop(it->second, source.x, source.y, source.w, source.h));
+      } else {
+        piece.blocks = package.TextureBlocks(source.texture);
+      }
       if (piece) ++found;
       s.pieces[size_t(source.art)] = std::move(piece);
     }
   };
   const auto portrait = [&](Package& package, const char* texture, const std::string& key) {
-    Picture picture = package.Texture(texture);
-    if (!picture.ok()) return;
     Portrait p;
+    p.piece.blocks = package.TextureBlocks(texture);
+    const Picture picture = package::Decode(p.piece.blocks);
+    if (!picture.ok()) return;
     Measure(picture, p);
-    p.piece = MakePiece(std::move(picture));
     s.portraits[key] = std::move(p);
   };
   for (const char* name : {"ui_i_tower_hud", "ui_s_mainmenu", "ui_ps_ladder", "ui_o_lan_chatroom", "ui_o_connecting",
@@ -554,7 +575,9 @@ void Load(std::filesystem::path root) {
         if (n.rfind("ladder_", 0) == 0 && n.size() > 9 && n.compare(n.size() - 2, 2, "_a") == 0) {
           portrait(package, n.c_str(), n.substr(7, n.size() - 9));  // "ladder_johnnycage_f_a": "johnnycage_f"
         } else if (n.rfind("bg_", 0) == 0) {
-          if (Piece piece = MakePiece(package.Texture(n))) s.stages.emplace(n.substr(3), std::move(piece));
+          Piece piece;
+          piece.blocks = package.TextureBlocks(n);
+          if (piece) s.stages.emplace(n.substr(3), std::move(piece));
         }
       }
     }
@@ -571,11 +594,17 @@ void Load(std::filesystem::path root) {
     Package package;
     if (open(file, package)) portrait(package, "ladder_a", key);
   }
-  g_loaded.store(true, std::memory_order_release);
-  REXLOG_INFO("[ui] the game's art for the menus: {} pieces, {} portraits, {} stages, the font {} ({} ms){}", found,
-              s.portraits.size(), s.stages.size(), s.font.sheet ? "in" : "missing",
+  size_t kept = Kept(s.font.sheet);
+  for (const Piece& piece : s.pieces) kept += Kept(piece);
+  for (const auto& [key, p] : s.portraits) kept += Kept(p.piece);
+  for (const auto& [key, piece] : s.stages) kept += Kept(piece);
+  const size_t portraits = s.portraits.size(), stages = s.stages.size();
+  const bool font = bool(s.font.sheet);
+  g_loaded.store(true, std::memory_order_release);  // (the UI thread's from here on)
+  REXLOG_INFO("[ui] the game's art for the menus: {} pieces, {} portraits, {} stages, the font {} ({} ms, {:.1f} MB){}",
+              found, portraits, stages, font ? "in" : "missing",
               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(),
-              missing.empty() ? std::string() : "; not read: " + missing);
+              double(kept) / (1024.0 * 1024.0), missing.empty() ? std::string() : "; not read: " + missing);
 }
 
 std::string Key(std::string_view fighter) {
@@ -633,7 +662,16 @@ ImU32 Mix(ImU32 a, ImU32 b, float t) {
 
 void Start(const std::filesystem::path& game_root) {
   static std::once_flag once;
-  std::call_once(once, [&] { std::thread(Load, game_root).detach(); });
+  std::call_once(once, [&] {
+    std::thread([root = game_root] {
+      // (a file of the game changed by hand, with sizes that make no sense: the menus go on without its art)
+      try {
+        Load(root);
+      } catch (const std::exception& e) {
+        REXLOG_WARN("[ui] the game's art for the menus could not be read: {}", e.what());
+      }
+    }).detach();
+  });
 }
 
 bool Loaded() { return g_loaded.load(std::memory_order_acquire); }
