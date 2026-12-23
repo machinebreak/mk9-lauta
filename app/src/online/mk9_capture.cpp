@@ -65,6 +65,7 @@
 #include "online/guest_memory.h"
 #include "online/host_stack.h"
 #include "online/loading.h"
+#include "online/nan_trace.h"
 #include "online/netplay.h"
 #include "first_run_ui.h"
 #include "mk9_brand.h"
@@ -750,6 +751,7 @@ REX_HOOK_RAW(sub_829D5230) {
   mk9::quiesce::Observe(base, mk9::online::CurrentFrame());
   mk9::snapshot::OnFrame(ctx, base, mk9::online::CurrentFrame());
   mk9::netplay::OnFrame(ctx, base, mk9::online::CurrentFrame());
+  mk9::nan_trace::OnFrame(ctx, base);  // tests: where the frame makes a NaN (nan_trace.h)
   uint32_t seed = 0;
   if (mk9::netplay::TakeSessionSeed(&seed) ||
       (!mk9::netplay::Active() && mk9::seed::FixedSeedFor(mk9::online::CurrentFrame(), &seed))) {
@@ -1011,6 +1013,8 @@ REX_HOOK_RAW(sub_82A23D50) {
 extern "C" REX_FUNC(__imp__sub_82A1C5C0);
 REX_HOOK_RAW(sub_82A1C5C0) {
   mk9::netplay::OnCheck(ctx.r3.u32, ctx.r4.u32);
+  const uint8_t checked[4] = {uint8_t(ctx.r4.u32 >> 24), uint8_t(ctx.r4.u32 >> 16), uint8_t(ctx.r4.u32 >> 8), uint8_t(ctx.r4.u32)};
+  mk9::nan_trace::OnCompared(0, 9, ctx.r3.u32, checked, 4);
   mk9::snapshot::OnCheck(ctx.r3.u32, ctx.r4.u32);
   mk9::online::CaptureCheck(ctx.r3.u32, ctx.r4.u32);
   __imp__sub_82A1C5C0(ctx, base);

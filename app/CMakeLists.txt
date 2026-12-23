@@ -175,6 +175,7 @@ set(MK9_SOURCES
     src/online/quiesce.cpp
     src/online/sound_memory.cpp
     src/online/write_trace.cpp
+    src/online/nan_trace.cpp
     src/online/seed.cpp
     # mk9-lauta (2026-11-13): what the game asks its operating system for, on Windows and on Linux
     src/mk9_platform.cpp

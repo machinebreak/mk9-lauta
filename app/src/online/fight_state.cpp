@@ -7,6 +7,7 @@
 #include "online/fight_state.h"
 
 #include "mk9_platform.h"
+#include "online/nan_trace.h"
 #include <rex/system/xmemory.h>
 #include <rex/system/kernel_state.h>
 
@@ -510,6 +511,7 @@ uint64_t HashFighters(uint8_t* base, uint64_t seed, uint64_t key) {
       if (have[r.kind]) {
         h = XXH3_64bits_withSeed(copy[r.kind] + r.offset, r.size, h);
         std::memcpy(out, copy[r.kind] + r.offset, r.size);
+        nan_trace::OnCompared(p, r.kind, r.offset, out, r.size);
       } else {
         std::memset(out, 0, r.size);
       }

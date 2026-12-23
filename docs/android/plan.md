@@ -155,11 +155,25 @@ Un celular entra al mismo lobby que una PC. Ícono de plataforma en la sala: un 
 protocolo de la pelea.
 
 ### 7.3 Determinismo x86 ↔ ARM (lo más delicado)
-Hoy PC con PC da los mismos hashes cuadro a cuadro. Entre x86 y ARM quedan dos diferencias posibles del hardware:
-- **NaN**: una operación inválida (0×∞, ∞−∞) da en x86 un NaN negativo y en ARM uno positivo (el de PowerPC). Importa
-  sólo si el juego guarda ese NaN donde se compara.
+Hoy PC con PC da los mismos hashes cuadro a cuadro. La referencia es la PC: donde un ARM calculaba otra cosa, se
+corrigió del lado de ARM (`sdk/include/rex/ppc/same_results.h`) y el código de la PC quedó igual byte por byte.
+
+**Medido (2026-12-23)** con `tools/android/fp_check`, que corre el código recompilado para los dos procesadores con los
+mismos datos (ARM con QEMU, sin celular):
+- Las 1.242 formas de instrucción con decimales del juego, 3.600 datos cada una (comunes, enormes, denormales, ceros con
+  signo, infinitos, NaN): **ninguna da otro valor**. Antes eran 45: `fnmsub` daba −0 donde la PC da +0 (con eso `sin(0)`
+  del juego salía distinto), `fctid` redondeaba 12,5 a 13 y no a 12, y `vmaxfp`/`vminfp` no aplastaban los denormales.
+- Las 67.736 funciones del juego que se pueden llamar solas, enteras y con los mismos objetos de Linux y del APK
+  (498.783 llamadas): en 18 cambia un valor, y las 18 hicieron antes una operación inválida (el NaN de abajo).
+  **Ninguna diferencia tiene otra causa.** Las que sólo terminan en la PC (183) son contadores atómicos en una dirección
+  sin alinear, de los datos inventados: el juego los alinea siempre.
+- **NaN**: una operación inválida (0×∞, 0÷0) da en x86 un NaN negativo y en ARM uno positivo. Es la única diferencia que
+  queda, y se deja: el juego hace unas 60 por cuadro, casi todas en lugares de un vector que nadie lee, y con
+  `--mk9_nan_trace=true` (Windows; anota cada una y mira lo que las dos máquinas comparan) ninguna llegó a lo comparado
+  en 27.000 cuadros de pelea con mandos al azar. Corregir el signo en cada cuenta costaría CPU en el celular.
 - **Flush-to-zero** (el modo de los vectores de Xbox): ARM decide si un resultado es "demasiado chico" antes de
-  redondear y x86 después. Difiere sólo en resultados justo en el borde.
+  redondear y x86 después. Con los datos de la prueba, que buscan ese borde, no apareció ninguna diferencia en las
+  instrucciones que el juego usa en ese modo.
 
 `log2f` de la libm aparece en una sola función, en la zona de Direct3D (`sub_82BEE5B0`), no en la pelea.
 
