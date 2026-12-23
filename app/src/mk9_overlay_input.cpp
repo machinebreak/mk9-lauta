@@ -129,6 +129,7 @@ void Install(rex::input::InputSystem* input) {
 }
 
 void OnFrame() {
+  mk9::touch::OnFrame();
   if (!g_input) return;
   rex::input::X_INPUT_STATE state{};
   t_bypass = true;

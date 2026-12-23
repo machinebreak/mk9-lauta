@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -14,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.util.Log;
+import android.view.DisplayCutout;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
@@ -204,6 +206,32 @@ public class MK9Activity extends SDLActivity {
     /** mk9-lauta (2026-12-22): how the game ended since the last start that asked (LastExit): a thread of the game's own. */
     public String lastExits() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? LastExit.read(this) : "";
+    }
+
+    /**
+     * mk9-lauta (2026-12-23): what the camera takes of the screen, which the menu and the touch controls keep clear of
+     * (mk9_platform.cpp Cutouts): the left, top, right and bottom of each part, in pixels of the screen as it is turned
+     * now. A thread of the game's own.
+     */
+    public int[] cutouts() {
+        try {
+            DisplayCutout cutout = getWindowManager().getDefaultDisplay().getCutout();
+            if (cutout != null) {
+                java.util.List<Rect> rects = cutout.getBoundingRects();
+                int[] out = new int[rects.size() * 4];
+                for (int i = 0; i < rects.size(); i++) {
+                    Rect r = rects.get(i);
+                    out[i * 4] = r.left;
+                    out[i * 4 + 1] = r.top;
+                    out[i * 4 + 2] = r.right;
+                    out[i * 4 + 3] = r.bottom;
+                }
+                return out;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no cutouts", e);
+        }
+        return new int[0];
     }
 
     /** A page in the browser (the project's, the issues). */

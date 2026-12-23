@@ -94,7 +94,7 @@ struct Control {
 // The default layout (docs/android/plan.md 8.1). Units: the screen's height is 1080.
 constexpr uint16_t kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000, kLB = 0x0100, kRB = 0x0200, kStart = 0x0010,
                    kBack = 0x0020;
-const Control kControls[] = {
+constexpr Control kControls[] = {
     {"stick", 22, kStick, 250, false, 820, 330, 0, false, false, "Palanca", false},
     {"fp", 0, kButton, 430, true, 600, 150, kX, false, false, "Golpe adelante", true},
     {"bp", 2, kButton, 250, true, 500, 150, kY, false, false, "Golpe atrás", true},
@@ -114,7 +114,9 @@ constexpr int kControlCount = int(std::size(kControls));
 static_assert(kControlCount <= 16, "g_latch_until holds 16 controls");
 constexpr int kStickBaseCell = 32;
 constexpr int kStickKnobCell = 22;
-constexpr int kChat = kControlCount - 1;
+constexpr int kChat = kControlCount - 1, kMenu = kControlCount - 2;
+static_assert(kControls[kMenu].buttons == (kBack | kStart) && kControls[kChat].cell == 33, "the last two are the overlay's");
+std::atomic<bool> g_menu_held{false};  // the menu's button: the overlay's alone (Buttons), never the game's
 std::atomic<bool> g_chat_offered{false}, g_chat_touched{false};
 
 // A control placed on the screen (pixels).
@@ -122,9 +124,23 @@ struct Placed {
   float cx, cy, radius;
 };
 
-// A tap shorter than a game frame would fall between two reads of the pad: each press lasts at least this long.
+// A tap shorter than a game frame would fall between two reads of the pad: each press lasts at least this long, and
+// (mk9-lauta, 2026-12-23) until a whole frame has read it: a slow phone's, or one that loads something, takes longer and
+// lost the tap.
 constexpr uint64_t kMinPressMs = 60;
 std::array<std::atomic<uint64_t>, 16> g_latch_until{};  // per control (kControls' order): SDL ticks
+std::atomic<uint32_t> g_frame{1};                       // OnFrame (past the 0 below: no press at the start)
+std::array<std::atomic<uint32_t>, 16> g_latch_frame{};  // per control: the last frame its press counts for
+// the stick's last direction (never the centre) and the last frame it counts for: a flick, as a tap
+std::atomic<uint32_t> g_stick_flick{0}, g_stick_frame{0};
+
+bool FrameLeft(const std::atomic<uint32_t>& last) {
+  return int32_t(last.load(std::memory_order_relaxed) - g_frame.load(std::memory_order_relaxed)) >= 0;
+}
+
+bool Latched(int control, uint64_t now) {
+  return g_latch_until[size_t(control)].load(std::memory_order_relaxed) > now || FrameLeft(g_latch_frame[size_t(control)]);
+}
 
 // --- the screen's layout and the fingers (UI thread only) ------------------------------------------------------------
 float g_width = 0, g_height = 0;  // the overlay's display, pixels
@@ -146,6 +162,9 @@ std::unordered_map<SDL_FingerID, Finger> g_fingers;
 std::atomic<bool> g_editing{false};
 std::function<void()> g_edited;  // what follows the editor's Guardar (UI thread)
 std::array<float, kControlCount> g_offset_x{}, g_offset_y{};
+// mk9-lauta (2026-12-23): a phone's camera hides what is under it (with one in a corner, the menu's button or the pause):
+// the controls the player did not move go in as far as the most covered of their group needs. Same unit as the offsets.
+std::array<float, kControlCount> g_clear_x{};
 std::array<int, kControlCount> g_size_percent = [] {
   std::array<int, kControlCount> sizes{};
   sizes.fill(100);
@@ -185,19 +204,70 @@ void SaveLayout() {
   }
 }
 
-float Unit() { return g_height / 1080.0f * std::clamp(REXCVAR_GET(mk9_touch_scale), 50, 200) / 100.0f; }
+// The layout's unit in pixels: the screen's height / 1080. mk9-lauta (2026-12-23): on a tablet, or a foldable's inner
+// screen, that made them twice a phone's (0.38 dp there) and out of the thumbs' reach: no larger than this.
+float LayoutUnit() {
+#if defined(__ANDROID__)
+  return std::min(g_height / 1080.0f, renut::gpu::overlay::DpiScale() * 0.46f);
+#else
+  return g_height / 1080.0f;
+#endif
+}
+
+float TouchScale() { return std::clamp(REXCVAR_GET(mk9_touch_scale), 50, 200) / 100.0f; }
+
+float LabelSize() { return std::max(12.0f, LayoutUnit() * TouchScale() * 26.0f); }
+
+float Radius(int control) {
+  return kControls[control].size * LayoutUnit() * TouchScale() / 2.0f * float(g_size_percent[size_t(control)]) / 100.0f;
+}
+
+// Its default place: from its side, and from the bottom (from the top the ones up there): the thumbs are at the corners.
+ImVec2 DefaultCentre(int control) {
+  const Control& c = kControls[control];
+  const float u = LayoutUnit();
+  return ImVec2(c.from_right ? g_width - c.x * u : c.x * u, c.y < 250 ? c.y * u : g_height - (1080 - c.y) * u);
+}
+
+bool Moved(int control) { return g_offset_x[size_t(control)] != 0 || g_offset_y[size_t(control)] != 0; }
+
+void ClearOfCamera([[maybe_unused]] float h) {
+  g_clear_x.fill(0);
+#if defined(__ANDROID__)
+  const auto& cutouts = mk9::platform::Cutouts();
+  if (cutouts.empty()) return;
+  // the stick, the menu's and the chat's, the pause, and the fight's buttons, which keep their places among them
+  const auto group = [](int i) { return kControls[i].kind == kStick ? 0 : !kControls[i].from_right ? 1 : kControls[i].buttons == kStart ? 2 : 3; };
+  float in[4] = {};
+  const float gap = 6.0f * h;
+  for (int i = 0; i < kControlCount; ++i) {
+    if (Moved(i)) continue;
+    const float r = Radius(i);
+    const ImVec2 at = DefaultCentre(i);
+    for (const mk9::platform::ScreenRect& cut : cutouts) {
+      const float dx = std::max({float(cut.left) - at.x, 0.0f, at.x - float(cut.right)});
+      const float dy = std::max({float(cut.top) - at.y, 0.0f, at.y - float(cut.bottom)});
+      if (std::hypot(dx, dy) >= r * 0.8f) continue;  // (its rim at the most)
+      const float need = kControls[i].from_right ? at.x + r + gap - float(cut.left) : float(cut.right) + gap - (at.x - r);
+      if (need < g_width * 0.15f) in[group(i)] = std::max(in[group(i)], need);  // (one at a side, not across the screen)
+    }
+  }
+  for (int i = 0; i < kControlCount; ++i) {
+    if (!Moved(i)) g_clear_x[size_t(i)] = (kControls[i].from_right ? -in[group(i)] : in[group(i)]) / h;
+  }
+#endif
+}
 
 void Place() {
   if (!g_layout_loaded) LoadLayout();
-  const float u = Unit();
-  const float h = g_height / 1080.0f;  // positions follow the screen, sizes the scale too
+  const float h = g_height / 1080.0f;  // the offsets' unit
+  ClearOfCamera(h);
   for (int i = 0; i < kControlCount; ++i) {
-    const Control& c = kControls[i];
-    const float x = c.x * h;
-    const float r = c.size * u / 2.0f * float(g_size_percent[size_t(i)]) / 100.0f;
+    const float r = Radius(i);
+    const ImVec2 at = DefaultCentre(i);
     // the player's offset (the editor), the control kept whole on the screen
-    const float cx = (c.from_right ? g_width - x : x) + g_offset_x[size_t(i)] * h;
-    const float cy = c.y * h + g_offset_y[size_t(i)] * h;
+    const float cx = at.x + (g_offset_x[size_t(i)] + g_clear_x[size_t(i)]) * h;
+    const float cy = at.y + g_offset_y[size_t(i)] * h;
     g_placed[i] = {std::clamp(cx, r, std::max(r, g_width - r)), std::clamp(cy, r, std::max(r, g_height - r)), r};
   }
 }
@@ -278,16 +348,22 @@ void Publish() {
   uint32_t buttons = 0;
   bool lt = false, rt = false;
   for (int i = 0; i < kControlCount; ++i) {
-    if (g_pressed_by[i] <= 0 || kControls[i].kind != kButton) continue;
+    if (g_pressed_by[i] <= 0 || kControls[i].kind != kButton || i == kMenu) continue;
     buttons |= kControls[i].buttons;
     lt |= kControls[i].lt;
     rt |= kControls[i].rt;
   }
+  g_menu_held.store(g_pressed_by[kMenu] > 0, std::memory_order_relaxed);
   g_buttons.store(buttons, std::memory_order_relaxed);
   g_triggers.store((lt ? 0xFFu : 0u) | (rt ? 0xFF00u : 0u), std::memory_order_relaxed);
   const auto axis = [](float v) { return uint16_t(int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f))); };
   // XInput's y goes up; the screen's down
-  g_stick.store(uint32_t(axis(g_stick_dx)) | uint32_t(axis(-g_stick_dy)) << 16, std::memory_order_relaxed);
+  const uint32_t stick = uint32_t(axis(g_stick_dx)) | uint32_t(axis(-g_stick_dy)) << 16;
+  if (stick && stick != g_stick.load(std::memory_order_relaxed)) {
+    g_stick_flick.store(stick, std::memory_order_relaxed);
+    g_stick_frame.store(g_frame.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  }
+  g_stick.store(stick, std::memory_order_relaxed);
 }
 
 // The stick's direction from a finger: 8 ways (a fighting game's inputs are digital), with a dead centre.
@@ -311,6 +387,7 @@ void Press(int control, bool down) {
   g_pressed_by[control] = std::max(0, g_pressed_by[control] + (down ? 1 : -1));
   if (down && kControls[control].kind == kButton) {
     g_latch_until[size_t(control)].store(SDL_GetTicks() + kMinPressMs, std::memory_order_relaxed);
+    g_latch_frame[size_t(control)].store(g_frame.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     if (control == kChat) g_chat_touched.store(true, std::memory_order_relaxed);
     Vibrate();
   }
@@ -330,6 +407,7 @@ bool OnFinger(const SDL_Event& event) {
       case SDL_EVENT_FINGER_DOWN: {
         const int hit = Hit(x, y);
         if (hit < 0) return false;
+        g_offset_x[size_t(hit)] += std::exchange(g_clear_x[size_t(hit)], 0.0f);  // (from where it is: it is the player's now)
         g_fingers[id] = Finger{hit, x, y, g_offset_x[size_t(hit)], g_offset_y[size_t(hit)]};
         g_selected = hit;
         return true;
@@ -461,6 +539,18 @@ bool ShouldShow() {
 
 bool Visible() { return ShouldShow(); }
 
+void ClearBand(float top, float bottom, float* left, float* right) {
+  if (!g_shown.load(std::memory_order_relaxed)) return;
+  const float gap = 12.0f * LayoutUnit(), under = REXCVAR_GET(mk9_touch_labels) ? LabelSize() + 4.0f : 0.0f;
+  for (int i = 0; i < kControlCount; ++i) {
+    if (!There(i)) continue;
+    const Placed& p = g_placed[i];
+    if (p.cy - p.radius > bottom || p.cy + p.radius + (kControls[i].labelled ? under : 0.0f) < top) continue;
+    if (p.cx < g_width * 0.5f) *left = std::max(*left, p.cx + p.radius + gap);
+    else *right = std::min(*right, p.cx - p.radius - gap);
+  }
+}
+
 void OfferChat(bool offered) {
   if (!offered) g_chat_touched.store(false, std::memory_order_relaxed);
   g_chat_offered.store(offered, std::memory_order_relaxed);
@@ -476,13 +566,15 @@ void StartEditing(std::function<void()> done) {
 
 bool Editing() { return g_editing.load(std::memory_order_relaxed); }
 
+void OnFrame() { g_frame.fetch_add(1, std::memory_order_relaxed); }
+
 uint16_t Buttons() {
   if (!g_shown.load(std::memory_order_relaxed)) return 0;  // hidden: no finger is on them
   uint32_t buttons = g_buttons.load(std::memory_order_relaxed);
+  if (g_menu_held.load(std::memory_order_relaxed)) buttons |= kControls[kMenu].buttons;
   const uint64_t now = SDL_GetTicks();
   for (int i = 0; i < kControlCount; ++i) {
-    if (kControls[i].kind == kButton && g_latch_until[size_t(i)].load(std::memory_order_relaxed) > now)
-      buttons |= kControls[i].buttons;
+    if (kControls[i].kind == kButton && Latched(i, now)) buttons |= kControls[i].buttons;
   }
   return uint16_t(buttons);
 }
@@ -493,7 +585,8 @@ namespace {
 bool SDLCALL WatchPads(void*, SDL_Event* event) {
   bool used = false;
   if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-    used = true;
+    // (2026-12-23) not BACK alone: Android's own back key comes as one from some keyboards, and hid the controls
+    used = event->gbutton.button != SDL_GAMEPAD_BUTTON_BACK;
   } else if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
     used = std::abs(int(event->gaxis.value)) > 16000;
   }
@@ -588,7 +681,7 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
     const ImU32 tint = IM_COL32(255, 255, 255, alpha);
     ImDrawList* list = ImGui::GetBackgroundDrawList();
     ImFont* font = renut::gpu::overlay::TitleFont();
-    const float label_size = std::max(12.0f, Unit() * 26.0f);
+    const float label_size = LabelSize();
     for (int i = 0; i < kControlCount; ++i) {
       if (!There(i)) continue;
       const Control& c = kControls[i];
@@ -644,11 +737,12 @@ class TouchInputDriver final : public rex::input::InputDriver {
     // presses shorter than kMinPressMs still count until it is up (a quick tap reaches the game)
     const uint64_t now = SDL_GetTicks();
     for (int i = 0; i < kControlCount; ++i) {
-      if (kControls[i].kind != kButton || g_latch_until[size_t(i)].load(std::memory_order_relaxed) <= now) continue;
+      if (kControls[i].kind != kButton || i == kMenu || !Latched(i, now)) continue;
       buttons |= kControls[i].buttons;
       triggers |= (kControls[i].lt ? 0xFFu : 0u) | (kControls[i].rt ? 0xFF00u : 0u);
     }
-    const uint32_t stick = g_stick.load(std::memory_order_relaxed);
+    uint32_t stick = g_stick.load(std::memory_order_relaxed);
+    if (!stick && FrameLeft(g_stick_frame)) stick = g_stick_flick.load(std::memory_order_relaxed);
     const uint64_t key = uint64_t(buttons) | uint64_t(triggers) << 16 | uint64_t(stick) << 32;
     if (key != last_key_) {
       ++packet_;

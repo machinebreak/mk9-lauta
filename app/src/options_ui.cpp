@@ -448,7 +448,14 @@ float UiScale() {
     // the screen's lines past 1080, or Windows' scale (E6, 2026-11-11: a 1080p notebook at 150 % had menus two thirds
     // the size of its own), whichever is larger
     const float height = ImGui::GetIO().DisplaySize.y;
-    return std::clamp(std::max(height / 1080.0f, renut::gpu::overlay::DpiScale()), 1.0f, 2.5f);
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-23): every phone's screen 432 units high, as one of 1080 lines: by their densities one of 1440
+    // (3.5) had them a quarter smaller, and in one of 720 (2.0) the room's chat and the list of rooms did not fit
+    const float most = std::max(1.0f, height / 432.0f);
+#else
+    const float most = 2.5f;
+#endif
+    return std::clamp(std::max(height / 1080.0f, renut::gpu::overlay::DpiScale()), 1.0f, most);
   }
   const float factor = std::strtof(value.c_str(), nullptr);
   return factor >= 0.5f && factor <= 3.0f ? factor : 1.0f;

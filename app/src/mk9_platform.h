@@ -67,6 +67,13 @@ std::string NetworkType();
 // each, the newest first. A call into Java that reads files: not for the game thread.
 std::string LastExits();
 bool OpenUrl(const std::string& url);
+// mk9-lauta (2026-12-23): what the phone's camera takes of the screen, in the window's pixels (none on most phones held
+// upright; at a side when they are turned). Asked again once a second: the phone may be turned over. The UI thread.
+struct ScreenRect {
+  int left, top, right, bottom;
+  bool operator==(const ScreenRect&) const = default;
+};
+const std::vector<ScreenRect>& Cutouts();
 #endif
 
 // mk9-lauta (2026-11-17, issue #12): portable mode. With a portable.txt next to the executable (and no --user_data_root

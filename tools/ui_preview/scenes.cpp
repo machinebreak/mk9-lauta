@@ -314,6 +314,12 @@ const Shown menu_closed("menu_closed", [] {
 });
 const Shown menu_searching("menu_searching", [] { Menu(); preview::g_world.room.phase = mk9::room::Phase::kSearching; });
 const Shown menu_touch("menu_touch", [] { Menu(); preview::g_world.touch = true; });
+const Shown menu_touch_download("menu_touch_download", [] {
+  Menu();
+  preview::g_world.touch = true;
+  preview::g_world.fetch.downloading = true;
+  preview::g_world.fetch.progress = 0.62f;
+});
 const Shown menu_touch_update("menu_touch_update", [] {
   Menu();
   Update(mk9::updater::Phase::kAvailable);

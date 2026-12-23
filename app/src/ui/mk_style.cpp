@@ -9,6 +9,7 @@
 
 #include "imgui_internal.h"
 
+#include "mk9_platform.h"
 #include "mk9_touch.h"
 #include "options_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
@@ -866,6 +867,15 @@ void EndBox() {
 }
 
 bool NarrowScreen(const ImVec2& size) { return size.x < U(1120.0f) || size.y < U(600.0f); }
+
+void ScreenEdges([[maybe_unused]] const ImVec2& size, [[maybe_unused]] float* left, [[maybe_unused]] float* right) {
+#if defined(__ANDROID__)
+  for (const platform::ScreenRect& r : platform::Cutouts()) {
+    if (float(r.right) < size.x * 0.25f) *left = std::max(*left, float(r.right) + U(4.0f));
+    else if (float(r.left) > size.x * 0.75f) *right = std::max(*right, size.x - float(r.left) + U(4.0f));
+  }
+#endif
+}
 
 void CardPlace(const ImVec2& size, ImVec2* a, ImVec2* b) {
   const float side = std::round(std::clamp(size.x * 0.032f, U(26.0f), U(64.0f)));

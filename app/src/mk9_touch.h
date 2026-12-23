@@ -35,9 +35,18 @@ void Install();
 // out of the buttons' way).
 bool Visible();
 
+// mk9-lauta (2026-12-23): the band of the screen from `top` to `bottom` (pixels), clear of the controls: *left and
+// *right, its ends, moved in as far as those that reach into it (a tablet has them over the picture's corners). As they
+// came while the controls are hidden. The UI thread's.
+void ClearBand(float top, float bottom, float* left, float* right);
+
 // The buttons the touch controls hold now (XInput bits; 0 while they are hidden): the overlay's controller reads them
-// (mk9_overlay_input.cpp), as the game does through the synthetic pad.
+// (mk9_overlay_input.cpp), as the game does through the synthetic pad, which leaves out the menu's button.
 uint16_t Buttons();
+
+// mk9-lauta (2026-12-23): a frame of the game starts, just before it and the overlay read the pads
+// (mk9_overlay_input.cpp): a tap counts until one of them did.
+void OnFrame();
 
 // mk9-lauta (2026-12-22): the chat's button, on the screen while a session offers it (online_hud.cpp, each frame); and
 // whether it was touched since this was last asked.

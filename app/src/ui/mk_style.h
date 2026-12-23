@@ -184,6 +184,9 @@ bool NoticeUp();
 void CardPlace(const ImVec2& size, ImVec2* a, ImVec2* b);
 // A phone or a small window: the narrow layouts.
 bool NarrowScreen(const ImVec2& size);
+// mk9-lauta (2026-12-23): how far from the screen's left and right edges to begin: what is given, or more where a phone's
+// camera is.
+void ScreenEdges(const ImVec2& size, float* left, float* right);
 
 // --- over a fight ---------------------------------------------------------------------------------------------------------
 

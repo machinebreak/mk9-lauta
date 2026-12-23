@@ -433,27 +433,54 @@ class MenuCorner : public renut::gpu::overlay::Dialog {
     if (!touch) ui::NoticesFrom(b.y + under + row + U(14.0f));
   }
 
+  static constexpr Social kNetworks[] = {Social::kDiscord, Social::kWhatsApp, Social::kInstagram,
+                                         Social::kKick,    Social::kYouTube,  Social::kX};
+  // The row's measures at the present unit: its buttons' height, the gap, "Apoyar"'s and the logo's width, the whole.
+  struct Row {
+    float h, gap, support, logo, width;
+  };
+  static Row Measure() {
+    using ui::U;
+    Row row{std::round(U(40.0f)), std::round(U(7.0f)), 0.0f, std::round(U(132.0f)), 0.0f};
+    row.support = std::round(row.h * 1.5f + ui::WordsWidth(ui::Upper(T("Apoyar")), std::round(row.h * 0.35f), ui::kInkButton));
+    row.width = row.support + (row.gap + row.h) * float(std::size(kNetworks)) + U(16.0f) + row.logo;
+    return row;
+  }
+
   void Networks() {
     using ui::U;
     const ImVec2 top = ui::InFrame(0, 0), bottom = ui::InFrame(1, 1);
     const float frame = (bottom.y - top.y) / 1080.0f;
     if (frame * 1080.0f < 300.0f) return;
     const bool touch = touch::Visible();
-    const ui::UnitScope units(std::max(frame * (touch ? 1.7f : 1.0f), touch ? 0.0f : 0.86f));
+    // (a phone: larger, for a finger; a tablet's no larger than a phone's)
+    float unit = touch ? std::min(frame * 1.7f, renut::gpu::overlay::DpiScale() * 0.72f) : std::max(frame, 0.86f);
+    float free = bottom.x;  // its right end
+    if (touch) {
+      // clear of the controls, which a tablet has over the picture's corners, and of the game's prompts at the left:
+      // smaller where that is not enough
+      const ui::UnitScope units(unit);
+      const Row row = Measure();
+      const float low = bottom.y - U(24.0f);
+      float from = ui::InFrame(0.27f, 1).x, to = bottom.x - U(18.0f);
+      touch::ClearBand(low - LogoHeight(row.logo), low, &from, &to);
+      free = to;
+      if (row.width > to - from) unit *= std::max((to - from) / row.width, 0.5f);
+    }
+    const ui::UnitScope units(unit);
+    const Row row = Measure();
     ImVec2 card_a, card_b;
     ui::CardPlace(ImGui::GetIO().DisplaySize, &card_a, &card_b);
-    const Social order[] = {Social::kDiscord, Social::kWhatsApp, Social::kInstagram, Social::kKick, Social::kYouTube, Social::kX};
-    const int count = int(std::size(order));
-    const float h = std::round(U(40.0f)), gap = std::round(U(7.0f)), logo = std::round(U(132.0f)), logo_h = LogoHeight(logo);
-    const float support = std::round(h * 1.5f + ui::WordsWidth(ui::Upper(T("Apoyar")), std::round(h * 0.35f), ui::kInkButton));
-    const float width = support + (gap + h) * float(count) + U(16.0f) + logo;
-    const float right = touch || ui::NarrowScreen(ImGui::GetIO().DisplaySize) ? bottom.x - U(18.0f) : std::min(card_b.x, bottom.x - U(18.0f));
+    const float h = row.h, gap = row.gap, support = row.support, logo = row.logo, logo_h = LogoHeight(logo);
+    const float right = touch ? free : ui::NarrowScreen(ImGui::GetIO().DisplaySize) ? bottom.x - U(18.0f) : std::min(card_b.x, bottom.x - U(18.0f));
     const float low = bottom.y - std::round(U(24.0f));
-    const ImVec2 a(std::round(right - width), std::round(low - logo_h)), b(right, low);
+    const ImVec2 a(std::round(right - row.width), std::round(low - logo_h)), b(right, low);
+    networks_top_ = a.y - U(8.0f);
     const bool shown = Begin("##menu_networks", a, b);
     if (shown) {
       ImDrawList* list = ImGui::GetWindowDrawList();
-      ui::Shade(list, ImVec2(a.x - U(110.0f), a.y - U(8.0f)), ImVec2(bottom.x, b.y + U(8.0f)), false, bottom.x - a.x - U(10.0f), 0.72f);
+      const float edge = touch && free < bottom.x - U(18.0f) - 1.0f ? right + U(5.0f) : bottom.x;  // (beside a control: short of it)
+      ui::Shade(list, ImVec2(a.x - U(110.0f), a.y - U(8.0f)), ImVec2(edge, b.y + U(8.0f)), false, edge - a.x - U(10.0f), 0.72f);
       float x = a.x;
       const float y = std::round((a.y + b.y - h) * 0.5f);
       ImGui::SetCursorScreenPos(ImVec2(x, y));
@@ -462,7 +489,7 @@ class MenuCorner : public renut::gpu::overlay::Dialog {
         options_ui::OpenSupport();
       }
       x += support;
-      for (const Social social : order) {
+      for (const Social social : kNetworks) {
         x += gap;
         ImGui::SetCursorScreenPos(ImVec2(x, y));
         SocialButton(social, ImVec2(h, h), false, "");
@@ -484,10 +511,15 @@ class MenuCorner : public renut::gpu::overlay::Dialog {
                                                        int(std::clamp(fetch.progress, 0.0f, 1.0f) * 100.0f));
     const float text = ui::TextWidth(ui::Face::kStrong, size, line);
     const float button = fetch.ready ? ui::ButtonWidth(T("Reiniciar ahora"), h) + pad : 0.0f;
-    const ImVec2 end = ui::InFrame(1, 0.905f);
+    ImVec2 end = ui::InFrame(1, 0.905f);
     ImVec2 card_a, card_b;
     ui::CardPlace(ImGui::GetIO().DisplaySize, &card_a, &card_b);
-    const float right = std::min(card_b.x, end.x - U(18.0f));
+    float left = 0.0f, right = std::min(card_b.x, end.x - U(18.0f));
+    if (touch::Visible()) {  // a phone: over its larger row and clear of the controls
+      end.y = std::min(end.y, networks_top_ - U(6.0f));
+      touch::ClearBand(end.y - h, end.y, &left, &right);
+      end.x = std::min(end.x, right + U(4.0f));
+    }
     const ImVec2 b(right, std::round(end.y)), a(std::round(right - text - button), b.y - h);
     const bool shown = Begin("##menu_fetch", a, b);
     if (shown) {
@@ -503,6 +535,7 @@ class MenuCorner : public renut::gpu::overlay::Dialog {
   }
 
   float alpha_ = 0.0f, networks_ = 1.0f;
+  float networks_top_ = FLT_MAX;  // the row's, as last drawn
 };
 
 }  // namespace

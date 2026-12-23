@@ -369,7 +369,9 @@ class Hub : public renut::gpu::overlay::Dialog {
 
   // A phone or a small window: the pages in a row, the page under them to the edges.
   void Small(const ImVec2& size) {
-    const float side = std::round(U(14.0f)), bar = std::round(U(50.0f));
+    float side = std::round(U(14.0f)), end = side;
+    ScreenEdges(size, &side, &end);
+    const float bar = std::round(U(50.0f));
     ImDrawList* list = ImGui::GetWindowDrawList();
     const std::vector<Item> pages = Pages();
     std::vector<std::string> labels;
@@ -387,18 +389,18 @@ class Hub : public renut::gpu::overlay::Dialog {
     const float close = bar;
     ImGui::SetCursorScreenPos(ImVec2(side, std::round(U(6.0f))));
     int chosen = current;
-    if (Tabs("##pages", labels, &chosen, size.x - side * 2.0f - close - U(8.0f)) && chosen != current) {
+    if (Tabs("##pages", labels, &chosen, size.x - side - end - close - U(8.0f)) && chosen != current) {
       Go(chosen < int(pages.size()) ? pages[size_t(chosen)].page : kSmall[size_t(chosen) - pages.size()].page);
     }
-    ImGui::SetCursorScreenPos(ImVec2(size.x - side - close, std::round(U(4.0f))));
+    ImGui::SetCursorScreenPos(ImVec2(size.x - end - close, std::round(U(4.0f))));
     if (Pressable("##close", ImVec2(close, close - U(8.0f)))) Hide();
-    const ImVec2 c(size.x - side - close * 0.5f, std::round(U(4.0f)) + (close - U(8.0f)) * 0.5f);
+    const ImVec2 c(size.x - end - close * 0.5f, std::round(U(4.0f)) + (close - U(8.0f)) * 0.5f);
     const float r = U(9.0f), t = std::max(1.5f, U(2.0f));
     const ImU32 ink = ItemLit() ? color::kGold : color::kMuted;
     list->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ink, t);
     list->AddLine(ImVec2(c.x + r, c.y - r), ImVec2(c.x - r, c.y + r), ink, t);
     const ImVec2 at(side, bar + U(6.0f));
-    const ImVec2 page(size.x - side * 2.0f, size.y - at.y - U(10.0f));
+    const ImVec2 page(size.x - side - end, size.y - at.y - U(10.0f));
     Panel(list, at, ImVec2(at.x + page.x, at.y + page.y), false);
     ImGui::SetCursorScreenPos(at);
     DrawPage(page, ImVec2(U(16.0f), U(12.0f)));

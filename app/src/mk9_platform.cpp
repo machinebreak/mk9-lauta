@@ -29,6 +29,9 @@ extern char** environ;
 #include <jni.h>
 
 #include <SDL3/SDL_system.h>
+#include <SDL3/SDL_timer.h>
+
+#include <rex/logging.h>
 
 #include <rex/string/utf8.h>
 #endif
@@ -239,6 +242,31 @@ std::string NetworkType() { return ActivityText("networkType"); }
 std::string LastExits() { return ActivityText("lastExits"); }
 
 bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
+
+const std::vector<ScreenRect>& Cutouts() {
+  static std::vector<ScreenRect> cutouts;
+  static uint64_t next = 0;
+  const uint64_t now = SDL_GetTicks();
+  if (now < next) return cutouts;
+  next = now + 1000;
+  Jni jni;
+  if (!jni.type) return cutouts;
+  jmethodID method = jni.env->GetMethodID(jni.type, "cutouts", "()[I");
+  auto array = method ? static_cast<jintArray>(jni.env->CallObjectMethod(jni.activity, method)) : nullptr;
+  if (jni.Failed() || !array) return cutouts;
+  std::vector<jint> v(size_t(jni.env->GetArrayLength(array)));
+  jni.env->GetIntArrayRegion(array, 0, jsize(v.size()), v.data());
+  jni.env->DeleteLocalRef(array);
+  std::vector<ScreenRect> read;
+  for (size_t i = 0; i + 3 < v.size(); i += 4) read.push_back({v[i], v[i + 1], v[i + 2], v[i + 3]});
+  if (read != cutouts) {
+    cutouts = std::move(read);
+    for (const ScreenRect& r : cutouts) {
+      REXLOG_INFO("[platform] the camera takes {},{} to {},{} of the screen", r.left, r.top, r.right, r.bottom);
+    }
+  }
+  return cutouts;
+}
 
 bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {
   Jni jni;
