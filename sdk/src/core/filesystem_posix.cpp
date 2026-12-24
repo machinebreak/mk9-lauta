@@ -345,7 +345,7 @@ bool GetInfo(const std::filesystem::path& path, FileInfo* out_info) {
 // mk9-lauta (2026-11-13): a folder's entries in NTFS's order (the names compared by their capitals, then byte by byte):
 // what Windows lists on its usual file system, where readdir gives the file system's own order (ext4's, a hash). The
 // game enumerates folders (its DLC packages, its saves): in the same order on Linux, its memory is the same as on
-// Windows, which an online match between the two needs.
+// Windows, which an online match between the two needs. On macOS too (APFS lists by a hash of the names).
 inline bool NtfsOrder(const std::string& a, const std::string& b) {
   const size_t n = a.size() < b.size() ? a.size() : b.size();
   for (size_t i = 0; i < n; ++i) {
@@ -393,7 +393,7 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
     result.push_back(info);
   }
   closedir(dir);
-#if defined(__linux__) && !defined(__SWITCH__)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   std::sort(result.begin(), result.end(),
             [](const FileInfo& a, const FileInfo& b) { return NtfsOrder(a.name.native(), b.name.native()); });
 #endif

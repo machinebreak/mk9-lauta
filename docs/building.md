@@ -215,6 +215,8 @@ What the macOS build does in its own way (the Windows and Linux code is unchange
   frames in bursts and garbled the music), and its queue grows by a frame when the device runs dry, up to 12.
 - **Guest memory**: macOS arm64 keeps the guest's 0x1000 offset above 0xE0000000, as Windows does, so host code
   reading guest memory there goes through `rex::memory::GuestPtr` / `TranslateVirtual`.
+- **Determinism with Windows and Linux**: folders are listed in NTFS's order, as on Linux: APFS lists them by a hash of
+  the names, and the game would load its DLC and saves in another order than the PC it plays against.
 - **Online**: libjuice and miniz as on Linux, the system's libcurl (`/usr/lib/libcurl.4.dylib`). Two copies on one Mac
   play a fight with rollback and no desync (`tools/online/pair_test_mac.sh`); a match against a Windows or Linux PC
   has not been tested yet.

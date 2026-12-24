@@ -362,6 +362,20 @@ std::vector<std::string> OwnArguments() {
 }
 #endif
 
+namespace {
+// A pipe whose two ends close when a new program starts. Not every macOS the game runs on has pipe2: there the flag is
+// set right after.
+bool MakeClosingPipe(int (&ends)[2]) {
+#if defined(__APPLE__)
+  if (pipe(ends) != 0) return false;
+  for (const int end : ends) fcntl(end, F_SETFD, FD_CLOEXEC);
+  return true;
+#else
+  return pipe2(ends, O_CLOEXEC) == 0;
+#endif
+}
+}  // namespace
+
 bool StartDetached(const std::filesystem::path& exe, const std::vector<std::string>& args,
                    const std::filesystem::path& dir) {
   // everything the child needs, made before fork (after it, only async-signal-safe calls)
@@ -374,7 +388,7 @@ bool StartDetached(const std::filesystem::path& exe, const std::vector<std::stri
   const std::string where = dir.string();
   // a pipe that closes when the new program starts (O_CLOEXEC): EOF says it started, an errno says it did not
   int report[2];
-  if (pipe2(report, O_CLOEXEC) != 0) return false;
+  if (!MakeClosingPipe(report)) return false;
   const long max_fd = sysconf(_SC_OPEN_MAX) > 0 ? sysconf(_SC_OPEN_MAX) : 1024;
   // a grandchild: the child forks it and exits at once, so the new game is nobody's to wait for (init adopts it)
   // and it keeps running when this one ends

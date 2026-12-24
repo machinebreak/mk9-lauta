@@ -249,9 +249,18 @@ void SyncMemory() {
 // mk9-lauta (2026-12-21): macOS fires a nanosleep late by a share of its length (timer coalescing, by the thread's QoS:
 // 25% for the guest threads, measured Sleep(1) 1.35 ms and Sleep(10) 12.4 ms on the performance cores, 3.7 and 26 ms
 // on the efficiency cores). A kqueue timer marked NOTE_CRITICAL with no leeway is exempt from coalescing: still a sleep
-// (no spinning), on time. One kqueue per thread; nanosleep if it cannot be made.
+// (no spinning), on time. One kqueue per thread, closed when the thread ends (a file descriptor each: macOS gives a
+// program 256 unless it asks for more); nanosleep if it cannot be made.
 static bool PreciseSleep(std::chrono::microseconds duration) {
-  thread_local int queue = kqueue();
+  struct Queue {
+    int fd = kqueue();
+    ~Queue() {
+      if (fd >= 0)
+        close(fd);
+    }
+  };
+  thread_local Queue own;
+  const int queue = own.fd;
   if (queue < 0)
     return false;
   struct kevent64_s timer = {};
@@ -262,12 +271,13 @@ static bool PreciseSleep(std::chrono::microseconds duration) {
   timer.data = int64_t(duration.count()) * 1000;
   timer.ext[1] = 0;  // leeway, ns
   struct kevent64_s fired = {};
+  int changes = 1;
   while (true) {
-    const int ret = kevent64(queue, &timer, 1, &fired, 1, 0, nullptr);
+    const int ret = kevent64(queue, &timer, changes, &fired, 1, 0, nullptr);
     if (ret == 1)
       return true;
     if (ret == -1 && errno == EINTR) {
-      timer.flags = 0;  // the timer is in; wait for it only
+      changes = 0;  // the timer is in: wait for it only (sent again, it would start over)
       continue;
     }
     return false;

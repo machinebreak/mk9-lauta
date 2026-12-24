@@ -209,8 +209,12 @@ REX_HOOK_RAW(sub_826B2710) {
 #else
 // mk9-lauta (2026-11-13): Linux: the same steps; a file replaced by rename after an fsync, the download's window a small
 // one of the game's (mk9_small_window.h)
+#if defined(__APPLE__)
+#include <pthread.h>
+#else
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 #include "imgui.h"
@@ -797,6 +801,8 @@ bool StartFetchLocked() {
   std::thread([] {
 #if defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);  // macOS: a nice is the whole program's, never a thread's
 #else
     setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 5);  // this thread's nice (Linux's are per thread)
 #endif
