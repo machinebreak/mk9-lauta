@@ -996,6 +996,8 @@ class Options : public renut::gpu::overlay::Dialog {
       // mk9-lauta (2026-12-24, issue #22): an arcade cabinet has no arrows, Enter or Escape
       ToggleRow("mk9_menu_player_keys", "Usar este menú con las teclas de pelea",
                 "Las direcciones mueven, patada frontal acepta y patada trasera vuelve. Back y Start juntas abren el menú, como con un mando.");
+      ToggleRow("mk9_menu_two_starts", "Abrir este menú con los dos Start",
+                "El Start de los dos jugadores a la vez, para un gabinete arcade sin botón Back. Back y Start siguen andando.");
       Section(second ? "Teclas del primero" : "Teclas");
       DrawKeys(0);
       if (second) {

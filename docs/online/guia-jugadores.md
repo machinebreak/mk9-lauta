@@ -10,6 +10,8 @@
   elige, **LB / RB** pasan de una página a la otra, **LT / RT** suben y bajan de a una pantalla en las listas largas
   (salas, chat, replays, opciones) y **B** (círculo) cierra. BACK es el botón chico de la izquierda (View en Xbox,
   Share o Create en PlayStation, - en Switch).
+- En un **gabinete arcade** el menú se usa con los mismos controles con los que peleás. Como no suele tener BACK, prendé
+  **Abrir este menú con los dos Start** en **F2 > Controles**: lo abre el Start de los dos jugadores a la vez.
 - El juego arranca en el **idioma de tu PC** (el de Windows, o el `LANG` de Linux): español, inglés, portugués,
   francés, alemán o italiano, y cualquier otro en inglés. El instalador, F1, F2 y los avisos van en español, inglés o
   portugués (los otros tres idiomas del juego, en inglés). Si elegís otro en los primeros pasos o en F2, queda ese.

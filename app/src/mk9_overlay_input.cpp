@@ -28,6 +28,8 @@
 REXCVAR_DEFINE_BOOL(mk9_menu_player_keys, true, "MK9",
                     "The keys a player fights with (F2 > Controles) drive the menu too, as the buttons they are: moving, "
                     "choosing, going back, and BACK + START to open it");
+REXCVAR_DEFINE_BOOL(mk9_menu_two_starts, false, "MK9",
+                    "Both players' START at once open the menu, as BACK + START do: for an arcade cabinet, which has no BACK");
 
 namespace mk9::overlay_input {
 namespace {
@@ -175,7 +177,8 @@ void OnFrame() {
   if (!g_input) return;
   rex::input::X_INPUT_STATE state{};
   t_bypass = true;
-  bool have = g_input->GetControllersState(&state);
+  int starts = 0;  // the players that hold START
+  bool have = g_input->GetControllersState(&state, &starts);
   t_bypass = false;
   const auto& pad = state.gamepad;
   uint16_t buttons = have ? uint16_t(pad.buttons) : 0;
@@ -198,13 +201,16 @@ void OnFrame() {
   if (buttons || pad.left_trigger || pad.right_trigger || moved(pad.thumb_lx) || moved(pad.thumb_ly)) {
     g_from_keys.store(false, std::memory_order_relaxed);
   }
-  if (REXCVAR_GET(mk9_menu_player_keys) && !renut::gpu::overlay::Typing()) {
+  const bool two_starts = REXCVAR_GET(mk9_menu_two_starts);
+  if ((REXCVAR_GET(mk9_menu_player_keys) || two_starts) && !renut::gpu::overlay::Typing()) {
     const bool open = AnyOpen();
     rex::input::X_INPUT_STATE typed{};
+    int typed_starts = 0;
     t_bypass = true;
-    const bool keyboard = g_input->GetKeyboardState(open ? WindowsKeys() : std::bitset<256>(), &typed);
+    const bool keyboard = g_input->GetKeyboardState(open ? WindowsKeys() : std::bitset<256>(), &typed, &typed_starts);
     t_bypass = false;
-    if (keyboard) {
+    starts += typed_starts;
+    if (keyboard && REXCVAR_GET(mk9_menu_player_keys)) {
       const auto& keys = typed.gamepad;
       const uint16_t held = uint16_t(keys.buttons) & (open ? uint16_t(~kX) : uint16_t(0xFFFF));
       if (held || keys.left_trigger || keys.right_trigger || moved(keys.thumb_lx) || moved(keys.thumb_ly)) {
@@ -218,6 +224,19 @@ void OnFrame() {
       have = true;
     }
   }
+  // mk9-lauta (2026-12-24, issue #22): both players' START as BACK + START. One alone is kept from the overlay, so the
+  // two buttons go down together there; the game reads neither until both are let go (the last one would pause it). Off
+  // by default: a controller that shows up twice (Steam Input, DS4Windows) is two STARTs with every press.
+  static bool together = false;
+  if (!two_starts || !starts) together = false;
+  if (two_starts && !IsOpen(kWizard) && !(buttons & kBack)) {
+    if (starts >= 2) {
+      together = have = true;
+      buttons |= kBack | kStart;
+    } else {
+      buttons &= uint16_t(~kStart);
+    }
+  }
   const bool window = AnyOpen();
   if (const uint16_t way = StickAsCross(have ? int(pad.thumb_lx) : 0, have ? int(pad.thumb_ly) : 0, window)) buttons |= way;
   if (window) state.gamepad.thumb_lx = state.gamepad.thumb_ly = 0;
@@ -228,7 +247,7 @@ void OnFrame() {
   g_have_pad.store(have, std::memory_order_relaxed);
   const uint16_t practice = g_practice_combos.load(std::memory_order_relaxed) ? uint16_t(kLB | kRB | kX) : 0;
   const uint16_t phrases = g_chat_combos.load(std::memory_order_relaxed) ? kDpad : uint16_t(0);
-  g_combo_frame.store(have && (buttons & kBack) && (buttons & (kStart | kY | practice | phrases)), std::memory_order_relaxed);
+  g_combo_frame.store(together || (have && (buttons & kBack) && (buttons & (kStart | kY | practice | phrases))), std::memory_order_relaxed);
 }
 
 bool FromKeys() { return g_from_keys.load(std::memory_order_relaxed); }

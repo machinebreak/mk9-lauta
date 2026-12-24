@@ -52,11 +52,12 @@ class InputSystem : public system::IInputSystem {
   void NewFrame();
   // Fork addition (mk9-lauta): every real controller's state merged into one (no keyboard or mouse, no scripted
   // input), whichever player it is assigned to, for an overlay's navigation. The drivers answer only while the active
-  // callback says yes. False: no controller connected.
-  bool GetControllersState(X_INPUT_STATE* out_state);
+  // callback says yes. False: no controller connected. 'starts': how many of them hold START (issue #22).
+  bool GetControllersState(X_INPUT_STATE* out_state, int* starts = nullptr);
   // mk9-lauta (2026-12-24, issue #22): the same with the keys the keyboard's players fight with (keybind_*, keybind2_*),
   // without those in 'skip': the ones the overlay takes by itself. False: no keyboard plays, or the window has no focus.
-  bool GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state);
+  // 'starts': how many players hold START on it, whatever 'skip' has.
+  bool GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state, int* starts = nullptr);
   X_RESULT SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration);
   X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags, X_INPUT_KEYSTROKE* out_keystroke);
 

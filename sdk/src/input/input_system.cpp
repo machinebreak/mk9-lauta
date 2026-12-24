@@ -430,7 +430,8 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   return X_ERROR_SUCCESS;
 }
 
-bool InputSystem::GetControllersState(X_INPUT_STATE* out_state) {
+bool InputSystem::GetControllersState(X_INPUT_STATE* out_state, int* starts) {
+  if (starts) *starts = 0;
   RefreshDevices();
   X_INPUT_STATE merged = {};
   bool any = false;
@@ -446,6 +447,7 @@ bool InputSystem::GetControllersState(X_INPUT_STATE* out_state) {
     if (driver->GetDeviceLiveState(device.id, &state) != X_ERROR_SUCCESS) {  // (mk9-lauta: as it is now)
       continue;
     }
+    if (starts && (state.gamepad.buttons & X_INPUT_GAMEPAD_START)) ++*starts;
     if (!any) {
       merged = state;
       any = true;
@@ -459,9 +461,10 @@ bool InputSystem::GetControllersState(X_INPUT_STATE* out_state) {
   return any;
 }
 
-bool InputSystem::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state) {
+bool InputSystem::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state, int* starts) {
+  if (starts) *starts = 0;
   for (const auto& driver : drivers_) {
-    if (driver->GetKeyboardState(skip, out_state)) return true;
+    if (driver->GetKeyboardState(skip, out_state, starts)) return true;
   }
   return false;
 }

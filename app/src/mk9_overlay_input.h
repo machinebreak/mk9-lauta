@@ -36,7 +36,7 @@ bool AnyOpen();
 bool IsOpen(Window window);
 
 // The combos, as the overlay's ImGui sees the controller (UI thread, inside a dialog's Draw).
-bool ToggleOptionsPressed();  // Back + Start
+bool ToggleOptionsPressed();  // Back + Start, or both players' START (mk9_menu_two_starts)
 bool ToggleOnlinePressed();   // Back + Y
 // mk9-lauta (2026-11-18): the opponent's recording in Practice (mk9_practice_record.h): Back + LB, Back + RB, Back + X.
 bool PracticeRecordPressed();

@@ -607,7 +607,7 @@ X_RESULT MnkInputDriver::GetSecondPlayerState(X_INPUT_STATE* out_state) {
 
 // mk9-lauta (2026-12-24, issue #22): both players' keys as they are now. The game's own reading (held_, its frames) is
 // left as it is.
-bool MnkInputDriver::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state) {
+bool MnkInputDriver::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state, int* starts) {
   if (!IsEnabled() || !is_active() || !has_focus_) return false;
   std::lock_guard lock(state_mutex_);
   uint64_t held[256];
@@ -633,6 +633,18 @@ bool MnkInputDriver::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STAT
   };
   add(PlayerBinds());
   if (REXCVAR_GET(mnk_second_player)) add(SecondPlayerBinds());
+  if (starts) {
+    const auto down = [&](const BoundKey& key) { return key_down_[key.vk] != 0; };
+    const auto& first = PlayerBinds().start.keys;
+    *starts = std::any_of(first.begin(), first.end(), down) ? 1 : 0;
+    if (REXCVAR_GET(mnk_second_player)) {
+      // (a key both have, written by hand in mk9.toml, is one press)
+      const auto& second = SecondPlayerBinds().start.keys;
+      *starts += std::any_of(second.begin(), second.end(), [&](const BoundKey& key) {
+        return down(key) && std::none_of(first.begin(), first.end(), [&](const BoundKey& other) { return other.vk == key.vk; });
+      });
+    }
+  }
   out_state->gamepad.buttons = buttons;
   out_state->gamepad.left_trigger = lt;
   out_state->gamepad.right_trigger = rt;
