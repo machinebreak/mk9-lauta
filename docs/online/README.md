@@ -221,8 +221,8 @@ desaparece entero o a franjas (z-fighting, como el piso del jugador). Ahora la s
 shaders de vértices es `out precise float4 oPos : SV_Position` (XenosRecomp): en DXIL esas operaciones van sin
 `fast`, en SPIR-V con `NoContraction`; D3D12 y Vulkan en esta PC, bien. **Con WARP no alcanzó**: en otra pelea
 tampoco se dibujaron los luchadores ni el puente del escenario (el cielo, la niebla y las partículas sí), así que lo de
-WARP es otra cosa, todavía abierta (no son la referencia de stencil, que plume pone con `OMSetStencilRef`, ni los
-pipelines, que se crean todos).
+WARP es otra cosa, todavía abierta (los pipelines se crean todos; la referencia de stencil de Direct3D 12, que quedaba en
+0 hasta la 1.5.0, está arreglada y no se volvió a probar con WARP).
 
 **La API por defecto** (`mk9_hardware.cpp`, cada arranque, si el jugador no eligió una: ni en mk9.toml, ni en la línea
 de comandos, ni `REX_RENUT_GPU_BACKEND`): **Vulkan** en las integradas de Intel (no Arc), en las placas anteriores al

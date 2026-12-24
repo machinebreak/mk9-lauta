@@ -1433,3 +1433,26 @@ ms y 1 % de pérdida, 36 mil cuadros iguales; 30 min a 50 ± 15 ms y 2 %, 8 pele
 75 ± 20 ms y 2 % con cortes de la red de 1,5, 3, 6 y 12 s (`mk9_net_blackouts`), 6 peleas, 83 mil cuadros iguales,
 cada corte una espera y la pelea sigue sola, sin volcados de cuelgue (la espera al otro no cuenta); ningún cierre ni
 cuelgue, y 11 mil eventos de FMOD validados contra FMOD (`mk9_test_event_live`) sin un solo error.
+
+### La 1.5.0: soltar el botón, las pulsaciones y las listas de las barras (2026-12-23)
+
+Protocolo 16, el de la 1.4.8: juegan entre sí.
+
+**Soltar el botón, cada uno lo suyo** (`mk9_release_check.h`). El juego prueba cada especial al apretar el botón y al
+soltarlo. Si un jugador lo apaga, las dos máquinas tienen que apagárselo a él: la opción viaja en su mando de cada cuadro
+(bit 0x0800 de los botones, que el juego no usa), así que un rollback la vuelve a leer igual. El HELLO dice con un bit (el
+4 de sus marcas) que ese juego la conoce: con la 1.4.8 del otro lado no se marca nada y queda la del juego original.
+
+**Las pulsaciones entre dos cuadros** (`change_queue.h`). Los drivers del teclado, del mando y del táctil guardan cada
+cambio en orden y cada cuadro del juego toma el suyo: antes se leía el estado del momento, y en un cuadro largo (una
+espera, un rollback hondo) se perdía lo que se había apretado y soltado en el medio. No cambia lo que viaja: el mando de
+cada cuadro, como siempre.
+
+**Las listas de las barras y los cuadros sin escena** (`hidden_draw.cpp`). Los cuadros que un rollback vuelve a jugar no
+dibujan la escena 3D. El pedido al hilo de render que dibuja la escena (`sub_8284E450`) es también el que dibuja y vacía
+las dos listas de lo que dejaron las barras, los retratos y los textos (`sub_826009F0`, 64 lugares cada una). Sin él se
+juntaban: el cuadro siguiente las dibujaba enteras (182 dibujos en vez de 26, lo transparente más oscuro: el parpadeo de
+la #34) y con muchos cuadros repetidos pasaban de 64 y rompían la memoria que sigue, que son los cierres que
+`mk9_cleanup_guard.cpp` frena desde la 1.4.8. Ahora esos cuadros mandan, en el lugar del pedido de la escena, uno que
+las vacía. Con SyncTest (`mk9_synctest=3100,8,6`) el brillo del retrato queda en 49,45-49,47 en los 24 cuadros que siguen
+a cada rollback (antes bajaba a 43,38), y las listas no pasan de 1 (`mk9_batch_watch`).

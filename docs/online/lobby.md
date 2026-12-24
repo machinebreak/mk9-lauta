@@ -34,11 +34,25 @@ a una copia local (`python lobby_server.py 8791 --host 127.0.0.1`), y `run_game.
 `--mk9_lobby_url=off`. Un valor vacío en la línea de comandos **no** apaga el lobby (queda el de fábrica): para
 apagarlo, `off`. Publicar o tocar el servidor del VPS necesita el permiso del dueño.
 
+### La conexión que se corta (1.5.0, 2026-12-23)
+
+Un jugador conectado directo a su proveedor, sin router, veía "Sin conexión con el lobby: reintentando" cada 20 o 30 s, y
+a la segunda vez su sala desaparecía de la lista. El cliente hablaba cada 25 s y hay redes que olvidan antes una conexión
+callada; la que moría sin avisar recién se notaba cuando el sistema se rendía, y la nueva decía el nombre pero no la sala.
+
+- A los 10 s de silencio (4 en una sala) el cliente pregunta (`ping`). Si no le contestan, se conecta de nuevo enseguida.
+- La sala propia se anuncia otra vez en cada conexión, y también si falta en la lista que manda el servidor. Si el
+  servidor todavía tiene la conexión vieja (la suelta a los 90 s de silencio), la lista muestra la sala una sola vez.
+- Un corte de menos de 6 s no se muestra. En una sala se espera al otro 20 s (antes 12).
+- Con la conexión cortándose seguido (`lobby::Fragile()`) la foto propia no se manda por ahí.
+- El log dice por qué se cayó y cuánto duró cada conexión (`[lobby]`).
+- Se prueba con `tools/online/lobby_cut.py`: un intermediario entre el juego y el lobby local que calla las conexiones.
+
 ## La sala
 
 Mensajes por el relay (`sig`, campo `room`): `hi {name, id}` (el invitado, cada segundo hasta que lo reciben;
 10 s sin respuesta: la sala no responde), `welcome {name}` o `full`, `chat {text}`, `ready {on}`, `start` (el host),
-`bye`, `ping` cada 3 s (12 s sin noticias: el otro se fue; en la sesión no cuenta, manda el camino propio). Códigos
+`bye`, `ping` cada 3 s (20 s sin noticias: el otro se fue; en la sesión no cuenta, manda el camino propio). Códigos
 de 6 caracteres sin I, O, 0 ni 1. Partida rápida: el lobby da la sala que más espera, o abre una nueva.
 
 Cuando los dos están listos, el host manda `start`: el invitado se vuelve a abrir a los 300 ms y el host a los
