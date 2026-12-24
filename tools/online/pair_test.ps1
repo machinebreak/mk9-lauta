@@ -9,6 +9,7 @@
 #       [-HostExtra "--name=value ..."] [-GuestExtra "--name=value ..."] [-HostAffinity 0x0F] [-GuestAffinity 0xF0]
 #       [-Backend d3d12] [-GuestBackend vulkan]   (-GuestBackend: the guest's, when it is another)
 #       [-SkipLogos] [-Dir out\pc_test]   (-Dir: a copy of the build to run, so the build can go on meanwhile)
+#       [-GuestDir out\xver150]   (the guest's program, when it is another version: a published release, unpacked)
 #
 # The test scripts are timed with the boot's logo movies playing, so the sessions here keep them
 # (mk9_net_skip_logos=false); -SkipLogos skips them as the game's sessions do.
@@ -41,17 +42,20 @@ param(
     [string]$Profiles = 'inst',
     [ValidateSet('vulkan', 'd3d12', 'd3d11')][string]$Backend = 'd3d12',
     [ValidateSet('', 'vulkan', 'd3d12', 'd3d11')][string]$GuestBackend = '',
-    [string]$Dir = 'out\pc'
+    [string]$Dir = 'out\pc',
+    [string]$GuestDir = ''
 )
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $PSScriptRoot 'test_env.ps1')
 $dir = if ([IO.Path]::IsPathRooted($Dir)) { $Dir } else { Join-Path $root $Dir }
 $exe = Join-Path $dir 'mk9.exe'
+$guestDir = if (-not $GuestDir) { $dir } elseif ([IO.Path]::IsPathRooted($GuestDir)) { $GuestDir } else { Join-Path $root $GuestDir }
+$guestExe = Join-Path $guestDir 'mk9.exe'
 New-Item -ItemType Directory -Force (Join-Path $root 'out\f3'), (Join-Path $root "out\$($Profiles)_host"), (Join-Path $root "out\$($Profiles)_guest") | Out-Null
 
 Get-CimInstance Win32_Process -Filter "Name='mk9.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ExecutablePath -eq $exe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Remove-Item (Join-Path $dir 'logs\pair_*.log') -ErrorAction SilentlyContinue
+    Where-Object { $_.ExecutablePath -in $exe, $guestExe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Remove-Item (Join-Path $dir 'logs\pair_*.log'), (Join-Path $guestDir 'logs\pair_*.log') -ErrorAction SilentlyContinue
 
 function Args-For([string]$role) {
     $api = if ($role -eq 'guest' -and $GuestBackend) { $GuestBackend } else { $Backend }
@@ -95,17 +99,17 @@ $started = Get-Date
 $h = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru -WindowStyle Minimized -ArgumentList (Args-For 'host')
 if ($HostAffinity) { $h.ProcessorAffinity = [IntPtr][Convert]::ToInt64($HostAffinity, 16) }
 Start-Sleep -Milliseconds 300
-$g = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru -WindowStyle Minimized -ArgumentList (Args-For 'guest')
+$g = Start-Process -FilePath $guestExe -WorkingDirectory $guestDir -PassThru -WindowStyle Minimized -ArgumentList (Args-For 'guest')
 if ($GuestAffinity) { $g.ProcessorAffinity = [IntPtr][Convert]::ToInt64($GuestAffinity, 16) }
 $h.WaitForExit($Seconds * 1000) | Out-Null
 foreach ($p in @($h, $g)) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
 foreach ($p in @($h, $g)) { $p.WaitForExit(20000) | Out-Null }
 # a room session that ended starts the game again by itself (back to the lobby): those go too
 Get-CimInstance Win32_Process -Filter "Name='mk9.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ExecutablePath -eq $exe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Where-Object { $_.ExecutablePath -in $exe, $guestExe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 foreach ($role in 'host', 'guest') {
-    $log = Join-Path $dir "logs\pair_$role.log"
+    $log = Join-Path $(if ($role -eq 'host') { $dir } else { $guestDir }) "logs\pair_$role.log"
     "== $role ($log)"
     if (Test-Path $log) {
         Select-String -Path $log -Pattern '\[net\]|DESYNC|\[error\]|\[capture\]' | Select-Object -Last 14 | ForEach-Object { $_.Line }
