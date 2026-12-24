@@ -46,7 +46,11 @@ MACROS = MARKER + '''
   return vget_lane_f32(vreinterpret_f32_u8(vrev32_u8(vreinterpret_u8_f32(v))), 0);  // rev32
 }
 #define REX_LOAD_F32(x) RexFloatFromBigEndian(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x))
+#ifdef REX_ADDR_D
 #define REX_LOAD_D_F32(r, d) RexFloatFromBigEndian(REX_ADDR_D(r, d))
+#else  // the Windows / macOS arm64 form (no REX_ADDR_D): the 32-bit address wraps, as REX_LOAD_D_U32's does there
+#define REX_LOAD_D_F32(r, d) REX_LOAD_F32((u32)(r) + (d))
+#endif
 #else
 #define REX_LOAD_F32(x) std::bit_cast<float>(u32(REX_LOAD_U32(x)))
 #define REX_LOAD_D_F32(r, d) std::bit_cast<float>(u32(REX_LOAD_D_U32(r, d)))

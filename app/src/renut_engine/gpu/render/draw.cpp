@@ -166,7 +166,7 @@ bool CopyGuarded(u8 *dst, const u8 *src, u32 size) {
   }
   return true;
 }
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
 // mk9-lauta (2026-11-13): Linux: the same guard, by the SDK's fault handler (guest/guarded_read.h)
 bool ConvertVerticesGuarded(const HostVertexStream &stream, const u8 *guest, u32 stride, u32 count, u32 endian,
                             u8 *host) {
@@ -2325,7 +2325,7 @@ bool ReadIndices(const u8 *src, u32 count, bool is32, u32 endian) {
     NoteGoneGuestRead("an index buffer", src, count * (is32 ? 4 : 2), 0);
     return false;
   }
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   // mk9-lauta (2026-11-13): Linux: the same guard (guest/guarded_read.h), and the same test
   static const bool test_gone = [] {
     const char *v = std::getenv("MK9_TEST_GONE_READ");

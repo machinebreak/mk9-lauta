@@ -240,7 +240,7 @@ target_link_libraries(mk9 PRIVATE libavcodec)
 
 # mk9-nx online (2026-11-08): libjuice 1.7.4 (thirdparty/libjuice, MPL-2.0): ICE, the players' direct UDP path through
 # their NATs or a TURN relay (src/online/ice_link.cpp); the lobby is WinHTTP's WebSocket (src/online/lobby.cpp).
-if(WIN32 OR (UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH))
+if(WIN32 OR (UNIX AND NOT REXGLUE_PLATFORM_SWITCH))
     enable_language(C)
     file(GLOB MK9_JUICE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libjuice/src/*.c")
     add_library(mk9_juice STATIC ${MK9_JUICE_SOURCES})
@@ -253,7 +253,7 @@ endif()
 # miniz (thirdparty/miniz, MIT), without zlib's names: on Linux the Kratos port's .zip unpacked inside the program (Windows'
 # build: tar.exe); mk9-lauta (2026-11-17), every PC build: the spectators' feed deflated (online/feed.cpp). Hidden on
 # Linux (nothing shared with the SDK's libraries).
-if(WIN32 OR (UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH))
+if(WIN32 OR (UNIX AND NOT REXGLUE_PLATFORM_SWITCH))
     add_library(mk9_miniz STATIC thirdparty/miniz/miniz.c)
     target_include_directories(mk9_miniz PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/miniz")
     target_compile_definitions(mk9_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_ARCHIVE_WRITING_APIS)
@@ -270,7 +270,7 @@ if(WIN32)
         _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(mk9_juice PRIVATE ws2_32 bcrypt)
     target_link_libraries(mk9 PRIVATE mk9_juice winhttp ws2_32 shell32 bcrypt comctl32 ole32 winmm)
-elseif(UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
+elseif(UNIX AND NOT REXGLUE_PLATFORM_SWITCH)
     # mk9-lauta (2026-11-13): the native Linux build. libjuice on POSIX sockets; the lobby, downloads and the updater
     # on the system's libcurl, loaded at run time (src/online/curl_http.cpp: only its headers are needed here).
     target_compile_definitions(mk9_juice PUBLIC JUICE_STATIC PRIVATE USE_NETTLE=0 NO_SERVER)
@@ -319,6 +319,9 @@ elseif(UNIX AND NOT APPLE AND NOT REXGLUE_PLATFORM_SWITCH)
             add_dependencies(mk9 main_hook file_redirect_hook gsl_alloc_hook hook_impl)
             target_compile_definitions(mk9 PRIVATE MK9_ADRENOTOOLS=1)
         endif()
+    elseif(APPLE)
+        # macOS: libcurl ships with the system (/usr/lib/libcurl.4.dylib, loaded at run time by curl_http.cpp); its
+        # headers are in the SDK.
     else()
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(MK9_CURL REQUIRED libcurl)
@@ -459,11 +462,27 @@ endif()
 #         -DREXGLUE_SWITCH_NVK_SDK=<mesa-...-horizon-sdk>/opt/devkitpro/portlibs/switch -DSA2_GLSLANG_VALIDATOR=<host tool>
 # Ported from sa2-nx's app/CMakeLists.txt (the parts that apply: no stage DLL, no PGO profile and no hot-function
 # order for MK9 yet).
-if(REXGLUE_PLATFORM_SWITCH)
-    # mk9_register.cpp is one generated function of ~40,000 SetFunction calls that runs once at startup: GCC -O3
-    # spends many minutes on it for nothing measurable (sa2-nx, from sasrt-nx).
+# mk9_register.cpp is one generated function of ~40,000 SetFunction calls that runs once at startup: GCC -O3
+# spends many minutes on it for nothing measurable (sa2-nx, from sasrt-nx). macOS too: Apple clang took 20-45 minutes
+# on it at -O2.
+if(REXGLUE_PLATFORM_SWITCH OR APPLE)
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/mk9_register.cpp" APPEND PROPERTY
                  COMPILE_OPTIONS -O0)
+endif()
+if(APPLE)
+    # clang refuses a precompiled header built with optimisation in an -O0 file
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/generated/default/mk9_register.cpp" PROPERTIES
+                                SKIP_PRECOMPILE_HEADERS ON)
+    # and arm64's -O0 instruction selector (GlobalISel) is quadratic in its one huge block (Localizer): 10+ minutes;
+    # SelectionDAG's fast path compiles it in seconds
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/mk9_register.cpp" APPEND PROPERTY
+                 COMPILE_OPTIONS -mllvm -global-isel=0)
+    # The Switch's patched-Mesa hooks (me/native/sa2_native_draws.cpp) are weak references: null when absent, as on
+    # Linux; Apple's linker wants to be told they may stay undefined
+    target_link_options(mk9 PRIVATE -Wl,-U,_nvk_switch_draw -Wl,-U,_nvk_switch_dibujo -Wl,-U,_nvk_switch_set4
+                        -Wl,-U,_vk_switch_preload_pipeline)
+endif()
+if(REXGLUE_PLATFORM_SWITCH)
 
     # Link-time optimisation of the game code and the app (sa2-nx: nfsmw-nx / UnleashedRecomp-NX's set). The link
     # repeats -ffp-contract=off and -fno-strict-aliasing; xxHash without its aliasing-unsafe default under LTO.

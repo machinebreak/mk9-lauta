@@ -6,6 +6,9 @@
  * @license     BSD 3-Clause License
  */
 
+#if defined(__APPLE__)
+#include <sys/event.h>
+#endif
 #include <rex/platform.h>
 #include <rex/thread.h>
 
@@ -242,7 +245,41 @@ void SyncMemory() {
   __sync_synchronize();
 }
 
+#if defined(__APPLE__)
+// mk9-lauta (2026-12-21): macOS fires a nanosleep late by a share of its length (timer coalescing, by the thread's QoS:
+// 25% for the guest threads, measured Sleep(1) 1.35 ms and Sleep(10) 12.4 ms on the performance cores, 3.7 and 26 ms
+// on the efficiency cores). A kqueue timer marked NOTE_CRITICAL with no leeway is exempt from coalescing: still a sleep
+// (no spinning), on time. One kqueue per thread; nanosleep if it cannot be made.
+static bool PreciseSleep(std::chrono::microseconds duration) {
+  thread_local int queue = kqueue();
+  if (queue < 0)
+    return false;
+  struct kevent64_s timer = {};
+  timer.ident = 1;
+  timer.filter = EVFILT_TIMER;
+  timer.flags = EV_ADD | EV_ONESHOT;
+  timer.fflags = NOTE_NSECONDS | NOTE_CRITICAL | NOTE_LEEWAY;
+  timer.data = int64_t(duration.count()) * 1000;
+  timer.ext[1] = 0;  // leeway, ns
+  struct kevent64_s fired = {};
+  while (true) {
+    const int ret = kevent64(queue, &timer, 1, &fired, 1, 0, nullptr);
+    if (ret == 1)
+      return true;
+    if (ret == -1 && errno == EINTR) {
+      timer.flags = 0;  // the timer is in; wait for it only
+      continue;
+    }
+    return false;
+  }
+}
+#endif
+
 void Sleep(std::chrono::microseconds duration) {
+#if defined(__APPLE__)
+  if (duration.count() > 0 && PreciseSleep(duration))
+    return;
+#endif
   timespec rqtp = DurationToTimeSpec(duration);
   timespec rmtp = {};
   auto p_rqtp = &rqtp;

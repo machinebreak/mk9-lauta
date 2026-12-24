@@ -255,13 +255,17 @@ bool WriteHangDump(std::string* path) {
 // SDK handles those itself (guest memory, MMIO) and reports the unhandled ones. The Linux counterpart of sa2-nx's
 // Windows vectored handler (app/src/sa2_crash_log.cpp there).
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 #include <dlfcn.h>
 #include "mk9_backtrace.h"  // execinfo.h, or its Android stand-in
 #include <fcntl.h>
 #include <signal.h>
+#if defined(__APPLE__)
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 
 #include <pthread.h>
@@ -279,6 +283,15 @@ bool WriteHangDump(std::string* path) {
 
 #include <rex/exception_handler.h>
 #include <rex/logging.h>
+
+#if defined(__APPLE__)
+// macOS has no gettid(): the thread's system-wide id, as the log shows Linux's
+static int gettid() {
+  uint64_t id = 0;
+  pthread_threadid_np(nullptr, &id);
+  return int(id);
+}
+#endif
 #include <rex/logging/api.h>
 
 #include "mk9_crash_log.h"
@@ -342,7 +355,10 @@ void WriteReport(const char* what, uintptr_t pc, const char* name, uintptr_t off
 
 void LogFatalSignal(int sig, siginfo_t* info, void* context) {
   uintptr_t pc = 0;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+  // macOS: the thread state behind uc_mcontext (a pointer there)
+  pc = static_cast<uintptr_t>(static_cast<ucontext_t*>(context)->uc_mcontext->__ss.__pc);
+#elif defined(__x86_64__)
   pc = static_cast<uintptr_t>(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
 #elif defined(__aarch64__)
   pc = static_cast<uintptr_t>(static_cast<ucontext_t*>(context)->uc_mcontext.pc);
@@ -470,7 +486,7 @@ void AfterRuntime() {
 
 #endif
 
-#if !defined(__linux__)  // Windows (its handlers are in place before main), the Switch
+#if !defined(__linux__) && !defined(__APPLE__)  // Windows (its handlers are in place before main), the Switch
 #include "mk9_crash_log.h"
 namespace mk9::crash_log {
 void AfterRuntime() {}

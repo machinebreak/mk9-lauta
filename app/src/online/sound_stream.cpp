@@ -70,16 +70,18 @@ bool Enabled() {
   return enabled;
 }
 
+// Through GuestPtr: FMOD's objects can be in the sound's own arena above 0xE0000000, where Windows and macOS arm64
+// keep the guest's 4 KB host offset (rex/system/xmemory.h, PhysicalHostOffset)
 uint32_t Ld32(const uint8_t* base, uint32_t a) {
   uint32_t v;
-  std::memcpy(&v, base + a, 4);
+  std::memcpy(&v, rex::memory::GuestPtr(const_cast<uint8_t*>(base), a), 4);
   return __builtin_bswap32(v);
 }
 
 // As a guest store: its page's store card marked (rex/system/xmemory.h; the cards are at the guest window's base).
 void St32(uint8_t* base, uint32_t a, uint32_t v) {
   v = __builtin_bswap32(v);
-  std::memcpy(base + a, &v, 4);
+  std::memcpy(rex::memory::GuestPtr(base, a), &v, 4);
   rex::memory::MarkStoreCardsAt(base, a, 4);
 }
 
@@ -88,7 +90,7 @@ std::string PackagePath(const uint8_t* base, uint32_t archive) {
   const uint32_t text = Ld32(base, archive + 12), count = Ld32(base, archive + 16);
   std::string name;
   for (uint32_t i = 0; text && i < count && i < 512; ++i) {
-    const char c = char(base[text + i]);
+    const char c = char(*rex::memory::GuestPtr(const_cast<uint8_t*>(base), text + i));
     if (!c) break;
     name += c;
   }

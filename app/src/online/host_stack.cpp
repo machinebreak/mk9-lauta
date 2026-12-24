@@ -6,7 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
 #include <dlfcn.h>
 #include "mk9_backtrace.h"  // execinfo.h, or its Android stand-in
 
@@ -31,7 +31,7 @@ int Capture(uint64_t* offsets, int max, int skip) {
     offsets[i] = off < size ? off : ~0ull;
   }
   return n;
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
   // mk9-lauta (2026-11-13): Linux: the same offsets, from the executable's start (its frames; ~0 for the SDK's library's)
   static const uintptr_t exe = [] {
     Dl_info self{};

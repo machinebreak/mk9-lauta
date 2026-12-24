@@ -198,7 +198,7 @@ REX_HOOK_RAW(sub_826B2710) {
 // ---------------------------------------------------------------------------------------------------------------------
 // F2 > Kratos: the installer (tools/kratos/kratos_install.py's steps, each checked) and the removal.
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))
+#if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN

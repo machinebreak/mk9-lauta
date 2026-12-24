@@ -68,6 +68,9 @@ class SDLAudioDriver : public AudioDriver {
   void Pump();
   std::thread pump_ = {};
   std::atomic<bool> active_pump_{false};
+  // mk9-lauta (2026-12-21): frames the pump keeps queued (6 = 32 ms); one more after each frame SDL found missing, up to
+  // 12 (a slow Mac's audio thread late at times: the cushion grows instead of each miss being a pop).
+  std::atomic<uint32_t> pump_target_{6};
   // mk9-nx (2026-11-22): no audio device when the game starts (a monitor's speakers off, nothing plugged in). The
   // game's audio thread waits for each frame to be taken, so a driver that is not there hangs it (the intro's movie
   // never ends). Without a device, a thread takes the frames in time and plays them nowhere, and opens the device

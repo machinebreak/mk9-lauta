@@ -51,6 +51,13 @@ if (WIN32)
     )
 endif()
 
+if (APPLE)
+    # macOS: libdxcompiler.dylib's install name is @rpath/...: find it in dxc-bin's lib folder when the tool runs
+    get_target_property(XENOS_RECOMP_DXC_LIB Microsoft::DirectXShaderCompiler IMPORTED_LOCATION)
+    get_filename_component(XENOS_RECOMP_DXC_DIR "${XENOS_RECOMP_DXC_LIB}" DIRECTORY)
+    set_target_properties(XenosRecomp PROPERTIES BUILD_RPATH "${XENOS_RECOMP_DXC_DIR}")
+endif()
+
 if (XENOS_RECOMP_DXIL)
     target_compile_definitions(XenosRecomp PRIVATE XENOS_RECOMP_DXIL)
     target_link_libraries(XenosRecomp PRIVATE Microsoft::DXIL)

@@ -2,7 +2,7 @@
 
 #include "mk9_fetch_window.h"
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))
+#if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
 
 #include <algorithm>
 #include <cstdlib>

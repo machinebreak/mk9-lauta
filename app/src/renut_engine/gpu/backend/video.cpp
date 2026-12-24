@@ -525,6 +525,9 @@ bool BuildSwapChainTargets(VideoState &s) {
   s.swap_framebuffers.clear();
   s.present_semaphores.clear();
   const uint32_t count = s.swap_chain->getTextureCount();
+#if defined(__APPLE__)
+  SetRenderLayerDrawableSize(s.swap_chain->getWidth(), s.swap_chain->getHeight());
+#endif
   for (uint32_t i = 0; i < count; ++i) {
     const plume::RenderTexture *texture = s.swap_chain->getTexture(i);
     plume::RenderFramebufferDesc desc(&texture, 1);
@@ -1145,7 +1148,7 @@ bool Video::CreateHostDevice() {
       SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MK9 by Lauta", text.c_str(), nullptr);
     }
     std::_Exit(1);
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-15): Linux: Vulkan is the only API there; say what is missing instead of a crash or a black
     // window
     rex::ShowSimpleMessageBox(

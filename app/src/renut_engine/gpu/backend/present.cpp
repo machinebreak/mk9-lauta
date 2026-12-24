@@ -64,6 +64,10 @@ REXCVAR_DEFINE_BOOL(sa2_renut_gamma_ramp, true, "SA2/Renderer",
                     "Renut's renderer: apply the game's display gamma ramp at scan-out, as the Xbox 360's display "
                     "controller, the emulated GPU and the native renderer do (off: the frame as rendered, lighter)");
 
+// mk9-lauta (2026-12-21): testing only. Makes the swapchain again every this many presents (same size, with presents
+// in flight: the case where MoltenVK leaves the layer 1x1). 0 = off.
+REXCVAR_DEFINE_INT32(renut_test_swapchain_rebuild_every, 0, "Nuts&Bolts/Debug",
+                     "Testing: make the swapchain again every this many presents (0 = off)");
 REXCVAR_DEFINE_BOOL(renut_vsync, true, "Nuts&Bolts/Graphics",
                     "Show each frame at the display's refresh: no tearing, and the game runs at "
                     "the refresh rate (frame_cap then only limits below it). Off shows frames at "
@@ -131,7 +135,16 @@ bool FollowAndroidWindow(VideoState &s) {
 // life bars 5 %, and the super meters end 4 % from the bottom), so a phone or an ultrawide monitor showed half of the life
 // bars: a wider output has bars at its sides now, and the whole picture. Across, the edges are the console's margin for
 // televisions: what a 16:10 screen needs to be filled (5 % off each side) still goes.
-constexpr float kMaxTrimAcross = 0.10f;
+// macOS (2026-12-21): 0 by default. A MacBook's screen is 16:10, so the 16:9 frame lost a tenth of its width (menu
+// text and the overlay's buttons at the edges); with 0 the whole frame shows, with thin bars.
+#if defined(__APPLE__)
+#define RENUT_PRESENT_MAX_TRIM_DEFAULT 0.0
+#else
+#define RENUT_PRESENT_MAX_TRIM_DEFAULT 0.10
+#endif
+REXCVAR_DEFINE_DOUBLE(renut_present_max_trim, RENUT_PRESENT_MAX_TRIM_DEFAULT, "Nuts&Bolts/Graphics",
+                      "The most of the game's frame trimmed off its sides to fill a narrower window without bars (0.10 = "
+                      "up to 10%); past it, bars. 0 = always the whole frame, with bars");
 // A shape that is 16:9 but for a pixel or two (1366x768) is filled: no hair of a bar at its sides.
 constexpr float kHair = 0.01f;
 
@@ -151,8 +164,9 @@ FrameFit FitFrame(uint32_t out_w, uint32_t out_h, uint32_t src_w, uint32_t src_h
     return fit;
   const float out_aspect = float(out_w) / float(out_h);
   float src_aspect = float(src_w) / float(src_h);
+  const float max_trim = std::clamp(float(REXCVAR_GET(renut_present_max_trim)), 0.0f, 0.5f);
   if (src_aspect > out_aspect) {
-    fit.visible[0] = std::max(out_aspect / src_aspect, 1.0f - kMaxTrimAcross);
+    fit.visible[0] = std::max(out_aspect / src_aspect, 1.0f - max_trim);
     src_aspect *= fit.visible[0];
   } else {
     const float share = src_aspect / out_aspect;
@@ -519,6 +533,11 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     }
   }
   ApplyVsync(s);
+  if (const int every = REXCVAR_GET(renut_test_swapchain_rebuild_every); every > 0) {
+    static int presents = 0;
+    if (++presents % every == 0)
+      s.resize_requested.store(true, std::memory_order_release);
+  }
   if (s.swap_chain->needsResize() || s.resize_requested.exchange(false, std::memory_order_acq_rel))
     RebuildSwapChain(s);
   UpdateGammaRampLocked(s);  // sa2-nx (2026-10-20): before the capture and the scan-out, which both apply it
@@ -538,6 +557,40 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     return;
   }
 
+#if defined(__APPLE__)
+  // macOS (2026-12-21): while the window shows nothing (another Space, minimized) the layer gives no drawables: a frame
+  // waiting for one hung the GPU (kIOGPUCommandBufferCallbackErrorHang, the device lost) after a swipe to another
+  // Space. The frame runs without a present, and the swapchain is made again once the window shows.
+  // Just after the window shows again (and at startup, before it first shows) the layer can give drawables of another
+  // size than the swapchain's (1x1 seen): Metal's validation layer caught the frame drawn into one with a window-sized
+  // scissor, which is undefined on the GPU. The layer's drawableSize is what the next drawable will be, so no present
+  // is made unless it is the swapchain's size; on a difference the swapchain is made again (which sets it).
+  {
+    static bool hidden_before = true;  // the window is not up yet at the first present
+    const bool hidden = RenderWindowHidden();
+    if (hidden != hidden_before) {
+      RGPU_INFO("Window {}", hidden ? "hidden: no presents" : "visible");
+      hidden_before = hidden;
+    }
+    bool settling = false;
+    uint32_t layer_w = 0, layer_h = 0;
+    if (!hidden && RenderLayerDrawableSize(layer_w, layer_h) &&
+        (layer_w != s.swap_chain->getWidth() || layer_h != s.swap_chain->getHeight())) {
+      static uint32_t mismatches = 0;
+      if (++mismatches <= 20)
+        RGPU_INFO("The window's drawables are {}x{}, the swapchain {}x{}: no present, the swapchain made again", layer_w,
+                  layer_h, s.swap_chain->getWidth(), s.swap_chain->getHeight());
+      RebuildSwapChain(s);
+      settling = s.swap_framebuffers.empty() || !RenderLayerDrawableSize(layer_w, layer_h) ||
+                 layer_w != s.swap_chain->getWidth() || layer_h != s.swap_chain->getHeight();
+    }
+    if (hidden || settling) {
+      if (s.list_open)
+        detail::SubmitAndAdvance(s, nullptr, nullptr);
+      return;
+    }
+  }
+#endif
   plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
   uint32_t image_index = 0;
   auto acquire_image = [&] {
@@ -556,6 +609,32 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
 
   if (!Video::EnsureCommandListLocked())
     return;
+#if defined(__APPLE__)
+  // The drawable just taken is the layer's drawableSize of now: when that is not the swapchain's (a window resize
+  // between the check above and the acquire), nothing is drawn into it (a pass of the swapchain's size on a smaller
+  // drawable is undefined on the GPU); it is presented as it is, which completes the acquire, and the swapchain is made
+  // again on the next frame.
+  {
+    uint32_t layer_w = 0, layer_h = 0;
+    if (RenderLayerDrawableSize(layer_w, layer_h) &&
+        (layer_w != s.swap_chain->getWidth() || layer_h != s.swap_chain->getHeight())) {
+      RGPU_INFO("The drawable taken is {}x{}, the swapchain {}x{}: presented without drawing", layer_w, layer_h,
+                s.swap_chain->getWidth(), s.swap_chain->getHeight());
+      plume::RenderTexture *untouched = s.swap_chain->getTexture(image_index);
+      s.command_list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                               plume::RenderTextureBarrier(untouched, plume::RenderTextureLayout::PRESENT));
+      plume::RenderCommandSemaphore *done = s.present_semaphores[image_index].get();
+      detail::SubmitAndAdvance(s, acquire, done);
+      plume::RenderCommandSemaphore *present_waits[] = {done};
+      {
+        render_thread::WaitScope wait;
+        s.swap_chain->present(image_index, present_waits, 1);
+      }
+      s.resize_requested.store(true, std::memory_order_release);
+      return;
+    }
+  }
+#endif
   static const uint32_t kProfileLabel = gpu_profile::Label("present and overlays");
   gpu_profile::Mark(s, kProfileLabel);
   plume::RenderCommandList *cmd = s.command_list;

@@ -3534,6 +3534,10 @@ namespace plume {
             TracePasses = ms % 10000 < 100;
             PLUME_TRACE("begin %p\n", (void *)(vk));
         }
+#if defined(__APPLE__)
+        graphicsSet0 = VK_NULL_HANDLE;
+        graphicsSet0Layout = VK_NULL_HANDLE;
+#endif
         vkResetCommandBuffer(vk, 0);
 
         VkCommandBufferBeginInfo beginInfo = {};
@@ -4029,6 +4033,9 @@ namespace plume {
         attachment.colorAttachment = attachmentIndex;
         PLUME_TRACE("clear %p colour %u after %u draws: %d,%d %ux%u\n", (void *)(vk), attachmentIndex, tracedDraws, rectVector[0].rect.offset.x, rectVector[0].rect.offset.y, rectVector[0].rect.extent.width, rectVector[0].rect.extent.height);
         vkCmdClearAttachments(vk, 1, &attachment, uint32_t(rectVector.size()), rectVector.data());
+#if defined(__APPLE__)
+        rebindAfterClear();
+#endif
     }
 
     void VulkanCommandList::clearDepthStencil(bool clearDepth, bool clearStencil, float depthValue, uint32_t stencilValue, const RenderRect *clearRects, uint32_t clearRectsCount) {
@@ -4067,6 +4074,9 @@ namespace plume {
 
         PLUME_TRACE("clear %p depth %u after %u draws: %d,%d %ux%u\n", (void *)(vk), attachment.aspectMask, tracedDraws, rectVector[0].rect.offset.x, rectVector[0].rect.offset.y, rectVector[0].rect.extent.width, rectVector[0].rect.extent.height);
         vkCmdClearAttachments(vk, 1, &attachment, uint32_t(rectVector.size()), rectVector.data());
+#if defined(__APPLE__)
+        rebindAfterClear();
+#endif
     }
 
     void VulkanCommandList::copyBufferRegion(RenderBufferReference dstBuffer, RenderBufferReference srcBuffer, uint64_t size) {
@@ -4520,6 +4530,10 @@ namespace plume {
 
         const VulkanDescriptorSet *interfaceSet = static_cast<const VulkanDescriptorSet *>(descriptorSet);
         vkCmdBindDescriptorSets(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, activeGraphicsPipelineLayout->vk, setIndex, 1, &interfaceSet->vk, dynamicOffsetsCount, dynamicOffsets);
+#if defined(__APPLE__)
+        if (setIndex == 0)
+            noteGraphicsSet0(activeGraphicsPipelineLayout->vk, interfaceSet->vk, dynamicOffsets, dynamicOffsetsCount);
+#endif
     }
 
     void VulkanCommandList::setDescriptorSet(VkPipelineBindPoint bindPoint, const VulkanPipelineLayout *pipelineLayout, const RenderDescriptorSet *descriptorSet, uint32_t setIndex) {
@@ -4529,7 +4543,28 @@ namespace plume {
 
         const VulkanDescriptorSet *interfaceSet = static_cast<const VulkanDescriptorSet *>(descriptorSet);
         vkCmdBindDescriptorSets(vk, bindPoint, pipelineLayout->vk, setIndex, 1, &interfaceSet->vk, 0, nullptr);
+#if defined(__APPLE__)
+        if ((bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS) && (setIndex == 0))
+            noteGraphicsSet0(pipelineLayout->vk, interfaceSet->vk, nullptr, 0);
+#endif
     }
+
+#if defined(__APPLE__)
+    void VulkanCommandList::noteGraphicsSet0(VkPipelineLayout layout, VkDescriptorSet set, const uint32_t *offsets, uint32_t count) {
+        graphicsSet0Layout = layout;
+        graphicsSet0 = set;
+        graphicsSet0OffsetCount = std::min(count, uint32_t(std::size(graphicsSet0Offsets)));
+        for (uint32_t i = 0; i < graphicsSet0OffsetCount; i++) {
+            graphicsSet0Offsets[i] = offsets[i];
+        }
+    }
+
+    void VulkanCommandList::rebindAfterClear() {
+        if (graphicsSet0 != VK_NULL_HANDLE) {
+            vkCmdBindDescriptorSets(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsSet0Layout, 0, 1, &graphicsSet0, graphicsSet0OffsetCount, graphicsSet0Offsets);
+        }
+    }
+#endif
 
     // VulkanCommandFence
 

@@ -368,7 +368,7 @@ void TestAfterIntroStarted() {
 
 }  // namespace mk9::file_check
 
-#elif (defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))) && defined(MK9_BUILTIN_CONFIG)
+#elif (defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))) && defined(MK9_BUILTIN_CONFIG)
 
 // mk9-nx online (2026-11-08): the PC's check, the sizes only, every start (one listing of each game folder, as on the
 // Switch): a file missing or cut short is named in Spanish before the game starts, instead of a crash when the game

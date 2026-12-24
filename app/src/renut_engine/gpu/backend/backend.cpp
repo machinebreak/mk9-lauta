@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 
 #include <plume_vulkan.h>
 #if defined(_WIN32)
@@ -341,6 +342,18 @@ std::unique_ptr<plume::RenderInterface> CreateRenderInterface() {
     if (REXCVAR_GET(renut_gpu_dred))
       EnableDeviceRemovedDiagnostics();
     return plume::CreateD3D12Interface();
+  }
+#endif
+#if defined(__APPLE__)
+  // macOS: the Vulkan loader finds MoltenVK through the driver manifest the build stages beside the game
+  // (vulkan/share/vulkan/icd.d, sdk/cmake/rexglue_helpers.cmake); the SDK's own Vulkan path does the same
+  // (sdk/src/ui/vulkan/vulkan_moltenvk.cpp), which this renderer does not go through. A user's setting is kept.
+  if (const char *set = std::getenv("VK_DRIVER_FILES"); !set || !*set) {
+    const std::filesystem::path icd =
+        rex::filesystem::GetExecutableFolder() / "vulkan/share/vulkan/icd.d/MoltenVK_icd.json";
+    std::error_code ec;
+    if (std::filesystem::exists(icd, ec))
+      setenv("VK_DRIVER_FILES", icd.c_str(), 1);
   }
 #endif
   if (REXCVAR_GET(renut_vulkan_debug_layers))

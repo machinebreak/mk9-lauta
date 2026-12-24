@@ -39,7 +39,7 @@ typedef unsigned char BYTE;
 
 #include <windows.h>
 #include <windowsx.h>
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
 #include <string>
 
 #include <unistd.h>
@@ -59,7 +59,7 @@ ImGuiContext *g_context = nullptr;
 ImFont *g_title_font = nullptr;
 ImFont *g_strong_font = nullptr;
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))
+#if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
 // mk9-lauta (2026-11-11, F1): the screens' fonts (app/thirdparty/barlow, SIL OFL 1.1; ~320 KB)
 const unsigned char kBarlowRegular[] = {
 #embed "../../../../thirdparty/barlow/Barlow-Regular.ttf"
@@ -89,7 +89,7 @@ ImFont *AddEmbeddedFont(ImGuiIO &io, const unsigned char *data, size_t size, con
   }
   return font;
 }
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
 // The distribution's font for what Barlow lacks (a player's name in another alphabet), as Segoe UI on Windows: DejaVu
 // Sans or Noto Sans where they usually are (Debian and Ubuntu, Arch and SteamOS, Fedora), at the size that makes its
 // letters as big as Barlow's at 18. Null: none (Barlow alone).
@@ -552,7 +552,7 @@ void BuildOnUIThread() {
   g_build_pending.store(false, std::memory_order_release);
 }
 
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
 
 // --- Window input and the build pump (Linux) --------------------------------
 // mk9-lauta (2026-11-13): the SDK's window is SDL's here. An SDL event filter sees its events before the SDK does
@@ -987,7 +987,7 @@ ImFont *TitleFont() { return g_title_font; }
 ImFont *StrongFont() { return g_strong_font; }
 
 const unsigned char *EmbeddedFont(int which, size_t *size) {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))
+#if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
   switch (which) {
   case 0: *size = sizeof(kBarlowRegular); return kBarlowRegular;
   case 1: *size = sizeof(kBarlowSemiBold); return kBarlowSemiBold;
@@ -1005,7 +1005,7 @@ float DpiScale() {
     if (const UINT dpi = GetDpiForWindow(g_window); dpi >= 96)
       return float(dpi) / 96.0f;
   }
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   if (SDL_Window *window = g_sdl_window.load(std::memory_order_acquire)) {
     if (const float scale = SDL_GetWindowDisplayScale(window); scale >= 1.0f)
       return scale;
@@ -1025,7 +1025,7 @@ void CloseNow() {
   g_close_now.store(true, std::memory_order_relaxed);
   if (g_window)
     PostMessageW(g_window, WM_CLOSE, 0, 0);
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   // as the window's X does: SDL's close request, then its quit (the last window)
   g_close_now.store(true, std::memory_order_relaxed);
   SDL_Event close{};
@@ -1050,7 +1050,7 @@ void RemoveDialog(Dialog *dialog) {
 }
 
 bool Start(UIThreadRunner run_on_ui_thread) {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))
+#if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
   if (g_context)
     return true;
 #if defined(_WIN32)
@@ -1077,7 +1077,7 @@ bool Start(UIThreadRunner run_on_ui_thread) {
     // mk9-lauta (2026-12-22): no list of windows to go through (Ctrl+Tab, the controller's X held): they are not that kind
     GImGui->ConfigNavWindowingWithGamepad = false;
     GImGui->ConfigNavWindowingKeyNext = GImGui->ConfigNavWindowingKeyPrev = 0;
-#if defined(__linux__) && !defined(__SWITCH__)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-17): the system's clipboard through SDL's (Dear ImGui's own on Linux is a buffer of its own:
     // "Copiar código" and Apóyame's Mercado Pago alias never left the overlay). The build runs on SDL's main thread.
     ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
@@ -1217,7 +1217,7 @@ void Stop() {
       GetWindowLongPtrW(g_window, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(OverlayWindowProc)) {
     SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_original_proc));
   }
-#elif defined(__linux__) && !defined(__SWITCH__)
+#elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   g_stop.store(true, std::memory_order_release);
   if (g_pump.joinable())
     g_pump.join();
@@ -1229,7 +1229,7 @@ void Stop() {
 }
 
 void SetFingerHandler(FingerHandler handler) {
-#if defined(__linux__) && !defined(__SWITCH__)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   // the fingers are the handler's and the overlay's own mouse from now: SDL's touch-to-mouse would click under them
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, handler ? "0" : "1");
   g_finger_handler.store(handler, std::memory_order_release);

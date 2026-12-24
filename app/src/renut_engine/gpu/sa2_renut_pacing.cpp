@@ -34,6 +34,7 @@
 #endif
 
 #include <rex/cvar.h>
+#include <rex/thread.h>
 #include <rex/logging.h>
 
 #include "cpu/sa2_enhancements.h"
@@ -157,7 +158,14 @@ void SleepUntil(Clock::time_point t) {
       continue;
     }
 #endif
+#if defined(__APPLE__)
+    // mk9-lauta (2026-12-21): the SDK's sleep (a kqueue timer exempt from timer coalescing): macOS fires a plain sleep
+    // late by a share of its length (25% for these threads; 50% on the efficiency cores), so a sleep to the next
+    // refresh missed it.
+    rex::thread::Sleep(std::chrono::duration_cast<std::chrono::microseconds>(wait));
+#else
     std::this_thread::sleep_for(wait);
+#endif
   }
 }
 

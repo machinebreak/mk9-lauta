@@ -53,7 +53,7 @@ class NativeDrawExtentEstimator {
   // Whether `length` bytes of guest physical memory at `physical` can be read through physical_membase().
   bool PhysicalReadable(uint32_t physical, uint32_t length) const {
     if (!length || physical >= 0x20000000u || length > 0x20000000u - physical) return false;
-#if defined(_WIN32) || defined(__linux__) || REX_PLATFORM_SWITCH
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__) || REX_PLATFORM_SWITCH
     // usf4 0.6.7: the Switch too; its QueryProtect (RexGmQueryProtect) was ~1 % of the console ring thread.
     // VirtualQuery computes the region size by walking the page tables across every page with the same attributes
     // (hundreds of MB of the physical mapping), which was 87 % of the ring thread on PC. The physical heap's page

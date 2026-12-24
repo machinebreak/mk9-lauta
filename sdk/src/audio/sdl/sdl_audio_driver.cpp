@@ -9,6 +9,13 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#if defined(__APPLE__)
+#include <rex/thread.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#include <pthread.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -34,7 +41,16 @@ REXCVAR_DEFINE_INT32(audio_sdl_burst_frames, 0, "Audio",
                      "Diagnostic: the SDL driver pulls the game's frames N at a time, with N "
                      "releases in a row, like the Switch driver with 4-frame buffers; "
                      "0 or 1 = one by one, as usual");
-REXCVAR_DEFINE_BOOL(audio_sdl_pump, false, "Audio",
+// macOS: on by default. Core Audio asks for its buffers in large pieces, so releasing the semaphore on consumption
+// handed the game its frames in bursts, and MK9's FMOD (through the game's XAudio) then took only a fraction of its
+// voices' XMA output: 0.1-0.6 s of it every 5 s, the menus' music slowed down and garbled (2026-12-21). One frame
+// every 5.333 ms, as the Switch's driver does, gives them exactly 5 s every 5 s.
+#if defined(__APPLE__)
+#define REX_AUDIO_SDL_PUMP_DEFAULT true
+#else
+#define REX_AUDIO_SDL_PUMP_DEFAULT false
+#endif
+REXCVAR_DEFINE_BOOL(audio_sdl_pump, REX_AUDIO_SDL_PUMP_DEFAULT, "Audio",
                     "Diagnostic: a thread requests a game frame every 5.333 ms (like the pump of the "
                     "Switch driver) and SDL stops releasing the semaphore on consumption");
 REXCVAR_DEFINE_INT32(audio_dump_output_s, 0, "Audio",
@@ -481,10 +497,40 @@ void SDLAudioDriver::Pump() {
   const auto interval =
       std::chrono::nanoseconds(1'000'000'000ll * channel_samples_ / frame_frequency_);
   auto deadline = Clock::now() + interval;
+#if defined(__APPLE__)
+  // mk9-lauta (2026-12-21): a real-time thread (time-constraint policy, as Core Audio's own threads): woken on time by
+  // the scheduler, without the timer leeway macOS gives other threads (a background process's can be many ms, and the
+  // game's frames follow this pump), and without a busy wait.
+  {
+    mach_timebase_info_data_t timebase;
+    mach_timebase_info(&timebase);
+    const auto to_abs = [&](std::chrono::nanoseconds ns) {
+      return uint32_t(double(ns.count()) * timebase.denom / timebase.numer);
+    };
+    thread_time_constraint_policy_data_t policy;
+    policy.period = to_abs(interval);
+    policy.computation = to_abs(std::chrono::microseconds(500));
+    policy.constraint = to_abs(interval / 2);
+    policy.preemptible = TRUE;
+    const kern_return_t result =
+        thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                          reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    if (result != KERN_SUCCESS)
+      REXAPU_WARN("SDLAudioDriver: the pump thread's real-time policy failed ({})", int(result));
+  }
+#endif
   while (active_pump_.load(std::memory_order_relaxed)) {
     const auto now = Clock::now();
     if (now < deadline) {
+#if defined(__APPLE__)
+      // mk9-lauta (2026-12-21): macOS sleeps. The yield loop kept a whole core busy, which on a Mac's efficiency cores
+      // (a slow Mac) took a core from the game and render threads. rex::thread::Sleep is a kqueue timer exempt from
+      // timer coalescing (the real-time policy is not kept for a background process, whose plain sleeps macOS fires
+      // up to 100 ms late).
+      rex::thread::Sleep(std::chrono::duration_cast<std::chrono::microseconds>(deadline - now));
+#else
       std::this_thread::yield();  // no sleep: on Windows it can overshoot by several ms
+#endif
       continue;
     }
     size_t in_queue;
@@ -492,7 +538,7 @@ void SDLAudioDriver::Pump() {
       std::unique_lock<std::mutex> guard(frames_mutex_);
       in_queue = frames_queued_.size();
     }
-    if (in_queue <= 6) {
+    if (in_queue <= pump_target_.load(std::memory_order_relaxed)) {
       semaphore_->Release(1, nullptr);
     }
     if (in_queue < 2) {
@@ -655,6 +701,13 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
       if (sdl_callback_count < 10) {
         REXAPU_DEBUG("SDLCallback: no frames queued (silence)");
         sdl_callback_count++;
+      }
+      if (driver->active_pump_.load(std::memory_order_relaxed)) {
+        const uint32_t target = driver->pump_target_.load(std::memory_order_relaxed);
+        if (target < 12) {
+          driver->pump_target_.store(target + 1, std::memory_order_relaxed);
+          REXAPU_INFO("[audio] a frame missing: the pump keeps {} frames queued now", target + 1);
+        }
       }
       std::memset(data, 0, len);
       if (!SDL_PutAudioStreamData(stream, data, len)) {

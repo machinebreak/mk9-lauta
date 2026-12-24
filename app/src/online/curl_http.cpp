@@ -65,7 +65,11 @@ Curl& Lib() {
     const bool all = true;
 #else
     void* lib = nullptr;
+#if defined(__APPLE__)
+    for (const char* name : {"/usr/lib/libcurl.4.dylib", "libcurl.4.dylib", "libcurl.dylib"}) {
+#else
     for (const char* name : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so"}) {
+#endif
       if ((lib = dlopen(name, RTLD_NOW | RTLD_LOCAL)) != nullptr) break;
     }
     if (!lib) {

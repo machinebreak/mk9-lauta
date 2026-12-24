@@ -4158,11 +4158,11 @@ bool HasEntry(uint32_t object) {
 static std::array<std::atomic<uint32_t>, 512> g_finished_shared{};
 
 // banjo-nx: host pointer of a guest virtual address in a physical-memory view (the shader microcode, 0xA0000000 and
-// up). On the Switch and on macOS the views map 1:1 onto `base`; on Windows the SDK shifts the 0xE0000000 view by
-// 0x1000 (its 64 KB allocation granularity), so `base + address` reads the wrong bytes there. TranslateVirtual
-// applies each heap's offset.
+// up). On the Switch the views map 1:1 onto `base`; on Windows the SDK shifts the 0xE0000000 view by 0x1000 (its
+// 64 KB allocation granularity), and on macOS arm64 too (16 KB pages: the generated code's REX_PHYS_HOST_OFFSET), so
+// `base + address` reads the wrong bytes there. TranslateVirtual applies each heap's offset.
 static const uint8_t* GuestPhysicalView(const uint8_t* base, uint32_t address) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
   return rex::system::kernel_state()->memory()->TranslateVirtual(address);
 #else
   return base + address;

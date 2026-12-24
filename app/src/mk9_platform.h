@@ -11,7 +11,7 @@
 
 // The PC builds, Windows' and Linux's (not the Switch's): what the two share (the installer, this PC's defaults, the
 // overlay's controller and close, the updater...).
-#if defined(_WIN32) || (defined(__linux__) && !defined(__SWITCH__))
+#if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
 #define MK9_PC 1
 #else
 #define MK9_PC 0

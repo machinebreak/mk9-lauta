@@ -2,7 +2,7 @@
 
 #include "mk9_plugins.h"
 
-#if !defined(_WIN32) && !(defined(__linux__) && !defined(__ANDROID__))
+#if !defined(_WIN32) && !(defined(__linux__) && !defined(__ANDROID__)) && !defined(__APPLE__)
 // The consoles' builds: no plugins (no dynamic libraries there).
 namespace mk9::plugins {
 void Load() {}
@@ -79,7 +79,11 @@ void* Symbol(void* handle, const char* name) {
 }
 void Close(void* handle) { FreeLibrary(static_cast<HMODULE>(handle)); }
 #else
+#if defined(__APPLE__)
+constexpr const char* kExtension = ".dylib";
+#else
 constexpr const char* kExtension = ".so";
+#endif
 
 void* Open(const std::filesystem::path& path, std::string* error) {
   void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);

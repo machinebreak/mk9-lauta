@@ -15,7 +15,11 @@
 #include <dxgi1_4.h>
 #else
 #include <dlfcn.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#else
 #include <sys/sysinfo.h>
+#endif
 #if defined(__ANDROID__)
 #include <sys/system_properties.h>
 #endif
@@ -30,6 +34,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -37,6 +42,7 @@
 #include <vector>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 
 #include "options_ui.h"
@@ -185,7 +191,22 @@ void QueryVulkan(bool details, Info& info) {
 #if defined(__ANDROID__)
   info.cannot_draw = true;  // until a device says otherwise
 #endif
+#if defined(__APPLE__)
+  // macOS: the Vulkan loader built with the SDK, beside the game (MoltenVK behind it). The renderer points the loader
+  // at the MoltenVK manifest the build stages (backend.cpp) only later: this probe runs first, so it does the same, or
+  // it finds no GPU and the first start picks the lowest preset (2026-12-21: "Baja", 480p, on an M5).
+  const std::filesystem::path exe_folder = rex::filesystem::GetExecutableFolder();
+  if (const char* set = std::getenv("VK_DRIVER_FILES"); !set || !*set) {
+    const std::filesystem::path icd = exe_folder / "vulkan/share/vulkan/icd.d/MoltenVK_icd.json";
+    std::error_code ec;
+    if (std::filesystem::exists(icd, ec)) setenv("VK_DRIVER_FILES", icd.c_str(), 1);
+  }
+  void* library = dlopen((exe_folder / "vulkan/lib/libvulkan.1.dylib").c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (!library) library = dlopen("@rpath/libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
+  if (!library) library = dlopen("libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
+#else
   void* library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
   if (!library) library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
   if (!library) return;
   const auto get = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
@@ -197,6 +218,13 @@ void QueryVulkan(bool details, Info& info) {
   VkInstanceCreateInfo create_info{};
   create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   create_info.pApplicationInfo = &app;
+#if defined(__APPLE__)
+  // MoltenVK is a portability driver: the loader lists it only to an instance that asks for those
+  const char* const portability[] = {VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME};
+  create_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+  create_info.enabledExtensionCount = 1;
+  create_info.ppEnabledExtensionNames = portability;
+#endif
   VkInstance instance = VK_NULL_HANDLE;
   if (!create || create(&create_info, nullptr, &instance) != VK_SUCCESS || !instance) {
     dlclose(library);
@@ -273,8 +301,14 @@ void QueryVulkan(bool details, Info& info) {
 Info Detect(bool d3d12) {
   Info info;
 #if !defined(_WIN32)
+#if defined(__APPLE__)
+  uint64_t ram = 0;
+  size_t ram_size = sizeof(ram);
+  if (sysctlbyname("hw.memsize", &ram, &ram_size, nullptr, 0) == 0) info.ram = ram;
+#else
   struct sysinfo memory {};
   if (sysinfo(&memory) == 0) info.ram = uint64_t(memory.totalram) * (memory.mem_unit ? memory.mem_unit : 1);
+#endif
   info.threads = std::thread::hardware_concurrency();
   QueryVulkan(d3d12, info);
   return info;
@@ -348,6 +382,9 @@ std::string ChoosePreset(const Info& info) {
     }
     return "Baja";
   }
+  // Apple silicon (its GPU shares the Mac's memory, so no memory of its own to go by): 1080p, with the dynamic
+  // resolution as the safety net
+  if (info.vendor == 0x106B) return "Alta";
   // a graphics card of its own
   if (info.vram >= 6 * kGB) return "Alta";
   if (info.vram >= 2 * kGB) return "Consola";
