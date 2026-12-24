@@ -77,7 +77,7 @@ cuatro máquinas. Sin cambios en el servidor: el relay ya deja que cualquiera le
   abrir con `--mk9_net_peers` y su `--mk9_net_id` (una sesión de dos máquinas sigue siendo la de siempre). Ya en la
   sesión, el host vuelve a recibir a esos invitados en la sala por su id (el chat sigue) y les pasa la partida a los
   espectadores (`watching` con los nombres de todos).
-- Si un invitado se va o deja de responder 12 s, sale de la lista y los demás dejan de estar listos; en la sesión, se
+- Si un invitado se va o deja de responder 20 s (12 hasta la 1.4.8), sale de la lista y los demás dejan de estar listos; en la sesión, se
   termina para todos.
 
 Prueba: `tools/online/room4_test.ps1` (cuatro juegos por un lobby local: `mk9_online_test=host4` y `quick4`,

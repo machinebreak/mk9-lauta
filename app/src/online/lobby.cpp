@@ -53,7 +53,7 @@ constexpr size_t kMaxChat = 200;
 // one. Now a quiet link is asked for a word soon, one that does not answer is left at once, the next one says the
 // name, the room and what was waiting, and the screens tell the player only when that takes a while.
 constexpr auto kQuiet = std::chrono::seconds(10);         // nothing heard for this long: a ping
-constexpr auto kQuietInRoom = std::chrono::seconds(4);    // in a room (its players speak every 3 s; 12 s and one is gone)
+constexpr auto kQuietInRoom = std::chrono::seconds(4);    // in a room (its players speak every 3 s; 20 s and one is gone)
 constexpr auto kNoAnswer = std::chrono::seconds(8);       // and nothing for this long after it: the link is dead
 constexpr auto kNoAnswerInRoom = std::chrono::seconds(5);
 constexpr auto kGrace = std::chrono::seconds(6);          // a link that fell is not told before this

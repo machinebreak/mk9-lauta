@@ -170,6 +170,7 @@ void SendPicture(const json& d) {
   const std::string back = Str(d, "back", 8), hash = Str(d, "h", 16), from = Str(d, "from", 24);
   if (!RoomCode(back) || hash.empty() || hash != avatars::MineHash()) return;
   if (!from.empty() && session::IsBlocked(from)) return;
+  if (lobby::Fragile()) return;  // a link that keeps falling: the picture is the biggest thing said, and it can wait
   if (!Due(g_pictured, back, kPictureGap) || !Allow(g_pictures, kPicturesAMinute)) return;
   const std::string data = avatars::MineData();
   if (data.empty()) return;
@@ -187,7 +188,7 @@ void TakeCard(const json& d) {
   k.have = true;
   k.status = Status::kHave;
   k.got = Clock::now();
-  if (!k.card.avatar.empty() && avatars::ShowOthers() && !session::IsBlocked(k.card.name) &&
+  if (!k.card.avatar.empty() && avatars::ShowOthers() && !session::IsBlocked(k.card.name) && !lobby::Fragile() &&
       avatars::Wanted(k.card.avatar)) {
     lobby::SigToGuest(RoomOf(k.card.name), "pf",
                       {{"pf", "av?"}, {"h", k.card.avatar}, {"back", RoomOf(MyName())}, {"from", MyName()}});
