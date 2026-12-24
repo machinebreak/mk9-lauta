@@ -29,6 +29,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "online/hidden_draw.h"
 #include "online/write_trace.h"
 
 // mk9-lauta (2026-12-15): who writes the lists' index (write_trace.h WatchRange), from the first deferred deletion on
@@ -255,6 +256,9 @@ REX_HOOK_RAW(sub_82781940) {
 // emptied first, by the function that empties it at a frame end (sub_825B2958, on this same render thread): its
 // objects are deleted, or put in the deferred deletion lists while referenced, a few commands earlier than the frame
 // end would have.
+// (2026-12-23, issue #34: they are the sets of what the HUD drew, and what empties them is the scene's command, which a
+// rollback's frames run again had not had since 1.4.2: now those empty them too (online/hidden_draw.cpp). This stays
+// for whatever else could fill them.)
 REXCVAR_DEFINE_BOOL(mk9_batch_watch, false, "MK9",
                     "Tests: log how many game ticks' batches wait in the render thread's two arrays (sub_8258A1A0)");
 REXCVAR_DEFINE_BOOL(mk9_batch_flush, true, "MK9",
@@ -310,6 +314,7 @@ REX_HOOK_RAW(sub_8258A1A0) {
 }
 
 REX_HOOK_RAW(sub_8258A1E0) {
+  if (mk9::hidden_draw::RunEmptyLists(ctx, base)) return;  // (issue #34)
   static const bool watch = REXCVAR_GET(mk9_batch_watch);
   if (watch) NoteBatch(base, 1, Ld32(base, ctx.r3.u32 + 4));
   FlushBatchesIfFull(ctx, base, 1);

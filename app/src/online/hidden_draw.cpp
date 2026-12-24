@@ -31,6 +31,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "online/hidden_draw.h"
 #include "online/netplay.h"
 #include "renut_engine/gpu/sa2_renut_pacing.h"
 
@@ -66,6 +67,70 @@ bool Rerun() {
 // that 0.6.0 saved.
 std::atomic<bool> g_scene_off{false};  // inside a rollback's frame's FViewport::Draw (game thread)
 
+// mk9-lauta (2026-12-23, issue #34): the HUD's portraits and bars flickering online. What the HUD draws goes into sets
+// that two lists of the render thread hold (sub_8258A1A0 and sub_8258A1E0, commands made at each flush of a canvas: 66
+// places each, at 0x833EDD10 and 0x833EDC08), and the scene's command draws both and empties them once its 3D scene is
+// done (sub_8284E450: sub_826009F0, sub_825B2958). Without that command a rollback's frames left their sets there, and
+// the next frame shown drew them all: the HUD as many times over as frames had run again (SyncTest 3100,8,6: 182 draws
+// where 26 go, each rollback). An opaque pixel does not show it; the portraits' soft edges and the bars' translucent
+// background did, darker for one frame. So those frames now empty the lists where their scene's command would have.
+// It is also why the lists grew past their end online and broke the memory after them (mk9_cleanup_guard.cpp, 1.4.8).
+namespace {
+
+constexpr uint32_t kThreadedRendering = 0x8341C208;  // 0: the render commands run at once, on the caller's thread
+constexpr uint32_t kSecondQueueOn = 0x8341C200;      // which of the two queues commands go to
+constexpr uint32_t kQueue = 0x8341E4E0, kSecondQueue = 0x8341E4FC;  // FRingBuffer: +8 where it is written, +16 busy
+constexpr uint32_t kAddSetVtable = 0x8206B548;  // the command that adds a set to the second list (work: sub_8258A1E0)
+constexpr uint32_t kEmptyLists = 0xFFFFFFFF;    // no set: this command empties both
+
+uint32_t Load32(const uint8_t* base, uint32_t a) {
+  return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a));
+}
+void Store32(uint8_t* base, uint32_t a, uint32_t v) { *reinterpret_cast<uint32_t*>(base + a) = __builtin_bswap32(v); }
+
+}  // namespace
+
+extern "C" REX_FUNC(__imp__sub_825B2958);  // empties one of the lists (0, 1), its sets freed
+extern "C" REX_FUNC(__imp__sub_82360D20);  // FRingBuffer::FAllocationContext(out, queue, bytes): waits for room
+
+static void EmptyLists(PPCContext& ctx, uint8_t* base) {
+  ctx.r3.u64 = 0;
+  __imp__sub_825B2958(ctx, base);
+  ctx.r3.u64 = 1;
+  __imp__sub_825B2958(ctx, base);
+}
+
+// As the game enqueues any render command (sub_825B2718).
+static void EnqueueEmptyLists(PPCContext& ctx, uint8_t* base) {
+  if (!Load32(base, kThreadedRendering)) {
+    EmptyLists(ctx, base);
+    return;
+  }
+  const uint32_t queue = Load32(base, kSecondQueueOn) ? kSecondQueue : kQueue;
+  const uint32_t sp = ctx.r1.u32, out = sp - 64;  // queue, place, size
+  ctx.r1.u64 = sp - 128;
+  ctx.r3.u64 = out;
+  ctx.r4.u64 = queue;
+  ctx.r5.u64 = 8;
+  __imp__sub_82360D20(ctx, base);
+  ctx.r1.u64 = sp;
+  const uint32_t place = Load32(base, out + 4);
+  if (!place) return;
+  Store32(base, place + 4, kEmptyLists);
+  Store32(base, place, kAddSetVtable);
+  std::atomic_thread_fence(std::memory_order_acq_rel);
+  Store32(base, queue + 8, Load32(base, queue + 8) + Load32(base, out + 8));
+  Store32(base, queue + 16, 0);
+}
+
+// (the hook of sub_8258A1E0 is in mk9_cleanup_guard.cpp, which watches the same lists)
+bool mk9::hidden_draw::RunEmptyLists(PPCContext& ctx, uint8_t* base) {
+  if (Load32(base, ctx.r3.u32 + 4) != kEmptyLists) return false;
+  EmptyLists(ctx, base);
+  ctx.r3.u64 = 8;  // the command's size
+  return true;
+}
+
 extern "C" REX_FUNC(__imp__sub_828BBEC0);
 REX_HOOK_RAW(sub_828BBEC0) {
   if (!REXCVAR_GET(mk9_hidden_frames_draw) && Rerun()) {
@@ -83,6 +148,9 @@ REX_HOOK_RAW(sub_828BBEC0) {
 
 extern "C" REX_FUNC(__imp__sub_8284E880);
 REX_HOOK_RAW(sub_8284E880) {  // BeginRenderingViewFamily(canvas, view family)
-  if (g_scene_off.load(std::memory_order_relaxed)) return;
+  if (g_scene_off.load(std::memory_order_relaxed)) {
+    EnqueueEmptyLists(ctx, base);
+    return;
+  }
   __imp__sub_8284E880(ctx, base);
 }
