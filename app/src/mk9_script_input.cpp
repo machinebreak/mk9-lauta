@@ -63,6 +63,9 @@ REXCVAR_DEFINE_STRING(mk9_input_script_file, "", "MK9",
 REXCVAR_DEFINE_INT32(mk9_test_chaos, 0, "MK9",
                      "Tests: a seed: player 1's pad plays by itself once the first fight is in play (fights, the Finish "
                      "Him, the select screen, rematches; MK9_TEST_CHAOS too); 0 = off");
+REXCVAR_DEFINE_STRING(mk9_test_finisher, "", "MK9",
+                      "Tests, with mk9_test_chaos: what the pad does at the Finish Him, over and over with block held: "
+                      "F forward, B back, U, D and last its button (\"FFDUA\": Reptile's first fatality)");
 
 namespace mk9::script_input {
 namespace {
@@ -415,6 +418,19 @@ class Player {
         break;
       }
       case mk9::fight_state::kStateFinish:  // FINISH HIM: motions and a button (a fatality now and then)
+        if (const std::string moves = REXCVAR_GET(mk9_test_finisher); moves.size() > 1 && state_frames_ <= 480) {
+          if (state_frames_ > 60) Add(14, back_);  // from close to far: one of the tries has its distance
+          Add(4, 0, 0, 255);
+          for (size_t i = 0; i + 1 < moves.size(); ++i) {
+            const char c = moves[i];
+            Add(3, c == 'F' ? forward_ : c == 'B' ? back_ : c == 'U' ? kUp : kDown, 0, 255);
+            Add(3, 0, 0, 255);
+          }
+          const char c = moves.back();
+          Add(4, c == 'X' ? kX : c == 'Y' ? kY : c == 'B' ? kB : kA);
+          Idle(20, 40);
+          break;
+        }
         if (state_frames_ > 480) {  // the winner's pose and CONTINUE?: a rematch, or a new fighter
           Idle(20, 60);
           if (Chance(40)) {
