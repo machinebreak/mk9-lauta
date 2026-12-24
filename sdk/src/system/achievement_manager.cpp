@@ -18,6 +18,7 @@
 #include <utility>
 
 #include <fmt/format.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <toml++/toml.hpp>
 
@@ -77,7 +78,7 @@ void AchievementManager::ReplaceAchievements(std::vector<AchievementInfo> achiev
 
 bool AchievementManager::LoadMetadataFile(const std::filesystem::path& path) {
   try {
-    auto table = toml::parse_file(path.string());
+    auto table = toml::parse_file(rex::path_to_utf8(path))  /* toml++ takes UTF-8 */;
     const auto* entries = table["achievements"].as_array();
     if (!entries) {
       REXSYS_WARN("Achievement metadata has no [[achievements]] entries: {}", path.string());
@@ -228,7 +229,7 @@ void AchievementManager::LoadUnlockState() {
 
   bool migrated = false;
   try {
-    auto table = toml::parse_file(save_path.string());
+    auto table = toml::parse_file(rex::path_to_utf8(save_path));
     std::lock_guard lock(mutex_);
     if (const auto* unlocked = table["unlocked"].as_table()) {
       for (const auto& [key, value] : *unlocked) {

@@ -359,6 +359,9 @@
         "Mortal Kombat Komplete Edition para PC, com online com rollback. Feito pela e para a comunidade."}},
       {"Buscar una versión nueva al iniciar", {"Look for a new version at startup", "Procurar uma versão nova ao iniciar"}},
       {"Buscar ahora", {"Check now", "Procurar agora"}},
+      {"Abriste el juego con RecompLauncher, que instala las versiones nuevas: acá no hay nada que hacer.",
+       {"You started the game with RecompLauncher, which installs new versions: there is nothing to do here.",
+        "Você abriu o jogo com o RecompLauncher, que instala as versões novas: aqui não há nada a fazer."}},
       {"Abrir la carpeta de logs", {"Open the logs folder", "Abrir a pasta de logs"}},
       {"Reportar un problema", {"Report a problem", "Relatar um problema"}},
       {"Página del proyecto", {"Project page", "Página do projeto"}},
@@ -502,13 +505,13 @@
         "o jogo pela sua área de trabalho, ou coloque a pasta game_root ao lado do programa.\n"}},
       {"No se encontraron los archivos del juego y no se pudo abrir la ventana del instalador ({}).\n\nPoné la carpeta "
        "game_root de tu copia del juego (Xbox 360, Komplete Edition) al lado del programa mk9, o arrancá el juego con "
-       "la variable MK9_TEST_INSTALL apuntando a tu .iso o a la carpeta que tiene default.xex.",
+       "la variable MK9_INSTALL_FROM apuntando a tu .iso o a la carpeta que tiene default.xex.",
        {"The game files were not found and the installer window could not be opened ({}).\n\nPut the game_root folder "
         "from your copy of the game (Xbox 360, Komplete Edition) next to the mk9 program, or start the game with the "
-        "MK9_TEST_INSTALL variable pointing to your .iso or to the folder that has default.xex.",
+        "MK9_INSTALL_FROM variable pointing to your .iso or to the folder that has default.xex.",
         "Os arquivos do jogo não foram encontrados e não foi possível abrir a janela do instalador ({}).\n\nColoque a "
         "pasta game_root da sua cópia do jogo (Xbox 360, Komplete Edition) ao lado do programa mk9, ou inicie o jogo "
-        "com a variável MK9_TEST_INSTALL apontando para a sua .iso ou para a pasta que tem o default.xex."}},
+        "com a variável MK9_INSTALL_FROM apontando para a sua .iso ou para a pasta que tem o default.xex."}},
 
       // --- a damaged game file at the start (mk9_file_check.cpp)
       {"{}: tiene {} bytes y tendría que tener {}", {"{}: has {} bytes and should have {}", "{}: tem {} bytes e deveria ter {}"}},

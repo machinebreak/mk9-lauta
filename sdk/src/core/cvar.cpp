@@ -20,6 +20,7 @@
 #include <CLI/CLI.hpp>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/platform/env.h>
 
@@ -650,7 +651,7 @@ void LoadConfig(const std::filesystem::path& config_path) {
   }
 
   try {
-    auto config = toml::parse_file(config_path.string());
+    auto config = toml::parse_file(rex::path_to_utf8(config_path));
     ApplyTomlTable(config, "");
     REXLOG_DEBUG("Loaded config from {}", config_path.string());
   } catch (const toml::parse_error& err) {

@@ -202,7 +202,7 @@ if(MK9_EXTRA_SOURCES)
 endif()
 
 if(WIN32)
-    add_executable(mk9 WIN32 ${MK9_SOURCES})
+    add_executable(mk9 WIN32 ${MK9_SOURCES} mk9.manifest)  # (the linker embeds it)
 elseif(ANDROID)
     # mk9-lauta (2026-12-15): Android. The game is libmain.so: the app's Java activity (app/android, SDL's
     # SDLActivity) loads it and starts it through SDL_main (docs/android/plan.md).
@@ -413,17 +413,21 @@ if(NOT REXGLUE_PLATFORM_SWITCH)  # the Switch writes its mk9.toml itself (Defaul
                 "$<TARGET_FILE_DIR:mk9>/gamecontrollerdb.txt"
         VERBATIM)
     # The PC build's defaults compiled in (app/mk9_pc_defaults.toml: the keyboard's fighting layout, the SDK's
-    # developer screens off), applied before mk9.toml (src/mk9_app.h BuiltInConfig); no player file is written (the
-    # template above is copied).
+    # developer screens off), applied before mk9.toml (src/mk9_app.h BuiltInConfig).
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_pc_defaults.toml" MK9_BUILTIN_CONFIG)
     if(ANDROID)
         # mk9-lauta (2026-12-15): Android's own defaults after the PC's (no mk9.toml template beside an APK)
+        set(MK9_PLAYER_CONFIG "")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_android_defaults.toml" MK9_ANDROID_DEFAULTS)
         string(APPEND MK9_BUILTIN_CONFIG "\n${MK9_ANDROID_DEFAULTS}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                      "${CMAKE_CURRENT_SOURCE_DIR}/mk9_android_defaults.toml")
+    else()
+        # mk9-lauta (2026-12-24): the template, written beside the executable when there is none (DefaultConfigFile): the
+        # packages do not bring one, so a new version unpacked over the old one leaves the player's options alone
+        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9.toml" MK9_PLAYER_CONFIG)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mk9.toml")
     endif()
-    set(MK9_PLAYER_CONFIG "")
     # the game files' sizes, checked at every start (src/mk9_file_check.cpp)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_game_files.txt" MK9_GAME_FILES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mk9_pc_defaults.toml"

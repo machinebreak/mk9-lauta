@@ -10,7 +10,7 @@
 # What goes in:
 #   mk9.exe, rexruntimerd.dll, rexgpu-xenosrd.dll       the build (out\pc)
 #   gamecontrollerdb.txt                                SDL's community controller mappings (zlib)
-#   mk9.toml                                            the players' settings template (app\mk9.toml)
+#   recomplauncher.json                                 how a launcher sets the game up (docs\launchers.md)
 #   pipeline_list.bin                                   the GPU pipelines built while the game starts, so the first
 #                                                       fights do not stutter (out\pc's, from the test runs)
 #   msvcp140*.dll, vcruntime140*.dll                    Visual C++'s runtime beside the executable (Microsoft lets it
@@ -18,7 +18,8 @@
 #   LEEME.txt, AVISO.txt, licencias\                    the guide (docs\online\guia-jugadores.md), the notice, every
 #                                                       licence of the code in the executable and the third-party
 #                                                       notices
-#   (no game_root: the first start's installer makes it from the player's .iso, mk9_installer.h)
+#   (no game_root: the first start's installer makes it from the player's .iso, mk9_installer.h; no mk9.toml either: the
+#   game writes it at its first start, and a new version unpacked over the old one leaves the player's options alone)
 # Nothing is published or uploaded: the folder (and the zip with -Zip) stays on this PC.
 param(
     [string]$Out = 'out\release\mk9-lauta',
@@ -55,7 +56,7 @@ foreach ($f in 'mk9.exe', 'rexruntimerd.dll', 'rexgpu-xenosrd.dll', 'gamecontrol
     if (-not (Test-Path $src)) { throw "missing from the build: $src" }
     Copy-Item $src $dst
 }
-Copy-Item (Join-Path $root 'app\mk9.toml') $dst
+Copy-Item (Join-Path $root 'app\recomplauncher.json') $dst
 $pipelines = Join-Path $pc 'pipeline_list.bin'
 if (Test-Path $pipelines) {
     Copy-Item $pipelines $dst

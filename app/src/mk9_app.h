@@ -76,7 +76,8 @@ class Mk9App : public rex::ReXApp {
     return {};
 #endif
   }
-  // Without a mk9.toml next to the NRO, the player's default one is written there (app/mk9_switch.toml).
+  // Without a mk9.toml next to the program, the player's default one is written there (app/mk9.toml; the NRO's,
+  // app/mk9_switch.toml).
   std::string_view DefaultConfigFile() const override {
 #if defined(MK9_BUILTIN_CONFIG)
     return kMk9PlayerConfig;

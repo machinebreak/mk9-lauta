@@ -22,7 +22,6 @@
 #include <unistd.h>
 
 #include "miniz.h"
-#include "mk9_platform.h"
 #include "mk9_sha256.h"
 #include "online/curl_http.h"
 #include "uECC.h"
@@ -51,6 +50,7 @@ extern char** environ;
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "mk9_platform.h"
 #include "online/i18n.h"
 #include "online/netplay.h"
 
@@ -743,6 +743,10 @@ void Install() {
 #endif
     }
     CleanUp();
+    if (mk9::platform::ByLauncher()) {
+      REXLOG_INFO("[update] started by RecompLauncher, which installs the new versions: nothing to check here");
+      return;
+    }
     if (REXCVAR_GET(mk9_update_check) && !mk9::netplay::Active()) {
       RunWorker([] {
         Check();

@@ -2,6 +2,17 @@
 # before the player's mk9.toml next to the executable, which may still override any of them key by key (the options
 # window, F2, writes its changes there).
 
+# --- The players' template's settings (app/mk9.toml), here too ------------------------------------------------------
+# mk9-lauta (2026-12-24, issue #26): the packages no longer bring an mk9.toml (unpacking a new version over the old one
+# took the player's options away): the game writes the template when there is none, and with none at all (a folder it
+# cannot write to, a file a launcher made with one option) it is still this renderer.
+gpu_plugin = "xenos"
+sa2_renderer = "renut"
+renut_resolution = "720p"
+log_level = "info"
+audio_mute = false
+window_start_minimized = false
+
 # --- The game's language: this PC's (mk9-lauta 2026-11-17, i18n::ApplyAtStart: Windows' display language, Linux's
 # LANG; English for a language the game does not have) unless the player chose one (the first start's steps, F2 >
 # Pantalla e idioma: mk9.toml). This value is only the one before that start's choice (Spanish: Story Mode dubbed).

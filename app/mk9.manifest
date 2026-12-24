@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- mk9-lauta (2026-12-24): mk9.exe's manifest, which the linker embeds with its own lines (asInvoker). The controls of
+     the installer's window are Windows' own of today (Common-Controls 6), and the process' code page is UTF-8 (Windows
+     10 1903 and later): much of the program and its libraries turn a path into narrow text, and a folder with an accent
+     (C:\Users\José) or with letters of another alphabet was then another folder, or none: mk9.toml was not read, so the
+     player's options were lost each time. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

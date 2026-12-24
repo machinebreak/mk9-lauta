@@ -30,7 +30,6 @@
 #include "imgui.h"
 #include <rex/system.h>
 
-#include "mk9_platform.h"
 #include "mk9_sha256.h"
 #include "mk9_small_window.h"
 #if defined(__ANDROID__)
@@ -65,6 +64,7 @@
 #include <rex/logging.h>
 #include <toml++/toml.hpp>
 
+#include "mk9_platform.h"
 #include "online/i18n.h"
 
 #if defined(MK9_BUILTIN_CONFIG)
@@ -75,8 +75,6 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "ole32.lib")
-// Windows' own look for the installer's buttons and bar (common controls 6)
-#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 
 namespace mk9::installer {
@@ -90,6 +88,14 @@ using i18n::T;
 template <typename... Args>
 std::string Tf(const char* es, Args&&... args) {
   return fmt::format(fmt::runtime(T(es)), std::forward<Args>(args)...);
+}
+
+// mk9-lauta (2026-12-24, issue #26): the player's copy, given from outside (mk9_installer.h). Empty: none.
+fs::path GivenCopy() {
+  for (const char* name : {"MK9_INSTALL_FROM", "MK9_TEST_INSTALL"}) {
+    if (const fs::path path = platform::EnvPath(name); !path.empty()) return path;
+  }
+  return {};
 }
 
 // --- The game's files: path, size, SHA-256 (app/mk9_game_files.txt) ------------------------------------------------
@@ -601,16 +607,23 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
   return true;
 }
 
-// The player's mk9.toml: game_data_root set to this folder (the line replaced, or added).
+// The player's mk9.toml: game_data_root set to this folder (the line replaced, or added). With none yet, the template
+// first, which the SDK would write later (mk9_app.h DefaultConfigFile) but not over this one.
 void KeepGameRoot(const fs::path& exe_folder, const fs::path& root) {
   const fs::path config = exe_folder / "mk9.toml";
   std::vector<std::string> lines;
-  {
-    std::ifstream in(config, std::ios::binary);
+  const auto read = [&](std::istream&& in) {
     for (std::string line; std::getline(in, line);) {
       if (!line.empty() && line.back() == '\r') line.pop_back();
       lines.push_back(line);
     }
+  };
+  if (std::error_code ec; fs::exists(config, ec)) {
+    read(std::ifstream(config, std::ios::binary));
+#if defined(MK9_BUILTIN_CONFIG)
+  } else {
+    read(std::istringstream(kMk9PlayerConfig));
+#endif
   }
   std::string value;
 #if defined(_WIN32)
@@ -648,7 +661,14 @@ bool InstallFromFolder(const fs::path& folder, const fs::path& exe_folder, Job& 
 #else
     const fs::path path = OnDisk(folder, f.path);
 #endif
-    const uint64_t size = fs::file_size(path, ec);
+    uint64_t size = fs::file_size(path, ec);
+    if (!ec && size != f.size && (f.path == "Config/Coalesced.ini" || f.path == "Xbox360TOC.txt")) {
+      // mk9-lauta (2026-12-24): a folder this game made, with Kratos in it (nearly every one): he changes these two and
+      // keeps the disc's (mk9_kratos.h). It was turned away; the start's own check knows his (kratos::PatchedSize)
+      std::error_code none;
+      const uint64_t kept = fs::file_size(folder / "kratos_backup" / fs::path(f.path).filename(), none);
+      if (!none) size = kept;
+    }
     if (ec) {
       problems.push_back(Tf("{}: falta", f.path));
     } else if (size != f.size) {
@@ -793,9 +813,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_TIMER: {
       if (!w.auto_started) {
         w.auto_started = true;
-        char test[MAX_PATH] = {};
-        if (GetEnvironmentVariableA("MK9_TEST_INSTALL", test, sizeof(test))) {
-          const fs::path path(Wide(test));
+        if (const fs::path path = GivenCopy(); !path.empty()) {
           std::error_code ec;
           Start(!fs::is_directory(path, ec), path);
         }
@@ -1129,8 +1147,7 @@ bool Frame(const small_window::Look& look) {
   Window& w = *g_window;
   if (!w.auto_started) {
     w.auto_started = true;
-    if (const char* test = std::getenv("MK9_TEST_INSTALL"); test && *test) {
-      const fs::path path(test);
+    if (const fs::path path = GivenCopy(); !path.empty()) {
       std::error_code ec;
       Start(!fs::is_directory(path, ec), path);
     }
@@ -1249,7 +1266,7 @@ void RunWindow() {
         rex::SimpleMessageBoxType::Error,
         Tf("No se encontraron los archivos del juego y no se pudo abrir la ventana del instalador ({}).\n\nPoné "
            "la carpeta game_root de tu copia del juego (Xbox 360, Komplete Edition) al lado del programa mk9, o "
-           "arrancá el juego con la variable MK9_TEST_INSTALL apuntando a tu .iso o a la carpeta que tiene "
+           "arrancá el juego con la variable MK9_INSTALL_FROM apuntando a tu .iso o a la carpeta que tiene "
            "default.xex.",
            why));
   }
@@ -1266,7 +1283,7 @@ fs::path ConfiguredRoot(const fs::path& config_path) {
   std::error_code ec;
   if (config_path.empty() || !fs::is_regular_file(config_path, ec)) return {};
   try {
-    const toml::table config = toml::parse_file(config_path.string());
+    const toml::table config = toml::parse_file(rex::path_to_utf8(config_path));
     if (const auto value = config["game_data_root"].value<std::string>(); value && !value->empty()) {
       return fs::path(Wide(*value));
     }

@@ -6,7 +6,9 @@
 // checked against its SHA-256 as it is written; a folder is checked (default.xex's hash, every file's size) and used
 // where it is, its path kept in mk9.toml (game_data_root).
 //
-// Tests: MK9_TEST_INSTALL=<.iso or folder> picks it without the window's buttons (the window still shows the work).
+// MK9_INSTALL_FROM=<.iso or folder> (the environment) picks it without the window's buttons, for a launcher that asked
+// the player for it already (app/recomplauncher.json); the window still shows the work, and says what is wrong with it.
+// MK9_TEST_INSTALL is the same, for the tests.
 
 #pragma once
 

@@ -402,12 +402,36 @@ namespace {
 std::string g_portable_note;
 }
 
+std::filesystem::path EnvPath(const char* name) {
+#if defined(_WIN32)
+  const std::wstring wide(name, name + std::char_traits<char>::length(name));
+  const DWORD size = GetEnvironmentVariableW(wide.c_str(), nullptr, 0);
+  if (size <= 1) return {};
+  std::wstring value(size, L'\0');
+  value.resize(GetEnvironmentVariableW(wide.c_str(), value.data(), size));
+  return std::filesystem::path(value);
+#else
+  const char* value = std::getenv(name);
+  return value ? std::filesystem::path(value) : std::filesystem::path();
+#endif
+}
+
+bool ByLauncher() {
+  static const bool by_launcher = EnvPath("RECOMPLAUNCHER") == std::filesystem::path("1");
+  return by_launcher;
+}
+
 void ApplyPortable(std::filesystem::path& user_data_root, std::filesystem::path& cache_root, bool cache_given) {
   std::error_code ec;
   const std::filesystem::path dir = ExeDir();
-  if (!std::filesystem::is_regular_file(dir / "portable.txt", ec)) return;
-  const std::filesystem::path portable = dir / "user_data";
-  const std::filesystem::path usual = user_data_root;
+  const bool marked = std::filesystem::is_regular_file(dir / "portable.txt", ec);
+  std::filesystem::path given = EnvPath("RECOMPLAUNCHER_DATA");
+  if (given.empty() && std::filesystem::is_directory(dir / "recompdata" / "user_data", ec)) given = dir / "recompdata";
+  if (!marked && given.empty()) return;
+  const std::filesystem::path portable = (given.empty() ? dir : given) / "user_data";
+  // the progress so far: the usual folder's, or the portable mode's when a launcher took that one over
+  const std::filesystem::path usual =
+      !given.empty() && marked && std::filesystem::is_directory(dir / "user_data", ec) ? dir / "user_data" : user_data_root;
   const bool first = !std::filesystem::exists(portable, ec);
   std::filesystem::create_directories(portable, ec);
   size_t copied = 0;
@@ -423,13 +447,14 @@ void ApplyPortable(std::filesystem::path& user_data_root, std::filesystem::path&
     }
   }
   user_data_root = portable;
-  if (!cache_given) cache_root = portable / "cache";
+  if (!cache_given) cache_root = given.empty() ? portable / "cache" : given / "cache";  // (it backs up no cache there)
   const std::u8string where = portable.u8string();
   std::string made;
   if (first) {
     made = copied ? " (made now, " + std::to_string(copied) + " item(s) copied from the usual folder)" : " (made now)";
   }
-  g_portable_note = std::string("portable mode (portable.txt): the player's data in ") +
+  g_portable_note = std::string(given.empty() ? "portable mode (portable.txt)" : "RecompLauncher's folder") +
+                    ": the player's data in " +
                     std::string(reinterpret_cast<const char*>(where.data()), where.size()) + made;
 }
 

@@ -356,6 +356,7 @@ struct Preset {
   std::vector<std::pair<const char*, const char*>> values;
 };
 
+// (app/recomplauncher.json has them too, for a launcher's page of the game: changed together)
 const std::vector<Preset>& Presets() {
   static const std::vector<Preset> presets = {
       {"Muy baja",
@@ -1166,38 +1167,12 @@ class Options : public renut::gpu::overlay::Dialog {
     ImGui::Dummy(ImVec2(w, std::max(logo_h, U(108.0f))));
 
     Heading(T("Actualizaciones"), w);
-    row_ = 0;
-    ToggleRow("mk9_update_check", "Buscar una versión nueva al iniciar", "Avisa en el menú del juego cuando sale una.");
-    ImGui::Dummy(ImVec2(0, U(4.0f)));
-    const bool busy = st.phase == updater::Phase::kChecking || st.phase == updater::Phase::kDownloading;
-    const char* label = st.phase == updater::Phase::kAvailable ? T("Actualizar ahora")
-#if defined(__ANDROID__)
-                        : st.phase == updater::Phase::kReady ? T("Instalar ahora")
-#else
-                        : st.phase == updater::Phase::kReady ? T("Reiniciar ahora")
-#endif
-                                                             : T("Buscar ahora");
-    const bool wanted = st.phase == updater::Phase::kAvailable || st.phase == updater::Phase::kReady;
-    if (Button("##update", label, ImVec2(std::max(U(220.0f), ButtonWidth(label, h, ButtonKind::kPrimary)), h),
-               wanted ? ButtonKind::kPrimary : ButtonKind::kNormal, !busy)) {
-      if (st.phase == updater::Phase::kAvailable) updater::Download();
-      else if (st.phase == updater::Phase::kReady) updater::InstallAndRestart();
-      else updater::CheckNow();
-    }
-    const ImVec2 note(ImGui::GetItemRectMax().x + U(16.0f), ImGui::GetItemRectMin().y);
-    if (!st.message.empty()) {
-      Text(list, Face::kRegular, U(16.0f), ImVec2(note.x, note.y + U(11.0f)), color::kMuted, st.message, at.x + w - note.x);
-    }
-    if (st.phase == updater::Phase::kDownloading) {
-      const ImVec2 bar = ImGui::GetCursorScreenPos();
-      const float t = std::round(U(9.0f));
-      Progress(list, bar, ImVec2(bar.x + w, bar.y + t), float(st.progress));
-      ImGui::Dummy(ImVec2(w, t));
-    }
-    // what the newer release brings (its page's own text)
-    if (!st.notes.empty() && !st.latest.empty() && st.phase != updater::Phase::kUpToDate && st.phase != updater::Phase::kChecking) {
-      Heading(Tf("Novedades de la {}", st.latest).c_str(), w);
-      DrawNotes(st.notes, w);
+    if (mk9::platform::ByLauncher()) {
+      ImGui::Dummy(ImVec2(w, Paragraph(list, Face::kRegular, U(16.0f), ImGui::GetCursorScreenPos(), w, color::kMuted,
+                                       T("Abriste el juego con RecompLauncher, que instala las versiones nuevas: acá no "
+                                         "hay nada que hacer."))));
+    } else {
+      DrawUpdates(st, w, h);
     }
 
     Heading(T("Si algo falla"), w);
@@ -1224,6 +1199,45 @@ class Options : public renut::gpu::overlay::Dialog {
     }
     Heading(T("Comunidad y redes"), w);
     brand::SocialButtons(std::min(w, U(900.0f)), 3, std::round(U(38.0f)));
+  }
+
+  // The updater: whether it looks at the start, its button, and what the newer release brings.
+  void DrawUpdates(const updater::Status& st, float w, float h) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const float left = ImGui::GetCursorScreenPos().x;
+    row_ = 0;
+    ToggleRow("mk9_update_check", "Buscar una versión nueva al iniciar", "Avisa en el menú del juego cuando sale una.");
+    ImGui::Dummy(ImVec2(0, U(4.0f)));
+    const bool busy = st.phase == updater::Phase::kChecking || st.phase == updater::Phase::kDownloading;
+    const char* label = st.phase == updater::Phase::kAvailable ? T("Actualizar ahora")
+#if defined(__ANDROID__)
+                        : st.phase == updater::Phase::kReady ? T("Instalar ahora")
+#else
+                        : st.phase == updater::Phase::kReady ? T("Reiniciar ahora")
+#endif
+                                                             : T("Buscar ahora");
+    const bool wanted = st.phase == updater::Phase::kAvailable || st.phase == updater::Phase::kReady;
+    if (Button("##update", label, ImVec2(std::max(U(220.0f), ButtonWidth(label, h, ButtonKind::kPrimary)), h),
+               wanted ? ButtonKind::kPrimary : ButtonKind::kNormal, !busy)) {
+      if (st.phase == updater::Phase::kAvailable) updater::Download();
+      else if (st.phase == updater::Phase::kReady) updater::InstallAndRestart();
+      else updater::CheckNow();
+    }
+    const ImVec2 note(ImGui::GetItemRectMax().x + U(16.0f), ImGui::GetItemRectMin().y);
+    if (!st.message.empty()) {
+      Text(list, Face::kRegular, U(16.0f), ImVec2(note.x, note.y + U(11.0f)), color::kMuted, st.message, left + w - note.x);
+    }
+    if (st.phase == updater::Phase::kDownloading) {
+      const ImVec2 bar = ImGui::GetCursorScreenPos();
+      const float t = std::round(U(9.0f));
+      Progress(list, bar, ImVec2(bar.x + w, bar.y + t), float(st.progress));
+      ImGui::Dummy(ImVec2(w, t));
+    }
+    // what the newer release brings (its page's own text)
+    if (!st.notes.empty() && !st.latest.empty() && st.phase != updater::Phase::kUpToDate && st.phase != updater::Phase::kChecking) {
+      Heading(Tf("Novedades de la {}", st.latest).c_str(), w);
+      DrawNotes(st.notes, w);
+    }
   }
 
   // A release's notes, as plain as they come: titles, points and paragraphs, with the marks of links and bold taken off.

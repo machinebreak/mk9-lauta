@@ -89,11 +89,21 @@ const std::vector<ScreenRect>& Cutouts();
 std::vector<char> PackagedFile(const char* name);
 #endif
 
+// A path in an environment variable (UTF-16 on Windows: a folder with accents comes whole); empty: not set.
+std::filesystem::path EnvPath(const char* name);
+
+// mk9-lauta (2026-12-24, issue #26): RecompLauncher started the game (RECOMPLAUNCHER=1, app/recomplauncher.json). It
+// installs the new versions itself, so the game's own updater stays out of the way.
+bool ByLauncher();
+
 // mk9-lauta (2026-11-17, issue #12): portable mode. With a portable.txt next to the executable (and no --user_data_root
 // given), the player's data (the profile's saves, the achievements, the shader cache) goes to a user_data folder
 // beside it instead of Documents\mk9 (Linux: ~/.local/share/mk9). The first time, what the usual folder holds is
 // copied there (not the cache). user_data_root / cache_root: the SDK's choice, changed in place. What it did, for the
 // log once logging is up: PortableNote().
+// mk9-lauta (2026-12-24, issue #26): the same with the folder RecompLauncher gives for what a game makes
+// (RECOMPLAUNCHER_DATA: recompdata, in the game's folder), whose saves it backs up. From then on it is that folder
+// however the game is started.
 void ApplyPortable(std::filesystem::path& user_data_root, std::filesystem::path& cache_root, bool cache_given);
 const std::string& PortableNote();
 

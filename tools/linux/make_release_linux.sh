@@ -13,7 +13,8 @@
 #   mk9, librexruntimerd.so, librexgpu-xenosrd.so   the build (out/linux); mk9 without its debug information, which
 #                                                   stays beside the folder (mk9-v<version>.debug: crash reports'
 #                                                   addresses, llvm-symbolizer --obj=mk9.debug)
-#   gamecontrollerdb.txt, mk9.toml, pipeline_list.bin  as in Windows' (the pipeline list is the same for Vulkan)
+#   gamecontrollerdb.txt, recomplauncher.json, pipeline_list.bin  as in Windows' (the pipeline list is the same for
+#                                                   Vulkan; no mk9.toml: the game writes it at its first start)
 #   mk9-lauta.png, crear-acceso-directo.sh          the game in the desktop's menu: an entry with its icon
 #   LEEME.txt, AVISO.txt, licencias/                the guide, the notice, every licence
 # Nothing is published or uploaded: the folder (and the .tar.gz with --tar) stays on this PC.
@@ -57,7 +58,7 @@ for dir in "$REPO/out/pc" "$BUILD"; do
 done
 [ -f "$OUT/gamecontrollerdb.txt" ] || { echo "missing: gamecontrollerdb.txt" >&2; exit 1; }
 [ -f "$OUT/pipeline_list.bin" ] || echo "warning: no pipeline_list.bin: the first fights build their pipelines as they go"
-cp "$REPO/app/mk9.toml" "$OUT/"
+cp "$REPO/app/recomplauncher.json" "$OUT/"
 chmod 755 "$OUT/mk9"
 
 # --- the desktop's menu: the icon (the port's own, app/icon.jpg) and an entry made where the folder is ---

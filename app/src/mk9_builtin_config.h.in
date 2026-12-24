@@ -2,7 +2,7 @@
 //   kMk9BuiltInConfig  app/mk9_switch_defaults.toml: the Switch build's fixed settings, applied before mk9.toml
 //                       (src/mk9_app.h, BuiltInConfig); on PC app/mk9_pc_defaults.toml, the PC build's defaults.
 //   kMk9PlayerConfig   app/mk9_switch.toml: the player's mk9.toml, written next to the NRO when there is none
-//                       (src/mk9_app.h, DefaultConfigFile); empty on PC (the build copies app/mk9.toml).
+//                       (src/mk9_app.h, DefaultConfigFile); on PC app/mk9.toml, the same way.
 //   kMk9GameFiles      app/mk9_game_files.txt: size, SHA-256 and path of every game file (src/mk9_file_check.cpp);
 //                       empty on PC.
 #pragma once
