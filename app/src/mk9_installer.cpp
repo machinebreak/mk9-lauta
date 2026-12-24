@@ -399,6 +399,56 @@ const char* WrongVersion() {
            "Es, It, Pt).");
 }
 
+// mk9-lauta (2026-12-24, issue #35): the disc of another version (the American one), for the log a player can send: which
+// program it is, and how much of what the game uses is there. The program here was made from the European disc's.
+// (logs/mk9_install.log: on a phone the installer's log is that file already; on a PC there is no log yet)
+void LogOtherVersion(Disc& disc, const std::vector<GameFile>& files, const fs::path& exe_folder) {
+  size_t same = 0, missing = 0, other = 0;
+  std::vector<std::string> lines;
+  for (const GameFile& f : files) {
+    const Disc::Entry* e = disc.Find(f.path);
+    if (e && e->size == f.size) {
+      ++same;
+      continue;
+    }
+    ++(e ? other : missing);
+    if (lines.size() < 80) lines.push_back(e ? fmt::format("{}: {} bytes, ours {}", f.path, e->size, f.size) : f.path + ": missing");
+  }
+  lines.insert(lines.begin(), fmt::format("another version of the game: of our {} files, {} are there with the same size, {} with another, {} are missing",
+                                          files.size(), same, other, missing));
+  const auto write = [&] {
+    for (const std::string& line : lines) REXLOG_WARN("[installer] {}", line);
+#if !defined(__ANDROID__)
+    std::error_code ec;
+    fs::create_directories(exe_folder / "logs", ec);
+    std::ofstream out(exe_folder / "logs" / "mk9_install.log", std::ios::binary | std::ios::trunc);
+    out << "MK9 by Lauta " MK9_LAUTA_VERSION "\n";
+    for (const std::string& line : lines) out << line << '\n';
+#endif
+  };
+  const Disc::Entry* program = disc.Find("default.xex");
+  std::vector<uint8_t> xex(program && program->size >= 4096 && program->size <= (64u << 20) ? size_t(program->size) : 0);
+  if (xex.empty() || !disc.Read(program->offset, xex.data(), xex.size())) return write();
+  Sha256 sha;
+  sha.Update(xex.data(), xex.size());
+  std::string hash;
+  for (const uint8_t byte : sha.Finish()) hash += fmt::format("{:02x}", byte);
+  // the XEX's execution info (optional header 0x40006): the media, the version and the title
+  const auto word = [&](size_t at) {
+    return at + 4 <= xex.size() ? uint32_t(xex[at]) << 24 | uint32_t(xex[at + 1]) << 16 | uint32_t(xex[at + 2]) << 8 | xex[at + 3] : 0u;
+  };
+  std::string info = "no execution info";
+  const uint32_t headers = std::min(word(20), 64u);
+  for (uint32_t i = 0; i < headers; ++i) {
+    if (word(24 + i * 8) != 0x00040006) continue;
+    const size_t at = word(28 + i * 8);
+    info = fmt::format("media {:08X}, version {:08X}, base version {:08X}, title {:08X}, disc {} of {}", word(at), word(at + 4), word(at + 8),
+                       word(at + 12), at + 18 < xex.size() ? xex[at + 18] : 0, at + 19 < xex.size() ? xex[at + 19] : 0);
+  }
+  lines.insert(lines.begin() + 1, fmt::format("its default.xex: {} bytes, SHA-256 {}, {}", program->size, hash, info));
+  write();
+}
+
 bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job) {
   SetStatus(job, T("Leyendo la imagen..."));
   Disc disc;
@@ -417,10 +467,12 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
   for (const GameFile& f : files) {
     const Disc::Entry* e = disc.Find(f.path);
     if (!e) {
+      LogOtherVersion(disc, files, exe_folder);
       SetStatus(job, Tf("A la imagen le falta {}: {}", f.path, WrongVersion()));
       return false;
     }
     if (e->size != f.size) {
+      LogOtherVersion(disc, files, exe_folder);
       SetStatus(job, Tf("En la imagen, {} tiene otro tamaño: {}", f.path, WrongVersion()));
       return false;
     }
