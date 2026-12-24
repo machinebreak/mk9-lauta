@@ -109,6 +109,8 @@ set(MK9_SOURCES
     src/mk9_gpu_driver_android.cpp
     # mk9-lauta (2026-12-22): how the game ended the last time, as Android tells it (mk9_last_exit.h)
     src/mk9_last_exit.cpp
+    # mk9-lauta (2026-12-23, issue #33): the logs folder keeps the last starts' (mk9_logs_keep)
+    src/mk9_log_cleanup.cpp
     src/mk9_input_display.cpp
     # mk9-lauta (2026-11-17): frame data in Practice: each attack's startup and advantage (mk9_frame_data.h).
     src/mk9_frame_data.cpp

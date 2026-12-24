@@ -36,6 +36,7 @@
 #include "mk9_snapshot.h"
 #include "mk9_hang_watch.h"
 #include "mk9_last_exit.h"
+#include "mk9_log_cleanup.h"
 #include "mk9_file_check.h"
 #include "mk9_movie.h"
 #include "mk9_kratos.h"
@@ -262,6 +263,7 @@ class Mk9App : public rex::ReXApp {
     // (mk9_hang_stacks_s)
     mk9::hang_watch::Start();
     mk9::last_exit::Start();  // mk9-lauta (2026-12-22): why it closed the last time (Android)
+    mk9::log_cleanup::Start();  // mk9-lauta (2026-12-23): the logs folder keeps the last starts'
     // mk9-nx online (2026-11-07): the PC sampling profiler and stack dumper (sa2_cpu_profile_from_s, sa2_stack_dump_s)
     // were built but never started.
     nfsmw::perfil_pc::Arrancar();
