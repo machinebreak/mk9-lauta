@@ -301,7 +301,7 @@ abrir el juego (hay un botón para reiniciarlo ahí mismo).
   **Personajes en 3D en la selección** y los **trajes de PS Vita** (ver abajo), y los videos: **Logos al iniciar**
   (Saltear quita los de WB y NetherRealm del arranque), **Cinemáticas** (con "Se saltean con START o A", las del Modo
   Historia se pueden saltear también la primera vez, cosa que el juego original no deja) y **Videos de las cinemáticas**
-  (los .bik de la versión de PC si los copiaste, ver abajo).
+  (los .bik de la versión de PC si los copiaste, ver abajo). Al final, los **Trucos** (ver abajo).
 - **Interfaz**: todo lo que se dibuja arriba del juego, cada cosa con su interruptor. En las peleas online, la conexión
   con el rival, los nombres, las fotos y el récord (con una muestra de cómo te ven); los mensajes de la sala, la tecla
   para escribir, las frases del mando y los avisos; en Práctica, la **frame data** y la barra de la grabación; en todas
@@ -323,6 +323,15 @@ Abajo a la izquierda del menú:
   actualizaciones constantes: por **Ko-fi**, desde cualquier país. Si no podés donar, también ayudás siguiendo a Lauta
   en sus redes. El botón **Apoyar** del menú principal del juego abre esta misma página. Donar es voluntario y no
   desbloquea nada.
+
+## Trucos
+
+En **F2 > Juego**, abajo de todo, para jugar sin conexión (en las partidas online no existen): **vida infinita** y **súper
+barra llena** para el jugador 1, **rondas sin tiempo**, **monedas infinitas** para la Kripta y **toda la Kripta**
+desbloqueada de una vez. Se apagan solos al cerrar el juego. Lo que compres con las monedas y la Kripta desbloqueada sí
+quedan en tu partida: antes del primero de esos dos, el juego deja una copia de tu progreso en la carpeta
+`antes_de_los_trucos`, al lado de tus partidas. Para volver atrás, con el juego cerrado, poné ese `MK9PSET` en lugar del
+que está en `575207FD\00000001\MK9PSET`.
 
 ## Kratos
 
@@ -406,6 +415,10 @@ en `user_data` y no se copia de vuelta.
 Si tus Documentos están en OneDrive o Windows no deja que el juego escriba ahí ("Acceso controlado a carpetas"), el
 juego no puede guardar en Documentos\mk9: desde la 1.4.2 lo dice en el log y sigue sin cerrarse (antes se cerraba al
 guardar, por ejemplo al entrar al Modo Historia). Con `portable.txt` las partidas quedan en la carpeta del juego.
+
+Si abrís el juego con **RecompLauncher**, las partidas van a `recompdata\user_data`, en la carpeta del juego, que es lo que
+el lanzador respalda. La primera vez se copia ahí lo que ya tenías, y desde entonces se usa esa carpeta aunque abras el
+juego sin él.
 
 ## Actualizaciones
 

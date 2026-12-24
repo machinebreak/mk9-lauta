@@ -134,7 +134,7 @@ de Vita (lockstep con retraso adaptativo, un paquete por cuadro, hash de estado 
 | ¿Modo Tag? (compañeros) | `0x833C6C54+13436` | `sub_824022D0` sólo agrega los compañeros si no es 0 |
 
 Como el layout coincide con el del .exe de PC, los desplazamientos de MK9Hook son buenas pistas para el estado de la
-pelea: súper barra info `+0xC14` (float), escala de daño info `+0x17EC`, objeto del luchador = `GetObj(info, 0)`
+pelea: súper barra info `+0xC14` (float; confirmado 2026-12-24: el bloque del jugador es `0x833C6C54 + 520 + 3212 * jugador`), escala de daño info `+0x17EC`, objeto del luchador = `GetObj(info, 0)`
 (PC `0x895B70`), vida objeto `+0x78C0` (float), velocidad objeto `+0xF4`, actor = objeto `+8`, posición actor
 `+0xDC` (FVector). A confirmar en la 360.
 

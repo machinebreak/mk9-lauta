@@ -43,6 +43,7 @@
 #include <rex/ui/keybinds.h>
 
 #include "mk9_brand.h"
+#include "mk9_cheats.h"
 #include "mk9_controls.h"
 #include "mk9_overlay_input.h"
 #include "mk9_plugins.h"
@@ -854,6 +855,31 @@ class Options : public renut::gpu::overlay::Dialog {
     }
     Section("Videos y arranque");
     for (const Option& o : GameOptions()) DrawOption(o);
+    DrawCheats();
+  }
+
+  // mk9-lauta (2026-12-24, issue #23): the offline modes' cheats (mk9_cheats.h). They are not saved to mk9.toml.
+  void DrawCheats() {
+    if (mk9::netplay::SessionGame()) return;
+    Section("Trucos", "sin conexión y hasta que cierres el juego");
+    const auto cheat = [&](const char* key, const char* label, const char* help) {
+      bool on = rex::cvar::GetFlagByName(key) == "true";
+      Row(key, T(label), T(help), false, [&](const ImVec2& size) {
+        if (Switch("##value", &on, size)) rex::cvar::SetFlagByName(key, on ? "true" : "false");
+      });
+    };
+    cheat("mk9_cheat_health", "Vida infinita", "El jugador 1 no pierde vida.");
+    cheat("mk9_cheat_meter", "Súper barra llena", "El jugador 1 siempre tiene listo el X-Ray.");
+    cheat("mk9_cheat_time", "Rondas sin tiempo", "El reloj se detiene. En un reto que pide aguantar hasta que se acabe, apagalo.");
+    cheat("mk9_cheat_coins", "Monedas infinitas", "Siempre 999.999 para gastar en la Kripta. Lo que compres queda en tu partida.");
+    const cheats::Krypt krypt = cheats::KryptState();
+    Row("krypt", T("Toda la Kripta"),
+        T("Trajes, segundas Fatalities, códigos, dibujos y música, sin comprarlos. No se puede deshacer: antes se guarda una "
+          "copia de tu progreso."),
+        false, [&](const ImVec2& size) {
+          const char* label = krypt == cheats::Krypt::kUnlocked ? "Desbloqueada" : krypt == cheats::Krypt::kAsked ? "Entrá al menú del juego..." : "Desbloquear";
+          if (Button("##unlock", T(label), size, ButtonKind::kNormal, krypt == cheats::Krypt::kLocked)) cheats::UnlockKrypt();
+        });
   }
 
   // mk9-lauta (2026-12-22): everything the overlay draws over the game, each with its switch, in one place.

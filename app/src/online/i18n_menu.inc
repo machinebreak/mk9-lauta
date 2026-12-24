@@ -15,6 +15,32 @@
       {"Sección", {"Section", "Seção"}},
       {"Versión {}", {"Version {}", "Versão {}"}},
 
+      // --- the options: the cheats
+      {"Trucos", {"Cheats", "Trapaças"}},
+      {"sin conexión y hasta que cierres el juego", {"offline and until you close the game", "offline e até você fechar o jogo"}},
+      {"Vida infinita", {"Infinite health", "Vida infinita"}},
+      {"El jugador 1 no pierde vida.", {"Player 1 loses no health.", "O jogador 1 não perde vida."}},
+      {"Súper barra llena", {"Full super meter", "Barra de super cheia"}},
+      {"El jugador 1 siempre tiene listo el X-Ray.", {"Player 1 always has the X-Ray ready.", "O jogador 1 sempre tem o X-Ray pronto."}},
+      {"Rondas sin tiempo", {"No time limit", "Rounds sem tempo"}},
+      {"El reloj se detiene. En un reto que pide aguantar hasta que se acabe, apagalo.",
+       {"The clock stops. Turn it off in a challenge that asks you to last until it runs out.",
+        "O relógio para. Desative num desafio que pede para aguentar até ele acabar."}},
+      {"Monedas infinitas", {"Infinite koins", "Moedas infinitas"}},
+      {"Siempre 999.999 para gastar en la Kripta. Lo que compres queda en tu partida.",
+       {"Always 999,999 to spend in the Krypt. What you buy stays in your save.",
+        "Sempre 999.999 para gastar na Kripta. O que você comprar fica no seu save."}},
+      {"Toda la Kripta", {"The whole Krypt", "Toda a Kripta"}},
+      {"Trajes, segundas Fatalities, códigos, dibujos y música, sin comprarlos. No se puede deshacer: antes se guarda una "
+       "copia de tu progreso.",
+       {"Costumes, second Fatalities, kodes, art and music, without buying them. It cannot be undone: a copy of your "
+        "progress is saved first.",
+        "Trajes, segundos Fatalities, códigos, artes e música, sem comprar. Não dá para desfazer: antes é salva uma cópia do "
+        "seu progresso."}},
+      {"Desbloquear", {"Unlock", "Desbloquear"}},
+      {"Desbloqueada", {"Unlocked", "Desbloqueada"}},
+      {"Entrá al menú del juego...", {"Go to the game's menu...", "Vá ao menu do jogo..."}},
+
       // --- the online: the lobby, the quick matches and the rooms
       {"{} en línea", {"{} online", "{} online"}},
       {"Sin conexión: reintentando", {"No connection: trying again", "Sem conexão: tentando de novo"}},

@@ -71,6 +71,7 @@
 #include "mk9_brand.h"
 #include "mk9_frame_data.h"
 #include "mk9_practice_record.h"
+#include "mk9_cheats.h"
 #include "mk9_script_input.h"
 #include "mk9_profile_prompt.h"
 #include "mk9_input_display.h"
@@ -739,6 +740,7 @@ REX_HOOK_RAW(sub_829D5230) {
   mk9::controls::FollowPause(mk9::netplay::SessionGame() ? nullptr : base);  // whose keys the button pictures show
   mk9::frame_data::OnFrame(base);          // Practice: each attack's frames measured from it (mk9_frame_data.h)
   mk9::practice_record::OnFrame(base);     // Practice: the opponent's recording (mk9_practice_record.h)
+  mk9::cheats::OnFrame(ctx, base);         // offline: the menu's cheats (mk9_cheats.h)
   mk9::select_preview::OnFrame(ctx, base);  // the character select's fighters in 3D (mk9_select_preview.h)
   mk9::script_input::OnFrame(base);        // tests: the scripted gamepad's "@fight" anchor (mk9_script_input.h)
   mk9::profile::OnFrame(base);             // once at the main menu: the profile's saves loaded (mk9_profile_prompt.h)
