@@ -16,8 +16,11 @@
 
 #include "mk9_platform.h"
 #if MK9_PC
-#include <SDL3/SDL_gamepad.h>
-#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_gamepad.h>  // (the names of the kinds of controller only: see FirstGamepadType)
+
+namespace rex::input::sdl {
+int FirstGamepadType(std::string* name);  // sdk/src/input/sdl/sdl_input_driver.cpp
+}
 #endif
 
 REXCVAR_DEFINE_STRING(mk9_button_icons, "switch", "MK9",
@@ -471,7 +474,8 @@ void DrawCell(Canvas &c, const Atlas &atlas, const Cell &cell, bool by_position,
 // the keyboard without one. 1.4.1 and before decided it once, at the first atlas, which could come before the driver
 // had registered the controllers: the keyboard's keys for good, a controller in hand. Now with no controller yet it
 // asks again at each atlas for the game's first minute (the menus' atlases then take the controller's), and keeps
-// the first answer that has one.
+// the first answer that has one. mk9-lauta (2026-12-23): the runtime's SDL is asked, not this program's: on Windows
+// they are two, and with this one "auto" had never seen a controller there (the keyboard's keys, always).
 Style ChosenStyle() {
   const std::string value = REXCVAR_GET(mk9_button_icons);
   if (value == "xbox") return Style::kXbox;
@@ -485,23 +489,17 @@ Style ChosenStyle() {
   static std::mutex mutex;
   static auto asked = std::chrono::steady_clock::time_point{};
   static Style style = Style::kKeyboard;
-  static SDL_JoystickID said_id = 0;
+  static std::string said_name;
   static bool said = false;
   std::lock_guard<std::mutex> lock(mutex);
   const auto now = std::chrono::steady_clock::now();
   if (said && now - asked < std::chrono::seconds(1)) return style;
   asked = now;
-  SDL_Gamepad *pad = SDL_GetGamepadFromPlayerIndex(0);
-  SDL_JoystickID id = pad ? SDL_GetGamepadID(pad) : 0;
-  if (!id) {
-    int count = 0;
-    SDL_JoystickID *pads = SDL_GetGamepads(&count);
-    if (pads && count > 0) id = pads[0];
-    if (pads) SDL_free(pads);
-  }
+  std::string name;
+  const int type = rex::input::sdl::FirstGamepadType(&name);
   Style found = Style::kKeyboard;
-  if (id) {
-    switch (SDL_GetGamepadTypeForID(id)) {
+  if (type >= 0) {
+    switch (SDL_GamepadType(type)) {
       case SDL_GAMEPAD_TYPE_PS3:
       case SDL_GAMEPAD_TYPE_PS4:
       case SDL_GAMEPAD_TYPE_PS5: found = Style::kPlayStation; break;
@@ -512,14 +510,12 @@ Style ChosenStyle() {
       default: found = Style::kXbox; break;
     }
   }
-  if (!said || found != style || id != said_id) {
-    const char *name = id ? SDL_GetGamepadNameForID(id) : nullptr;
+  if (!said || found != style || name != said_name) {
     static const char *const kNames[] = {"Xbox", "Switch", "PlayStation", "keyboard"};
-    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)],
-                id ? (name ? name : "a controller") : "no controller");
+    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)], type >= 0 ? name : "no controller");
   }
   said = true;
-  said_id = id;
+  said_name = name;
   style = found;
   return style;
 #else

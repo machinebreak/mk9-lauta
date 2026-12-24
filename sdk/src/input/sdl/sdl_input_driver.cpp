@@ -10,7 +10,10 @@
  */
 
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <string>
 
 #include <rex/assert.h>
 #include <rex/chrono/clock.h>
@@ -66,6 +69,22 @@ void SetAxis(X_INPUT_GAMEPAD& pad, int axis, int16_t value) {
   if (axis == 3) pad.thumb_ry = value;
 }
 
+// mk9-lauta (2026-12-23, tests): a controller nobody holds, for the PCs that have none: MK9_TEST_VIRTUAL_PAD=<vendor>:
+// <product> in hexadecimal ("054c:0ce6" is a DualSense).
+void AttachTestPad(const char* ids) {
+  unsigned vendor = 0, product = 0;
+  if (std::sscanf(ids, "%x:%x", &vendor, &product) != 2) return;
+  SDL_VirtualJoystickDesc desc;
+  SDL_INIT_INTERFACE(&desc);
+  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+  desc.vendor_id = static_cast<Uint16>(vendor);
+  desc.product_id = static_cast<Uint16>(product);
+  desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+  desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+  desc.name = "Test controller";
+  if (!SDL_AttachVirtualJoystick(&desc)) REXLOG_WARN("SDL: no test controller: {}", SDL_GetError());
+}
+
 int16_t Axis(const X_INPUT_GAMEPAD& pad, int axis) {
   return axis == 0   ? int16_t(pad.thumb_lx)
          : axis == 1 ? int16_t(pad.thumb_ly)
@@ -99,6 +118,26 @@ SDLInputDriver::SDLInputDriver(rex::ui::Window* window, size_t window_z_order)
       controllers_mutex_() {}
 
 SDLInputDriver::~SDLInputDriver() {}
+
+// mk9-lauta (2026-12-23): player one's controller (the first connected, else any SDL knows of), for the game's button
+// pictures: its SDL_GamepadType, -1 without one, and its name. The program asks here and not SDL itself: on Windows this
+// library has an SDL of its own, and the program's copy, which nobody starts, never sees a controller.
+int FirstGamepadType(std::string* name) {
+  SDL_Gamepad* pad = SDL_GetGamepadFromPlayerIndex(0);
+  SDL_JoystickID id = pad ? SDL_GetGamepadID(pad) : 0;
+  if (!id) {
+    int count = 0;
+    SDL_JoystickID* pads = SDL_GetGamepads(&count);
+    if (pads && count > 0) id = pads[0];
+    if (pads) SDL_free(pads);
+  }
+  if (!id) return -1;
+  if (name) {
+    const char* its = SDL_GetGamepadNameForID(id);
+    *name = its && *its ? its : "a controller";
+  }
+  return static_cast<int>(SDL_GetGamepadTypeForID(id));
+}
 
 X_STATUS SDLInputDriver::Setup() {
   if (!TestSDLVersion()) {
@@ -152,6 +191,7 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
         return;
       }
       SDL_Gamepad_initialized_ = true;
+      if (const char* test = std::getenv("MK9_TEST_VIRTUAL_PAD")) AttachTestPad(test);
 
       // Load custom controller mappings if available
       if (!REXCVAR_GET(hid_mappings_file).empty()) {
