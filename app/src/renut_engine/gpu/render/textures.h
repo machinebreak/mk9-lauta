@@ -95,6 +95,10 @@ struct HostTexture {
   bool uploaded = false;
   uint64_t content_hash = 0;
   uint64_t checked_frame = 0;
+  // mk9-lauta (2026-12-24, issue #21): one of the button atlases, and which of its paintings it has: another one
+  // (mk9_button_icons.h Generation) uploads it again.
+  bool button_icons = false;
+  uint32_t button_icons_generation = 0;
   // The last frame it was bound or resolved into (EvictIdleTexturesLocked).
   uint64_t used_frame = 0;
   // Linear (CPU-written) textures, see BindTextureLocked:

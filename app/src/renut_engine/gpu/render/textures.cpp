@@ -593,7 +593,7 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
         std::vector<uint8_t> blocks(size_t(blocks_pitch) * blocks_h);
         ReadLevel(blocks_info, fetch, src, blocks_w, blocks_h, 1, blocks.data(), blocks_pitch,
                   blocks_pitch * blocks_h);
-        mk9::button_icons::Paint(blocks.data(), w, h, blocks_pitch);
+        t.button_icons = mk9::button_icons::Paint(blocks.data(), w, h, blocks_pitch);
         for (uint32_t y = 0; y < blocks_h; ++y) {
           const uint8_t *row = blocks.data() + size_t(y) * blocks_pitch;
           if (t.info.decoded_blocks)
@@ -607,7 +607,9 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
         ReadLevel(t.info, fetch, src, blocks_w, blocks_h, d, dst, row_pitch, slice_pitch);
       }
       if (icon && !converted_bc3)
-        mk9::button_icons::Paint(dst, w, h, row_pitch);
+        t.button_icons = mk9::button_icons::Paint(dst, w, h, row_pitch);
+      if (icon && t.button_icons)
+        t.button_icons_generation = mk9::button_icons::Generation();
       if (dump) {
         static std::unordered_set<uint64_t> dumped;
         const uint64_t bytes = uint64_t(row_pitch) * blocks_h;
@@ -1560,6 +1562,9 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     CopyDepthWords(t, *depth_source);
   } else if (!t.gpu_written && t.checked_frame != g_frame) {
     t.checked_frame = g_frame;
+    // mk9-lauta (2026-12-24, issue #21): the button atlases show another player's keys, or another controller's
+    if (t.button_icons && t.uploaded && t.button_icons_generation != mk9::button_icons::Generation())
+      t.uploaded = false;
     if (!fetch.Tiled()) {
       RefreshLinearLocked(t, fetch);
     } else {

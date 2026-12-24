@@ -76,6 +76,8 @@ struct Pad {
 };
 using PadReader = bool (*)(Pad *out);
 void SetPadReader(PadReader reader);
+// mk9-lauta (2026-12-24): a text field of the overlay has the keyboard (any thread).
+bool Typing();
 
 // mk9-lauta: the window's close (its X, Alt+F4) goes through 'filter' (UI
 // thread): true lets it close; false keeps the window (the caller asks the

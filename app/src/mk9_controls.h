@@ -59,6 +59,10 @@ const std::vector<Action>& SecondPlayerActions();
 int KeyboardPlayer();
 int SecondKeyboardPlayer();
 
+// mk9-lauta (2026-12-24, issue #21): once a frame of a game without a session (null: in one): the game's button pictures
+// follow the player that opened its pause menu (mk9_button_icons.h).
+void FollowPause(const uint8_t* base);
+
 // A bind's keys as the player's keyboard prints them ("U", "Ñ", "Enter", "Flecha izquierda"), comma-separated ("" for
 // none). The SDK names keys by their place on an English keyboard (Semicolon: right of L), shown as this layout's key
 // there (Ñ on a Spanish keyboard, Ç on a Brazilian one).

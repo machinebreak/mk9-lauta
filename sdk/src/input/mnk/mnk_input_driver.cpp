@@ -605,6 +605,42 @@ X_RESULT MnkInputDriver::GetSecondPlayerState(X_INPUT_STATE* out_state) {
   return X_ERROR_SUCCESS;
 }
 
+// mk9-lauta (2026-12-24, issue #22): both players' keys as they are now. The game's own reading (held_, its frames) is
+// left as it is.
+bool MnkInputDriver::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state) {
+  if (!IsEnabled() || !is_active() || !has_focus_) return false;
+  std::lock_guard lock(state_mutex_);
+  uint64_t held[256];
+  for (size_t vk = 0; vk < 256; ++vk) held[vk] = key_down_[vk] && !skip[vk] ? 1 : 0;
+  std::memset(out_state, 0, sizeof(*out_state));
+  uint16_t buttons = 0;
+  uint8_t lt = 0, rt = 0;
+  int x = 0, y = 0;
+  const auto add = [&](const Binds& binds) {
+    const Reader keys(held, binds);
+    const struct { const Bind& bind; uint16_t bit; } map[] = {
+        {binds.a, X_INPUT_GAMEPAD_A}, {binds.b, X_INPUT_GAMEPAD_B}, {binds.x, X_INPUT_GAMEPAD_X},
+        {binds.y, X_INPUT_GAMEPAD_Y}, {binds.lb, X_INPUT_GAMEPAD_LEFT_SHOULDER},
+        {binds.rb, X_INPUT_GAMEPAD_RIGHT_SHOULDER}, {binds.start, X_INPUT_GAMEPAD_START},
+        {binds.back, X_INPUT_GAMEPAD_BACK}, {binds.dpad_up, X_INPUT_GAMEPAD_DPAD_UP},
+        {binds.dpad_down, X_INPUT_GAMEPAD_DPAD_DOWN}, {binds.dpad_left, X_INPUT_GAMEPAD_DPAD_LEFT},
+        {binds.dpad_right, X_INPUT_GAMEPAD_DPAD_RIGHT}};
+    for (const auto& m : map) buttons |= keys.Button(m.bind, m.bit);
+    lt |= keys.Trigger(binds.lt);
+    rt |= keys.Trigger(binds.rt);
+    if (const int to = keys.Axis(binds.left, binds.right)) x = to;
+    if (const int to = keys.Axis(binds.down, binds.up)) y = to;
+  };
+  add(PlayerBinds());
+  if (REXCVAR_GET(mnk_second_player)) add(SecondPlayerBinds());
+  out_state->gamepad.buttons = buttons;
+  out_state->gamepad.left_trigger = lt;
+  out_state->gamepad.right_trigger = rt;
+  out_state->gamepad.thumb_lx = Tilt(x);
+  out_state->gamepad.thumb_ly = Tilt(y);
+  return true;
+}
+
 X_RESULT MnkInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) {
   if (DeviceIndex(id) < 0) {
     return X_ERROR_DEVICE_NOT_CONNECTED;

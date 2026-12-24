@@ -966,6 +966,9 @@ class Options : public renut::gpu::overlay::Dialog {
                                        "Atrás y adelante apretados juntos. Gana la última: atrás, adelante sale aunque todavía no hayas "
                                        "soltado atrás."};
       DrawOption(opposites);
+      // mk9-lauta (2026-12-24, issue #22): an arcade cabinet has no arrows, Enter or Escape
+      ToggleRow("mk9_menu_player_keys", "Usar este menú con las teclas de pelea",
+                "Las direcciones mueven, patada frontal acepta y patada trasera vuelve. Back y Start juntas abren el menú, como con un mando.");
       Section(second ? "Teclas del primero" : "Teclas");
       DrawKeys(0);
       if (second) {

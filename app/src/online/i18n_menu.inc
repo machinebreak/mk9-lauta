@@ -411,6 +411,11 @@
       // mk9-lauta (2026-12-23): the keyboard's opposite directions and the release check
       {"Dos direcciones contrarias a la vez", {"Two opposite directions at once", "Duas direções opostas ao mesmo tempo"}},
       {"Gana la última", {"The last one wins", "Vale a última"}},
+      // mk9-lauta (2026-12-24, issue #22): the menu with the fighters' keys
+      {"Usar este menú con las teclas de pelea", {"Use this menu with your fighting keys", "Usar este menu com as teclas de luta"}},
+      {"Las direcciones mueven, patada frontal acepta y patada trasera vuelve. Back y Start juntas abren el menú, como con un mando.",
+       {"The directions move, Front Kick accepts and Back Kick goes back. Back and Start together open the menu, as on a controller.",
+        "As direções movem, chute frontal aceita e chute traseiro volta. Back e Start juntos abrem o menu, como no controle."}},
       {"Se anulan", {"They cancel out", "Se anulam"}},
       {"Atrás y adelante apretados juntos. Gana la última: atrás, adelante sale aunque todavía no hayas soltado atrás.",
        {"Back and forward held together. The last one wins: back, forward comes out even if you have not let go of back yet.",

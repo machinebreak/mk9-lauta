@@ -459,6 +459,13 @@ bool InputSystem::GetControllersState(X_INPUT_STATE* out_state) {
   return any;
 }
 
+bool InputSystem::GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state) {
+  for (const auto& driver : drivers_) {
+    if (driver->GetKeyboardState(skip, out_state)) return true;
+  }
+  return false;
+}
+
 X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) {
   SCOPE_profile_cpu_f("hid");
   if (!assignment_) {

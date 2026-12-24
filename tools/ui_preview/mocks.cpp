@@ -509,6 +509,7 @@ namespace overlay_input {
 void SetOpen(Window, bool) {}
 bool AnyOpen() { return ui::hub::IsOpen(); }
 bool IsOpen(Window) { return false; }
+bool FromKeys() { return false; }
 bool ToggleOptionsPressed() { return false; }
 bool ToggleOnlinePressed() { return false; }
 bool PracticeRecordPressed() { return false; }

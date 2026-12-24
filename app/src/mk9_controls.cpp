@@ -2,6 +2,7 @@
 
 #include "mk9_controls.h"
 
+#include "mk9_button_icons.h"
 #include "mk9_input_test.h"
 #include "mk9_platform.h"
 #include "online/i18n.h"
@@ -231,6 +232,7 @@ class KeyCapture final : public rex::ui::WindowInputListener {
  public:
   void OnKeyDown(rex::ui::KeyEvent& e) override {
     if (!g_capturing.load(std::memory_order_relaxed)) return;
+    if (e.prev_state()) return;  // the repeats of the key that chose the row, still held
     using rex::ui::VirtualKey;
     switch (e.virtual_key()) {
       case VirtualKey::kF1:
@@ -385,6 +387,37 @@ std::vector<Device> Devices() {
 
 int KeyboardPlayer() { return int(KeyboardUser()) + 1; }
 int SecondKeyboardPlayer() { return int(SecondKeyboardUser()) + 1; }
+
+void FollowPause(const uint8_t* base) {
+  using mk9::button_icons::Source;
+  // the game's object: +96 the controller that opened the pause menu, 0 with it closed (mk9_background.cpp)
+  constexpr uint32_t kGame = 0x833848D4, kFirstController = 0x83426F70, kControllerSize = 1540;
+  const auto load = [&](uint32_t at) {
+    const uint8_t* p = base + at;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  int player = 1;
+  if (base) {
+    const uint32_t game = load(kGame), paused = game ? load(game + 96) : 0;
+    if (paused >= kFirstController && paused < kFirstController + kMaxGuestUsers * kControllerSize) {
+      player = int((paused - kFirstController) / kControllerSize) + 1;
+    }
+  }
+  static int followed = 1;
+  if (player == followed) return;
+  followed = player;
+  Source source = Source::kUsual;
+  if (player != 1) {
+    bool pad = false;
+    for (const Device& d : Devices()) {
+      if (d.player != player) continue;
+      if (!d.keyboard) pad = true;
+      else source = d.second ? Source::kSecondKeyboard : Source::kKeyboard;
+    }
+    if (pad) source = Source::kUsual;
+  }
+  mk9::button_icons::SetSource(source);
+}
 
 const std::vector<Action>& SecondPlayerActions() {
   static const std::vector<Action> actions = {

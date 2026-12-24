@@ -85,6 +85,7 @@
 #include "online/virtual_time.h"
 #include "mk9_frame_budget.h"
 #include "mk9_background.h"
+#include "mk9_controls.h"
 #include "mk9_frame_hint.h"
 #include "mk9_overlay_input.h"
 #include "mk9_updater.h"
@@ -735,6 +736,7 @@ REX_HOOK_RAW(sub_829D5230) {
   mk9::virtual_time::BoundaryStart(base);  // the frame before's logic is over (its clock reads, virtual_time.h)
   mk9::fight_state::DumpFighters(base);    // tests: the fighters' state after it (mk9_fighter_dump)
   if (!mk9::netplay::SessionGame()) mk9::fight_state::Watch(base);  // Practice's panels hide while it is paused
+  mk9::controls::FollowPause(mk9::netplay::SessionGame() ? nullptr : base);  // whose keys the button pictures show
   mk9::frame_data::OnFrame(base);          // Practice: each attack's frames measured from it (mk9_frame_data.h)
   mk9::practice_record::OnFrame(base);     // Practice: the opponent's recording (mk9_practice_record.h)
   mk9::select_preview::OnFrame(ctx, base);  // the character select's fighters in 3D (mk9_select_preview.h)

@@ -10,6 +10,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <bitset>
 #include <cstddef>
 #include <functional>
 #include <vector>
@@ -44,6 +45,9 @@ class InputDriver {
   virtual void BeginFrame() {}
   // The device as it is now, whatever the frame has of it (an overlay's reads: they take nothing from the game's).
   virtual X_RESULT GetDeviceLiveState(DeviceId id, X_INPUT_STATE* out_state) { return GetDeviceState(id, out_state); }
+  // mk9-lauta (2026-12-24, issue #22): the keyboard's players as one pad, through their keys as they are now, without
+  // the keys in 'skip' (virtual-key codes); false: no keyboard plays (InputSystem::GetKeyboardState).
+  virtual bool GetKeyboardState(const std::bitset<256>& skip, X_INPUT_STATE* out_state) { return false; }
   virtual X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                          X_INPUT_CAPABILITIES* out_caps) = 0;
   virtual X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) = 0;

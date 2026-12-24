@@ -9,6 +9,7 @@
 
 #include "imgui_internal.h"
 
+#include "mk9_overlay_input.h"
 #include "mk9_platform.h"
 #include "mk9_touch.h"
 #include "options_ui.h"
@@ -723,7 +724,7 @@ bool PadInUse() {
   if (frame != ImGui::GetFrameCount()) {
     frame = ImGui::GetFrameCount();
     for (int key = ImGuiKey_GamepadStart; key <= ImGuiKey_GamepadRStickDown; ++key) {
-      if (ImGui::IsKeyPressed(ImGuiKey(key), false)) g_pad_in_use = true;
+      if (ImGui::IsKeyPressed(ImGuiKey(key), false)) g_pad_in_use = !overlay_input::FromKeys();  // (a key is a key: issue #22)
     }
     const ImGuiIO& io = ImGui::GetIO();
     if (io.MouseDelta.x * io.MouseDelta.x + io.MouseDelta.y * io.MouseDelta.y > 9.0f || ImGui::IsMouseClicked(0) ||

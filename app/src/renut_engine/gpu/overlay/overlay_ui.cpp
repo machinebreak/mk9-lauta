@@ -1014,6 +1014,8 @@ float DpiScale() {
   return 1.0f;
 }
 
+bool Typing() { return g_wants_keyboard.load(std::memory_order_relaxed); }
+
 void SetPadReader(PadReader reader) { g_pad_reader.store(reader, std::memory_order_release); }
 
 void SetCloseFilter(CloseFilter filter) { g_close_filter.store(filter, std::memory_order_release); }

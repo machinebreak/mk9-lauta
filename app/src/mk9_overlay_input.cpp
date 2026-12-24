@@ -4,14 +4,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bitset>
 #include <cmath>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 
 #include "imgui.h"
 
+#include <rex/cvar.h>
 #include <rex/input/input_system.h>
 #include <rex/logging.h>
+#include <rex/ui/virtual_key.h>
 
 #include "mk9_plugins.h"
 #include "mk9_script_input.h"
@@ -20,6 +24,10 @@
 #include "online/online_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 #include "ui/mk_style.h"
+
+REXCVAR_DEFINE_BOOL(mk9_menu_player_keys, true, "MK9",
+                    "The keys a player fights with (F2 > Controles) drive the menu too, as the buttons they are: moving, "
+                    "choosing, going back, and BACK + START to open it");
 
 namespace mk9::overlay_input {
 namespace {
@@ -38,6 +46,23 @@ std::atomic<bool> g_have_pad{false};
 std::atomic<uint64_t> g_pad{0};           // buttons, lt << 16, rt << 24, lx << 32, ly << 48
 std::atomic<bool> g_close_asked{false};
 std::atomic<bool> g_closing{false};
+std::atomic<bool> g_from_keys{false};
+
+// The keys an open window's ImGui takes as they are (moving, choosing, leaving): bound to a button too, they would do
+// their thing twice.
+const std::bitset<256>& WindowsKeys() {
+  static const std::bitset<256> keys = [] {
+    using rex::ui::VirtualKey;
+    std::bitset<256> set;
+    for (const VirtualKey key : {VirtualKey::kLeft, VirtualKey::kRight, VirtualKey::kUp, VirtualKey::kDown, VirtualKey::kReturn,
+                                 VirtualKey::kSpace, VirtualKey::kEscape, VirtualKey::kTab, VirtualKey::kPrior, VirtualKey::kNext,
+                                 VirtualKey::kHome, VirtualKey::kEnd, VirtualKey::kLButton, VirtualKey::kRButton, VirtualKey::kMButton}) {
+      set.set(size_t(key));
+    }
+    return set;
+  }();
+  return keys;
+}
 
 // The input system's active callback: the drivers answer with the player's input only while it says yes.
 bool GameMayRead() {
@@ -150,6 +175,32 @@ void OnFrame() {
     state.gamepad.right_trigger = std::max<uint8_t>(uint8_t(pad.right_trigger), uint8_t(script.gamepad.right_trigger));
     have = true;
   }
+  // mk9-lauta (2026-12-24, issue #22): the player's keys, the buttons of a cabinet among them. Not while they write. In
+  // an open window without X, which is ImGui's own there.
+  const auto moved = [](int16_t axis) { return std::abs(int(axis)) > 10000; };
+  if (buttons || pad.left_trigger || pad.right_trigger || moved(pad.thumb_lx) || moved(pad.thumb_ly)) {
+    g_from_keys.store(false, std::memory_order_relaxed);
+  }
+  if (REXCVAR_GET(mk9_menu_player_keys) && !renut::gpu::overlay::Typing()) {
+    const bool open = AnyOpen();
+    rex::input::X_INPUT_STATE typed{};
+    t_bypass = true;
+    const bool keyboard = g_input->GetKeyboardState(open ? WindowsKeys() : std::bitset<256>(), &typed);
+    t_bypass = false;
+    if (keyboard) {
+      const auto& keys = typed.gamepad;
+      const uint16_t held = uint16_t(keys.buttons) & (open ? uint16_t(~kX) : uint16_t(0xFFFF));
+      if (held || keys.left_trigger || keys.right_trigger || moved(keys.thumb_lx) || moved(keys.thumb_ly)) {
+        g_from_keys.store(true, std::memory_order_relaxed);
+      }
+      buttons |= held;
+      state.gamepad.left_trigger = std::max<uint8_t>(uint8_t(pad.left_trigger), uint8_t(keys.left_trigger));
+      state.gamepad.right_trigger = std::max<uint8_t>(uint8_t(pad.right_trigger), uint8_t(keys.right_trigger));
+      if (moved(keys.thumb_lx)) state.gamepad.thumb_lx = keys.thumb_lx;
+      if (moved(keys.thumb_ly)) state.gamepad.thumb_ly = keys.thumb_ly;
+      have = true;
+    }
+  }
   g_pad.store(uint64_t(buttons) | uint64_t(uint8_t(pad.left_trigger)) << 16 |
                   uint64_t(uint8_t(pad.right_trigger)) << 24 | uint64_t(uint16_t(int16_t(pad.thumb_lx))) << 32 |
                   uint64_t(uint16_t(int16_t(pad.thumb_ly))) << 48,
@@ -159,6 +210,8 @@ void OnFrame() {
   const uint16_t phrases = g_chat_combos.load(std::memory_order_relaxed) ? kDpad : uint16_t(0);
   g_combo_frame.store(have && (buttons & kBack) && (buttons & (kStart | kY | practice | phrases)), std::memory_order_relaxed);
 }
+
+bool FromKeys() { return g_from_keys.load(std::memory_order_relaxed); }
 
 bool AnyOpen() { return g_open.load(std::memory_order_relaxed) != 0; }
 bool IsOpen(Window window) { return g_open.load(std::memory_order_relaxed) & (1u << uint32_t(window)); }

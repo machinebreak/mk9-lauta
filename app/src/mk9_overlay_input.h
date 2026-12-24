@@ -23,6 +23,9 @@ void Install(rex::input::InputSystem* input);
 
 // The frame's start (game thread, before the game reads its pads): the controllers' state for the overlay.
 void OnFrame();
+// mk9-lauta (2026-12-24, issue #22): the keys a player fights with drive the windows too, as the controller's buttons
+// they are (mk9_menu_player_keys): whether the last thing the overlay's gamepad did came from them.
+bool FromKeys();
 
 // The overlay's windows (UI thread, each overlay frame): open or not.
 enum Window { kOptions = 0, kOnline = 1, kConfirm = 2, kWizard = 3 };  // kWizard: first_run_ui.h
