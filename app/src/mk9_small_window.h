@@ -17,11 +17,14 @@ namespace mk9::small_window {
 struct Look {
   float scale = 1.0f;       // the display's: sizes in points times this
   ImFont* title = nullptr;  // Barlow Condensed Bold (the default font is Barlow)
+  // mk9-lauta (2026-12-23): Android: what the screen's cutout and round corners take of each edge, in pixels
+  float cut_left = 0, cut_top = 0, cut_right = 0, cut_bottom = 0;
 };
 
 // Opens the window (SDL's video for its time; width and height in points) and, once a frame, calls frame() inside a
 // full-window ImGui window until it returns false. close(): its X was pressed (true: it closes now). dropped(): a file
-// or folder dropped on it. False when no window could open (no display).
+// or folder dropped on it. False when no window could open (no display). Android: the whole screen, in the menus' style
+// (ui/start_screens.h draws there).
 bool Run(const char* title, int width, int height, const std::function<bool(const Look&)>& frame,
          const std::function<bool()>& close, const std::function<void(const std::filesystem::path&)>& dropped = {});
 

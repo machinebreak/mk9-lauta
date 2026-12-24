@@ -160,6 +160,9 @@ bool ReadRenderTargetLocked(const u8 *device_state, u32 source, u32 &width, u32 
 PresentImage FrontBufferImageLocked(u32 texture_va);
 // banjo-nx (2026-10-19): the texture at that address holds what a resolve wrote (not a new, uninitialised image).
 bool FrontBufferWrittenLocked(u32 texture_va);
+// mk9-lauta (2026-12-23): the texture the frame's drawing (before its post-processing and its text) was last resolved
+// into, for banjo_renut_diag_show_texture=scene; 0 if none.
+u32 SceneTextureLocked();
 
 // A vertex declaration record at 'declaration_va' is being destroyed.
 void ForgetVertexDeclarationLocked(u32 declaration_va);

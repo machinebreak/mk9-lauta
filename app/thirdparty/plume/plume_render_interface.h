@@ -63,6 +63,13 @@ namespace plume {
     // index of a texture handle (two instructions each). For a renderer whose indices are in range by construction.
     // Off by default.
     void SetVulkanPipelineRobustnessOff(bool enabled);
+    // mk9-lauta (2026-12-23): Vulkan: no two pipelines made at once, whatever the threads that ask for them.
+    void SetVulkanSerialPipelines(bool enabled);
+    // mk9-lauta (2026-12-23): Vulkan: for GPUs that draw by tiles (the phones'), which read a pass's images from memory
+    // at its start and write them back at its end unless the pass says they need not: an image cleared whole before
+    // the first draw, or one given to discardTexture, is cleared as the pass begins, not read. The same picture. Off
+    // by default.
+    void SetVulkanTilePasses(bool enabled);
     // Whether the device has VK_EXT_pipeline_robustness (after the device is created).
     struct RenderDevice;
     bool VulkanPipelineRobustnessAvailable(const RenderDevice *device);
@@ -172,6 +179,10 @@ namespace plume {
     };
 
     struct RenderCommandList {
+        // mk9-lauta (2026-12-23): goes up with each barrier, copy or change of targets: what ends a render pass (Vulkan,
+        // and the lists that are recorded to be played on one).
+        uint64_t passBreaks = 0;
+
         virtual ~RenderCommandList() { }
         virtual void begin() = 0;
         virtual void end() = 0;

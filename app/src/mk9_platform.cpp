@@ -20,7 +20,9 @@
 #include <unistd.h>
 
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
+#include <string_view>
 
 extern char** environ;
 #endif
@@ -32,7 +34,12 @@ extern char** environ;
 #if defined(__ANDROID__)
 #include <jni.h>
 
+#include <SDL3/SDL_iostream.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_system.h>
+#include <SDL3/SDL_timer.h>
+
+#include <rex/logging.h>
 
 #include <rex/string/utf8.h>
 #endif
@@ -182,6 +189,16 @@ struct Jni {
 
 }  // namespace
 
+std::vector<char> PackagedFile(const char* name) {
+  size_t size = 0;
+  void* data = SDL_LoadFile(name, &size);  // a name with no folder: the APK's assets
+  if (!data) return {};
+  const char* bytes = static_cast<const char*>(data);
+  std::vector<char> out(bytes, bytes + size);
+  SDL_free(data);
+  return out;
+}
+
 std::vector<std::string> OwnArguments() {
   std::vector<std::string> out;
   Jni jni;
@@ -206,31 +223,31 @@ std::vector<std::string> OwnArguments() {
 }
 
 namespace {
-// MK9Activity's method 'name' with one string (or none).
-bool CallActivity(const char* name, const std::string* text) {
+// MK9Activity's method 'name' with these texts (four at most).
+bool CallActivity(const char* name, std::initializer_list<std::string_view> texts = {}) {
   Jni jni;
-  if (!jni.type) return false;
-  jmethodID method = jni.env->GetMethodID(jni.type, name, text ? "(Ljava/lang/String;)Z" : "()Z");
+  if (!jni.type || texts.size() > 4) return false;
+  std::string signature = "(";
+  for (size_t i = 0; i < texts.size(); ++i) signature += "Ljava/lang/String;";
+  jmethodID method = jni.env->GetMethodID(jni.type, name, (signature + ")Z").c_str());
   if (jni.Failed() || !method) return false;
-  jstring arg = nullptr;
-  if (text) {
-    const std::u16string w = rex::string::to_utf16(*text);
-    arg = jni.env->NewString(reinterpret_cast<const jchar*>(w.data()), jsize(w.size()));
+  jvalue args[4] = {};
+  size_t n = 0;
+  for (const std::string_view text : texts) {
+    const std::u16string w = rex::string::to_utf16(text);
+    args[n++].l = jni.env->NewString(reinterpret_cast<const jchar*>(w.data()), jsize(w.size()));
   }
-  const bool ok = (text ? jni.env->CallBooleanMethod(jni.activity, method, arg)
-                        : jni.env->CallBooleanMethod(jni.activity, method)) &&
-                  !jni.Failed();
-  if (arg) jni.env->DeleteLocalRef(arg);
+  const bool ok = jni.env->CallBooleanMethodA(jni.activity, method, args) && !jni.Failed();
+  for (size_t i = 0; i < n; ++i) {
+    if (args[i].l) jni.env->DeleteLocalRef(args[i].l);
+  }
   return ok;
 }
 }  // namespace
 
-bool InstallPackage(const std::filesystem::path& apk) {
-  const std::string path = apk.string();
-  return CallActivity("installUpdate", &path);
-}
+bool InstallPackage(const std::filesystem::path& apk) { return CallActivity("installUpdate", {apk.string()}); }
 
-bool ShareLogs() { return CallActivity("shareLogs", nullptr); }
+bool ShareLogs() { return CallActivity("shareLogs"); }
 
 namespace {
 // MK9Activity's method 'name' that takes nothing and gives a string.
@@ -255,7 +272,48 @@ std::string ThermalState() { return ActivityText("thermalState"); }
 
 std::string NetworkType() { return ActivityText("networkType"); }
 
-bool OpenUrl(const std::string& url) { return CallActivity("openUrl", &url); }
+std::string LastExits() { return ActivityText("lastExits"); }
+
+bool OpenUrl(const std::string& url) { return CallActivity("openUrl", {url}); }
+
+bool KeepRunning(const std::string& channel, const std::string& title, const std::string& text, int minutes) {
+  return CallActivity("keepRunning", {channel, title, text, std::to_string(minutes)});
+}
+
+bool StopRunning() { return CallActivity("stopRunning"); }
+
+bool Notify(const std::string& channel, const std::string& title, const std::string& text) {
+  return CallActivity("tell", {channel, title, text});
+}
+
+bool AskToNotify() { return CallActivity("askToNotify"); }
+
+bool RestartWaits() { return CallActivity("restartWaits"); }
+
+const std::vector<ScreenRect>& Cutouts() {
+  static std::vector<ScreenRect> cutouts;
+  static uint64_t next = 0;
+  const uint64_t now = SDL_GetTicks();
+  if (now < next) return cutouts;
+  next = now + 1000;
+  Jni jni;
+  if (!jni.type) return cutouts;
+  jmethodID method = jni.env->GetMethodID(jni.type, "cutouts", "()[I");
+  auto array = method ? static_cast<jintArray>(jni.env->CallObjectMethod(jni.activity, method)) : nullptr;
+  if (jni.Failed() || !array) return cutouts;
+  std::vector<jint> v(size_t(jni.env->GetArrayLength(array)));
+  jni.env->GetIntArrayRegion(array, 0, jsize(v.size()), v.data());
+  jni.env->DeleteLocalRef(array);
+  std::vector<ScreenRect> read;
+  for (size_t i = 0; i + 3 < v.size(); i += 4) read.push_back({v[i], v[i + 1], v[i + 2], v[i + 3]});
+  if (read != cutouts) {
+    cutouts = std::move(read);
+    for (const ScreenRect& r : cutouts) {
+      REXLOG_INFO("[platform] the camera takes {},{} to {},{} of the screen", r.left, r.top, r.right, r.bottom);
+    }
+  }
+  return cutouts;
+}
 
 bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {
   Jni jni;
@@ -374,12 +432,36 @@ namespace {
 std::string g_portable_note;
 }
 
+std::filesystem::path EnvPath(const char* name) {
+#if defined(_WIN32)
+  const std::wstring wide(name, name + std::char_traits<char>::length(name));
+  const DWORD size = GetEnvironmentVariableW(wide.c_str(), nullptr, 0);
+  if (size <= 1) return {};
+  std::wstring value(size, L'\0');
+  value.resize(GetEnvironmentVariableW(wide.c_str(), value.data(), size));
+  return std::filesystem::path(value);
+#else
+  const char* value = std::getenv(name);
+  return value ? std::filesystem::path(value) : std::filesystem::path();
+#endif
+}
+
+bool ByLauncher() {
+  static const bool by_launcher = EnvPath("RECOMPLAUNCHER") == std::filesystem::path("1");
+  return by_launcher;
+}
+
 void ApplyPortable(std::filesystem::path& user_data_root, std::filesystem::path& cache_root, bool cache_given) {
   std::error_code ec;
   const std::filesystem::path dir = ExeDir();
-  if (!std::filesystem::is_regular_file(dir / "portable.txt", ec)) return;
-  const std::filesystem::path portable = dir / "user_data";
-  const std::filesystem::path usual = user_data_root;
+  const bool marked = std::filesystem::is_regular_file(dir / "portable.txt", ec);
+  std::filesystem::path given = EnvPath("RECOMPLAUNCHER_DATA");
+  if (given.empty() && std::filesystem::is_directory(dir / "recompdata" / "user_data", ec)) given = dir / "recompdata";
+  if (!marked && given.empty()) return;
+  const std::filesystem::path portable = (given.empty() ? dir : given) / "user_data";
+  // the progress so far: the usual folder's, or the portable mode's when a launcher took that one over
+  const std::filesystem::path usual =
+      !given.empty() && marked && std::filesystem::is_directory(dir / "user_data", ec) ? dir / "user_data" : user_data_root;
   const bool first = !std::filesystem::exists(portable, ec);
   std::filesystem::create_directories(portable, ec);
   size_t copied = 0;
@@ -395,13 +477,14 @@ void ApplyPortable(std::filesystem::path& user_data_root, std::filesystem::path&
     }
   }
   user_data_root = portable;
-  if (!cache_given) cache_root = portable / "cache";
+  if (!cache_given) cache_root = given.empty() ? portable / "cache" : given / "cache";  // (it backs up no cache there)
   const std::u8string where = portable.u8string();
   std::string made;
   if (first) {
     made = copied ? " (made now, " + std::to_string(copied) + " item(s) copied from the usual folder)" : " (made now)";
   }
-  g_portable_note = std::string("portable mode (portable.txt): the player's data in ") +
+  g_portable_note = std::string(given.empty() ? "portable mode (portable.txt)" : "RecompLauncher's folder") +
+                    ": the player's data in " +
                     std::string(reinterpret_cast<const char*>(where.data()), where.size()) + made;
 }
 

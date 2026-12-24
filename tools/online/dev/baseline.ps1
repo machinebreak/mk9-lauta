@@ -5,6 +5,7 @@
 #   powershell -File tools\online\dev\baseline.ps1 [-Only "offline,lag25,lag45,lag70,slow45"] [-Seconds 200]
 param([string]$Only = 'offline,lag25,lag45,lag70,slow45', [int]$Seconds = 200, [string]$Dir = 'out\pc')
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+. (Join-Path $PSScriptRoot '..\test_env.ps1')
 $dir = if ([IO.Path]::IsPathRooted($Dir)) { $Dir } else { Join-Path $root $Dir }
 $exe = Join-Path $dir 'mk9.exe'
 $out = Join-Path $root 'out\f3\baseline'

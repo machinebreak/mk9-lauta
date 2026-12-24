@@ -200,6 +200,9 @@ bool build_fdivs(BuilderContext& ctx) {
 
 //=============================================================================
 // Fused Multiply-Add
+//
+// mk9-lauta (2026-12-23): the negated ones go through REX_NEGATE_RESULT (rex/ppc/same_results.h): written as -std::fma(...),
+// AArch64 compilers fold the negation into the instruction and an exact zero comes out with the other sign.
 //=============================================================================
 
 bool build_fmadd(BuilderContext& ctx) {
@@ -236,7 +239,7 @@ bool build_fmsubs(BuilderContext& ctx) {
 
 bool build_fnmadd(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.println("\t{}.f64 = -std::fma({}.f64, {}.f64, {}.f64);", ctx.f(ctx.insn.operands[0]),
+  ctx.println("\t{}.f64 = REX_NEGATE_RESULT(std::fma({}.f64, {}.f64, {}.f64));", ctx.f(ctx.insn.operands[0]),
               ctx.f(ctx.insn.operands[1]), ctx.f(ctx.insn.operands[2]),
               ctx.f(ctx.insn.operands[3]));
   return true;
@@ -244,7 +247,7 @@ bool build_fnmadd(BuilderContext& ctx) {
 
 bool build_fnmadds(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.println("\t{}.f64 = double(float(-std::fma({}.f64, {}.f64, {}.f64)));",
+  ctx.println("\t{}.f64 = double(float(REX_NEGATE_RESULT(std::fma({}.f64, {}.f64, {}.f64))));",
               ctx.f(ctx.insn.operands[0]), ctx.f(ctx.insn.operands[1]), ctx.f(ctx.insn.operands[2]),
               ctx.f(ctx.insn.operands[3]));
   return true;
@@ -252,7 +255,7 @@ bool build_fnmadds(BuilderContext& ctx) {
 
 bool build_fnmsub(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.println("\t{}.f64 = -std::fma({}.f64, {}.f64, -{}.f64);", ctx.f(ctx.insn.operands[0]),
+  ctx.println("\t{}.f64 = REX_NEGATE_RESULT(std::fma({}.f64, {}.f64, -{}.f64));", ctx.f(ctx.insn.operands[0]),
               ctx.f(ctx.insn.operands[1]), ctx.f(ctx.insn.operands[2]),
               ctx.f(ctx.insn.operands[3]));
   return true;
@@ -260,7 +263,7 @@ bool build_fnmsub(BuilderContext& ctx) {
 
 bool build_fnmsubs(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.println("\t{}.f64 = double(float(-std::fma({}.f64, {}.f64, -{}.f64)));",
+  ctx.println("\t{}.f64 = double(float(REX_NEGATE_RESULT(std::fma({}.f64, {}.f64, -{}.f64))));",
               ctx.f(ctx.insn.operands[0]), ctx.f(ctx.insn.operands[1]), ctx.f(ctx.insn.operands[2]),
               ctx.f(ctx.insn.operands[3]));
   return true;

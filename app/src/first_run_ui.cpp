@@ -7,7 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -24,11 +24,15 @@
 #include "mk9_hardware.h"
 #include "mk9_overlay_input.h"
 #include "mk9_updater.h"
+#include "online/flags.h"
 #include "online/i18n.h"
 #include "online/netplay.h"
+#include "online/online_hud.h"
 #include "online/online_ui.h"
 #include "options_ui.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
+#include "ui/mk_art.h"
+#include "ui/mk_style.h"
 
 REXCVAR_DEFINE_BOOL(mk9_first_run_done, true, "MK9",
                     "The first start's steps (language, online name, quality, controller) are done: the first start "
@@ -41,11 +45,7 @@ namespace mk9::first_run_ui {
 namespace {
 
 using mk9::i18n::T;
-
-const ImVec4 kGold(1.00f, 0.80f, 0.30f, 1.0f);
-const ImVec4 kGrey(0.68f, 0.66f, 0.66f, 1.0f);
-const ImVec4 kGreen(0.45f, 0.85f, 0.45f, 1.0f);
-const ImVec4 kText(0.93f, 0.91f, 0.89f, 1.0f);
+using namespace mk9::ui;
 
 enum Step { kWelcome, kLanguage, kName, kQuality, kController, kDone };
 
@@ -62,9 +62,9 @@ const char* const kPresets[] = {"Muy baja", "Baja", "Consola", "Alta", "Ultra"};
 
 // What each preset is, for the players (the options window's texts, shorter).
 const char* PresetHelp(const std::string& name) {
-  if (name == "Muy baja") return T("Para PCs con gráficos integrados viejos o 4 GB de RAM: 480p, y si no llega a 60 se "
-                                   "dibuja uno de cada dos cuadros.");
-  if (name == "Baja") return T("Para PCs con poca placa de video: 480p, como en la consola.");
+  if (name == "Muy baja") return T("Para equipos muy modestos o con 4 GB de RAM: 480p, y si no llega a 60 se dibuja uno de cada dos "
+                                   "cuadros.");
+  if (name == "Baja") return T("Para equipos con poca placa de video: 480p, como en la consola.");
   if (name == "Consola") return T("Como en la Xbox 360: 720p.");
   if (name == "Alta") return T("1080p, sombras nítidas, texturas filtradas.");
   return T("1440p y todo al máximo: para placas de video potentes.");
@@ -100,41 +100,35 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
       const Step step = Step(std::min<int64_t>(seconds.count() / cycle, kDone));
       if (step != step_) Go(step);
     }
-    ImGui::GetStyle().FontScaleMain = options_ui::UiScale();
-    const float scale = options_ui::UiScale();
+    ApplyStyle();
+    PadInUse();
     ImGuiIO& io = ImGui::GetIO();
-    // the game behind, dimmed
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 150));
-    // mk9-lauta (2026-11-11): the welcome has the logo and the networks' buttons: taller
-    const bool welcome = step_ == kWelcome;
-    const ImVec2 size(std::min((welcome ? 760.0f : 700.0f) * scale, io.DisplaySize.x - 24),
-                      std::min((welcome ? 640.0f : 470.0f) * scale, io.DisplaySize.y - 24));
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  // (the menu turns it off again: ui/hub.cpp)
+    ImGui::GetStyle().FontScaleMain = Units();
+    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
     if (focus_window_) {
       ImGui::SetNextWindowFocus();
       focus_window_ = false;
     }
     // the controller's step: its buttons are tested, not used to move (START goes on, the mouse too)
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoSavedSettings;
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
     if (step_ == kController) flags |= ImGuiWindowFlags_NoNavInputs;
-    ImGui::SetNextWindowBgAlpha(1.0f);  // the game's own texts and logos showed through
-    ImGui::PushFont(renut::gpu::overlay::TitleFont(), 0.0f);
-    const bool open = ImGui::Begin("MK9 Online by Lauta###first_run", nullptr, flags);
-    ImGui::PopFont();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const bool open = ImGui::Begin("##first_run", nullptr, flags);
+    ImGui::PopStyleVar(2);
     if (open) {
-      const bool back = step_ != kController && overlay_input::ClosePressed();
-      if (back && step_ > kWelcome) Go(Step(step_ - 1));
-      switch (step_) {
-        case kWelcome: DrawWelcome(); break;
-        case kLanguage: DrawLanguage(); break;
-        case kName: DrawName(); break;
-        case kQuality: DrawQuality(); break;
-        case kController: DrawController(); break;
-        case kDone: DrawDone(); break;
+      if (step_ != kController && step_ > kWelcome && !io.WantTextInput &&
+          (overlay_input::ClosePressed() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        Go(Step(step_ - 1));
       }
+      // (the game's own menu may be up already: darker than behind the menu, its words would read through)
+      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(4, 2, 2, 200));
+      Backdrop(ImGui::GetWindowDrawList(), io.DisplaySize, !NarrowScreen(io.DisplaySize));
+      if (NarrowScreen(io.DisplaySize)) Small(io.DisplaySize);
+      else Whole(io.DisplaySize);
     }
     ImGui::End();
   }
@@ -161,200 +155,289 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
     note_.clear();
   }
 
-  // The step's title, with how far along it is.
-  void Title(const char* title, int number) {
-    if (number > 0) ImGui::TextColored(kGrey, T("Paso %d de 4"), number);
-    ImGui::PushFont(renut::gpu::overlay::TitleFont(), 34.0f);
-    ImGui::TextColored(kGold, "%s", title);
-    ImGui::PopFont();
-    ImGui::Spacing();
+  // --- the screen ----------------------------------------------------------------------------------------------------------
+
+  const char* Title() const {
+    switch (step_) {
+      case kWelcome: return T("¡Bienvenido!");
+      case kLanguage: return T("Idioma");
+      case kName: return T("Tu nombre online");
+      case kQuality: return T("Calidad de los gráficos");
+      case kController: return T("El mando");
+      default: return T("¡Listo!");
+    }
   }
 
-  void Paragraph(const char* text, const ImVec4* color = nullptr) {
-    if (color) ImGui::PushStyleColor(ImGuiCol_Text, *color);
-    ImGui::TextWrapped("%s", text);
-    if (color) ImGui::PopStyleColor();
-  }
+  // As the menu is (ui/hub.cpp): the logo and the steps at the left, the step at the right.
+  void Whole(const ImVec2& size) {
+    const bool tall = size.y >= U(880.0f);
+    const float side = std::round(U(48.0f)), span = std::min(size.x - side * 2.0f, U(1330.0f)), left = std::round((size.x - span) * 0.5f);
+    const float nav = std::round(std::min(U(300.0f), span * 0.27f));
+    const float height = std::min(size.y - U(tall ? 190.0f : 130.0f), U(620.0f)), top = std::round((size.y - height) * 0.5f + U(tall ? 26.0f : 20.0f));
+    const ImVec2 page(left + nav + std::round(U(36.0f)), top), page_end(left + span, std::round(top + height));
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const float logo = nav * 0.90f;
+    brand::LogoAt(list, ImVec2(left, page.y - U(66.0f)), logo);
 
-  // A text centered on the window: broken into the lines that fit, each one centered. font / size: nullptr / 0 keep
-  // the current ones.
-  void Centered(const std::string& text, const ImVec4& color, ImFont* font = nullptr, float size = 0.0f) {
-    const bool push = font || size > 0.0f;
-    if (push) ImGui::PushFont(font, size);
-    const float avail = ImGui::GetContentRegionAvail().x;
-    std::vector<std::string> lines;
-    std::string line;
-    size_t at = 0;
-    while (at <= text.size()) {
-      const size_t space = std::min(text.find(' ', at), text.size());
-      const std::string word = text.substr(at, space - at);
-      const std::string longer = line.empty() ? word : line + " " + word;
-      if (!line.empty() && ImGui::CalcTextSize(longer.c_str()).x > avail) {
-        lines.push_back(line);
-        line = word;
-      } else {
-        line = longer;
+    const float item = std::round(U(54.0f));
+    ImGui::SetCursorScreenPos(ImVec2(left, page.y - U(66.0f) + brand::LogoHeight(logo) + U(34.0f)));
+    ImGui::BeginGroup();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);  // the controller goes by the buttons below
+    for (int i = kLanguage; i <= kController; ++i) {
+      const ImVec2 at = ImGui::GetCursorScreenPos();
+      if (MenuItem(kStepNames[i - 1], T(kStepNames[i - 1]), step_ == i, nav, item)) Go(Step(i));
+      if (step_ > i) {  // done
+        const float mark = item * 0.46f;
+        const ImVec2 m(at.x + item * 0.26f, at.y + (item - mark) * 0.5f);
+        ui::Draw(list, Art::kCheck, m, ImVec2(m.x + mark, m.y + mark), IM_COL32(255, 255, 255, 220));
       }
-      at = space + 1;
     }
-    if (!line.empty()) lines.push_back(line);
-    const float left = ImGui::GetCursorPosX();
-    for (const std::string& l : lines) {
-      ImGui::SetCursorPosX(left + std::max(0.0f, (avail - ImGui::CalcTextSize(l.c_str()).x) * 0.5f));
-      ImGui::TextColored(color, "%s", l.c_str());
+    if (step_ < kDone) {
+      const float small = std::round(U(36.0f));
+      const char* skip = T("Saltar los pasos");
+      ImGui::SetCursorScreenPos(ImVec2(left + item * 0.62f, page_end.y - small));
+      if (Button("##skip", skip, ImVec2(ButtonWidth(skip, small, ButtonKind::kQuiet), small), ButtonKind::kQuiet)) Finish(false);
     }
-    if (push) ImGui::PopFont();
+    ImGui::PopItemFlag();
+    ImGui::PopStyleVar();
+    ImGui::EndGroup();
+
+    const float cap = std::round(U(36.0f));
+    Words(list, ImVec2(page.x, page.y - U(24.0f) - cap), Upper(Title()), cap, kInkTitle);
+    Panel(list, page, page_end);
+    Content(page, page_end, ImVec2(U(30.0f), U(26.0f)));
   }
 
-  // The buttons at the bottom: back (none on the first step) and the main one, which the controller's A gets first.
-  // Returns 1 for the main one, -1 for back, 0 for none.
-  int Buttons(const char* main, const char* back = nullptr, const char* other = nullptr, bool* other_pressed = nullptr) {
-    const float height = ImGui::GetFrameHeight();
-    const float bottom = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - height;
-    if (ImGui::GetCursorPosY() < bottom) ImGui::SetCursorPosY(bottom);
-    const float main_width = 200 * options_ui::UiScale();
-    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - main_width;
-    int pressed = 0;
-    bool on_line = false;  // a button is on the bottom line already (SameLine would go back to the text's line)
-    // back and the other choice in a quieter style than the main button
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.13f, 0.11f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.18f, 0.14f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.42f, 0.22f, 0.16f, 1.0f));
-    if (back) {
-      if (ImGui::Button(back, ImVec2(150 * options_ui::UiScale(), 0))) pressed = -1;
-      on_line = true;
+  // A phone or a small window: the steps in a row, the step to the edges.
+  void Small(const ImVec2& size) {
+    float side = std::round(U(14.0f)), end = side;
+    ScreenEdges(size, &side, &end);
+    ImGui::SetCursorScreenPos(ImVec2(side, std::round(U(6.0f))));
+    std::vector<std::string> labels;
+    for (const char* name : kStepNames) labels.push_back(T(name));
+    int chosen = step_ >= kLanguage && step_ <= kController ? step_ - 1 : -1;
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    const char* skip = T("Saltar");
+    const float h = std::round(U(40.0f)), skip_w = step_ < kDone ? ButtonWidth(skip, h, ButtonKind::kQuiet) : 0.0f;
+    if (Tabs("##steps", labels, &chosen, size.x - side - end - skip_w)) Go(Step(chosen + 1));
+    if (step_ < kDone) {
+      ImGui::SetCursorScreenPos(ImVec2(size.x - end - skip_w, std::round(U(6.0f))));
+      if (Button("##skip", skip, ImVec2(skip_w, h), ButtonKind::kQuiet)) Finish(false);
     }
-    if (other) {
-      const float other_width = 200 * options_ui::UiScale();
-      const float x = right - other_width - ImGui::GetStyle().ItemSpacing.x;
-      if (on_line) ImGui::SameLine(x);
-      else ImGui::SetCursorPosX(x);
-      if (ImGui::Button(other, ImVec2(other_width, 0)) && other_pressed) *other_pressed = true;
-      on_line = true;
+    ImGui::PopItemFlag();
+    const ImVec2 page(side, std::round(U(56.0f))), page_end(size.x - end, size.y - std::round(U(10.0f)));
+    Panel(ImGui::GetWindowDrawList(), page, page_end, false);
+    Content(page, page_end, ImVec2(U(18.0f), U(14.0f)));
+  }
+
+  // The step between its panel's edges, its buttons always at the bottom.
+  void Content(const ImVec2& page, const ImVec2& page_end, const ImVec2& padding) {
+    const float row = std::round(U(48.0f)), foot = row + padding.y * 1.6f;
+    if (step_ != drawn_) {  // from the top
+      drawn_ = step_;
+      ImGui::SetNextWindowScroll(ImVec2(0, 0));
     }
-    ImGui::PopStyleColor(3);
-    if (on_line) ImGui::SameLine(right);
-    else ImGui::SetCursorPosX(right);
-    if (ImGui::Button(main, ImVec2(main_width, 0))) pressed = 1;
+    ImGui::SetCursorScreenPos(page);
+    const bool to_name = step_ == kName && focus_name_;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(U(10.0f), U(10.0f)));
+    if (ImGui::BeginChild("##step", ImVec2(page_end.x - page.x, page_end.y - page.y - foot),
+                          ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground)) {
+      switch (step_) {
+        case kWelcome: DrawWelcome(); break;
+        case kLanguage: DrawLanguage(); break;
+        case kName: DrawName(); break;
+        case kQuality: DrawQuality(); break;
+        case kController: DrawController(); break;
+        case kDone: DrawDone(); break;
+      }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    GoldRule(ImGui::GetWindowDrawList(), ImVec2(page.x + padding.x, page_end.y - foot), page_end.x - page.x - padding.x * 2.0f, 0.5f);
+    // (the button that had the focus, drawn after the name's box asked for it, would take it back)
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, to_name);
+    Buttons(ImVec2(page.x + padding.x, page_end.y - padding.y * 0.8f - row), page_end.x - page.x - padding.x * 2.0f, row);
+    ImGui::PopItemFlag();
+  }
+
+  // Back at the left, on at the right: the one the controller's A and Enter get first.
+  void Buttons(const ImVec2& at, float width, float h) {
+    const bool restart = step_ == kDone && language_ != started_language_;
+    const char* main = step_ == kWelcome ? T("Empezar") : step_ == kDone ? T("Jugar") : T("Siguiente");
+    const float main_w = std::round(std::max(U(210.0f), ButtonWidth(main, h, ButtonKind::kPrimary)));
+    if (step_ > kWelcome) {
+      ImGui::SetCursorScreenPos(at);
+      const char* back = T("Atrás");
+      if (Button("##back", back, ImVec2(ButtonWidth(back, h), h))) Go(Step(step_ - 1));
+    }
+    if (restart) {
+      const char* label = T("Reiniciar ahora");
+      const float w = ButtonWidth(label, h);
+      ImGui::SetCursorScreenPos(ImVec2(at.x + width - main_w - U(12.0f) - w, at.y));
+      if (Button("##restart", label, ImVec2(w, h))) {
+        Finish(true);
+        updater::Restart();
+      }
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x + width - main_w, at.y));
+    bool on = Button("##main", main, ImVec2(main_w, h), ButtonKind::kPrimary);
     if (focus_main_) {
       ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+      ImGui::SetNavCursorVisible(PadInUse());
       focus_main_ = false;
+    }
+    // with nothing lit by the keys or the controller, Enter and A are this button's (START in the controller's step)
+    if (!GImGui->NavCursorVisible && !ImGui::GetIO().WantTextInput) {
+      on |= ImGui::IsKeyPressed(ImGuiKey_Enter, false) || (step_ != kController && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false));
+    }
+    if (step_ == kController) on |= ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
+    if (on || enter_) Next();
+    enter_ = false;
+  }
+
+  void Next() {
+    if (step_ == kName && !TakeName()) return;
+    if (step_ == kDone) Finish(true);
+    else Go(Step(step_ + 1));
+  }
+
+  // --- the steps -----------------------------------------------------------------------------------------------------------
+
+  void Say(const char* text, ImU32 color = color::kMuted, float size = 18.0f, Face face = Face::kRegular) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float w = std::min(ImGui::GetContentRegionAvail().x, U(860.0f));
+    ImGui::Dummy(ImVec2(w, Paragraph(ImGui::GetWindowDrawList(), face, U(size), at, w, color, text)));
+  }
+  void Space(float units) { ImGui::Dummy(ImVec2(0, U(units))); }
+
+  // mk9-lauta (2026-11-11): the release's welcome, what comes, and Lauta's networks.
+  void DrawWelcome() {
+    const float w = ImGui::GetContentRegionAvail().x;
+    if (NarrowScreen(ImGui::GetIO().DisplaySize)) brand::Logo(std::min(w * 0.42f, U(300.0f)));
+    Say(T("Disfrutá la experiencia de MK9 con online. Hecho por y para la comunidad."), color::kText, 21.0f);
+    Say(T("ATT: Lauta"), color::kGold, 18.0f, Face::kStrong);
+    Space(4.0f);
+#if defined(__ANDROID__)
+    Say(T("Son cuatro pasos: el idioma, tu nombre para el online, la calidad de los gráficos y una prueba del mando. Todo "
+          "se cambia después: el botón de arriba a la izquierda abre el menú, y ONLINE en el menú del juego, el online."));
+#else
+    Say(T("Son cuatro pasos: el idioma, tu nombre para el online, la calidad de los gráficos y una prueba del mando. Todo "
+          "se cambia después: F1 abre el online y F2 las opciones (con el mando, BACK + Y y BACK + START)."));
+#endif
+    Space(10.0f);
+    Heading(T("Sumate a la comunidad"), w);
+    brand::SocialButtons(w, 3, std::round(U(42.0f)));
+  }
+
+  // Choices as buttons in rows, the one in use lit. The one pressed (-1: none); *lit: the one under the cursor.
+  int Choices(const std::vector<std::string>& labels, int current, int columns, float h, int* lit = nullptr) {
+    const float w = ImGui::GetContentRegionAvail().x, gap = U(10.0f), each = std::floor((w - gap * float(columns - 1)) / float(columns));
+    int pressed = -1;
+    for (int i = 0; i < int(labels.size()); ++i) {
+      if (i % columns) ImGui::SameLine(0, gap);
+      ImGui::PushID(i);
+      if (Button("##choice", labels[size_t(i)].c_str(), ImVec2(each, h), i == current ? ButtonKind::kPrimary : ButtonKind::kNormal)) pressed = i;
+      if (i == current) {
+        const ImVec2 a = ImGui::GetItemRectMin();
+        const float mark = h * 0.44f;
+        ui::Draw(ImGui::GetWindowDrawList(), Art::kCheck, ImVec2(a.x + U(12.0f), a.y + (h - mark) * 0.5f), ImVec2(a.x + U(12.0f) + mark, a.y + (h + mark) * 0.5f));
+      }
+      if (lit && ItemLit()) *lit = i;
+      ImGui::PopID();
     }
     return pressed;
   }
 
-  // mk9-lauta (2026-11-11): the release's logo at the top, its welcome, the four steps, and Lauta's networks.
-  void DrawWelcome() {
-    const float scale = options_ui::UiScale();
-    const float width = ImGui::GetContentRegionAvail().x;
-    brand::Logo(std::min(width * 0.70f, 470.0f * scale));
-    ImGui::Dummy(ImVec2(0, 2.0f * scale));
-    Centered(T("¡Bienvenido a MK9 By Lauta!"), kGold, renut::gpu::overlay::TitleFont(), 36.0f);
-    Centered(T("Disfrutá la experiencia de MK9 con online. Hecho por y para la comunidad."), kText);
-    Centered(T("ATT: Lauta"), kGold, renut::gpu::overlay::StrongFont(), 0.0f);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-#if defined(__ANDROID__)
-    Paragraph(T("Cuatro pasos antes de empezar a jugar: el idioma, tu nombre para el online, la calidad de los "
-                "gráficos y una prueba del mando. Todo se puede cambiar después: el botón de arriba a la izquierda "
-                "abre las opciones y ONLINE (F1) en el menú del juego, el online. Deslizá el dedo para ver más."),
-              &kGrey);
-#else
-    Paragraph(T("Cuatro pasos antes de empezar a jugar: el idioma, tu nombre para el online, la calidad de los "
-                "gráficos y una prueba del mando. Todo se puede cambiar después: F2 abre las opciones y F1 el online "
-                "(con el mando, BACK + START y BACK + Y)."),
-              &kGrey);
-#endif
-    ImGui::Spacing();
-    ImGui::PushFont(renut::gpu::overlay::StrongFont(), 15.0f);
-    ImGui::TextColored(kGrey, "%s", T("SUMATE A LA COMUNIDAD"));
-    ImGui::PopFont();
-    brand::SocialButtons(width, 3, std::round(40.0f * scale));
-    bool skip = false;
-    const int pressed = Buttons(T("Empezar"), nullptr, T("Saltar"), &skip);
-    if (skip) Finish(false);
-    else if (pressed > 0) Go(kLanguage);
-  }
-
   void DrawLanguage() {
-    Title(T("Idioma"), 1);
-    Paragraph(T("El idioma de los textos del juego (en español el Modo Historia está doblado). Las pantallas del "
-                "online van en español, inglés o portugués."));
-    ImGui::Spacing();
+    Say(T("El idioma de los textos del juego (en español el Modo Historia está doblado). Las pantallas del online van en "
+          "español, inglés o portugués."));
+    Space(8.0f);
+    std::vector<std::string> names;
+    int current = -1;
     for (const Language& l : kLanguages) {
-      if (ImGui::Selectable(l.name, language_ == l.code, 0, ImVec2(260 * options_ui::UiScale(), 0)) &&
-          language_ != l.code) {
-        language_ = l.code;
-        options_ui::SaveToConfig({{"user_language", language_}});
-        rex::cvar::SetFlagByName("user_language", language_);  // the game reads it at its start: the next one
-        i18n::SetLanguage(l.online);
-        REXLOG_INFO("[first run] the game's language: {}", l.name);
-      }
+      if (language_ == l.code) current = int(names.size());
+      names.push_back(l.name);
+    }
+    if (const int chosen = Choices(names, current, 3, std::round(U(64.0f))); chosen >= 0 && chosen != current) {
+      const Language& l = kLanguages[chosen];
+      language_ = l.code;
+      options_ui::SaveToConfig({{"user_language", language_}});
+      rex::cvar::SetFlagByName("user_language", language_);  // the game reads it at its start: the next one
+      i18n::SetLanguage(l.online);
+      REXLOG_INFO("[first run] the game's language: {}", l.name);
     }
     if (language_ != started_language_) {
-      ImGui::Spacing();
-      Paragraph(T("El juego cambia de idioma al volver a abrirlo: al final podés reiniciarlo."), &kGold);
+      Space(4.0f);
+      Say(T("El juego cambia de idioma al volver a abrirlo: al final podés reiniciarlo."), color::kGold);
     }
-    const int pressed = Buttons(T("Siguiente"), T("Atrás"));
-    if (pressed > 0) Go(kName);
-    if (pressed < 0) Go(kWelcome);
+  }
+
+  // The name in the box: taken (empty: chosen later). False with too short a one.
+  bool TakeName() {
+    const std::string name = Trim(name_buf_);
+    if (!name.empty() && name.size() < 2) {
+      note_ = T("El nombre tiene que tener por lo menos 2 letras.");
+      return false;
+    }
+    if (!name.empty()) {
+      online_ui::UseName(name);
+      REXLOG_INFO("[first run] the online name chosen");
+    }
+    return true;
   }
 
   void DrawName() {
-    Title(T("Tu nombre online"), 2);
-    Paragraph(T("Es el que ven los demás en las salas y en el chat (de 2 a 20 letras). Si lo dejás vacío, lo elegís "
-                "después en F1."));
-    ImGui::Spacing();
-    ImGui::SetNextItemWidth(320 * options_ui::UiScale());
+    Say(T("Es el que ven los demás en las salas y en el chat (de 2 a 20 letras). Si lo dejás vacío, lo elegís después en "
+          "tu perfil."));
+    Space(8.0f);
     if (focus_name_) {
       ImGui::SetKeyboardFocusHere();
       focus_name_ = false;
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);  // a box to see on the dark window
-    const bool enter = ImGui::InputText("##first_run_name", name_buf_, sizeof(name_buf_),
-                                        ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::PopStyleVar();
-    if (!note_.empty()) Paragraph(note_.c_str(), &kGold);
-    const int pressed = Buttons(T("Siguiente"), T("Atrás"));
-    if (pressed < 0) Go(kLanguage);
-    if (pressed > 0 || enter) {
-      const std::string name = Trim(name_buf_);
-      if (!name.empty() && name.size() < 2) {
-        note_ = T("El nombre tiene que tener por lo menos 2 letras.");
-      } else {
-        if (!name.empty()) {
-          online_ui::UseName(name);
-          REXLOG_INFO("[first run] the online name chosen");
-        }
-        Go(kQuality);
-      }
-    }
+    if (Field("##first_run_name", T("Tu nombre"), name_buf_, sizeof(name_buf_), U(380.0f), ImGuiInputTextFlags_EnterReturnsTrue)) enter_ = true;
+    if (!note_.empty()) Say(note_.c_str(), color::kWarn);
+    // how a fight shows it, on a piece of a stage
+    Space(10.0f);
+    Say(T("Así te ven en la pelea:"));
+    const float w = ImGui::GetContentRegionAvail().x, h = std::round(U(120.0f)), plate = std::round(U(48.0f));
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    list->AddRectFilledMultiColor(a, b, IM_COL32(74, 58, 52, 255), IM_COL32(44, 44, 58, 255), IM_COL32(24, 26, 36, 255), IM_COL32(48, 34, 32, 255));
+    list->PushClipRect(a, b, true);
+    DrawStage(list, "pit", ImVec2(b.x - w * 0.52f, a.y - w * 0.18f), ImVec2(b.x + w * 0.02f, a.y + w * 0.36f), IM_COL32(255, 255, 255, 200));
+    list->PopClipRect();
+    list->AddRect(a, b, IM_COL32(126, 86, 44, 150));
+    const std::string name = Trim(name_buf_);
+    online_hud::DrawPlate(list, name.empty() ? std::string(T("Tu nombre")) : name, flags::Mine(), "", "", a.x + U(24.0f), a.y + (h - plate) * 0.5f, plate, false);
+    ImGui::Dummy(ImVec2(w, h));
   }
 
   void DrawQuality() {
-    Title(T("Calidad de los gráficos"), 3);
+    char line[320];
 #if defined(__ANDROID__)
-    ImGui::TextWrapped(T("Tu celular: %s."), pc_.c_str());
+    std::snprintf(line, sizeof(line), T("Tu celular: %s."), pc_.c_str());
 #else
-    ImGui::TextWrapped(T("Tu PC: %s."), pc_.c_str());
+    std::snprintf(line, sizeof(line), T("Tu PC: %s."), pc_.c_str());
 #endif
+    Say(line, color::kText);
     if (!detected_.empty()) {
-      ImGui::TextWrapped(T("Para ella elegimos «%s». Si el juego no va fluido, probá una más baja."),
-                         T(detected_.c_str()));
+      std::snprintf(line, sizeof(line), T("Elegimos «%s». Si el juego no va fluido, probá una más baja."), T(detected_.c_str()));
+      Say(line);
     }
-    ImGui::Spacing();
-    std::string help = preset_;  // the one under the mouse or the controller's focus, else the chosen one
+    Space(8.0f);
+    std::vector<std::string> names;
+    int current = -1, lit = -1;
     for (const char* name : kPresets) {
-      const bool chosen = preset_ == name;
-      if (ImGui::Selectable(T(name), chosen, 0, ImVec2(260 * options_ui::UiScale(), 0)) && !chosen) Choose(name);
-      if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) help = name;
+      if (preset_ == name) current = int(names.size());
+      names.push_back(T(name));
     }
-    ImGui::Spacing();
-    if (!help.empty()) Paragraph(PresetHelp(help), &kGrey);
-    const int pressed = Buttons(T("Siguiente"), T("Atrás"));
-    if (pressed > 0) Go(kController);
-    if (pressed < 0) Go(kName);
+    const int columns = ImGui::GetContentRegionAvail().x < U(620.0f) ? 3 : 5;
+    if (const int chosen = Choices(names, current, columns, std::round(U(64.0f)), &lit); chosen >= 0 && chosen != current) Choose(kPresets[chosen]);
+    Space(4.0f);
+    // the one under the mouse or the controller's focus, else the chosen one
+    if (const int about = lit >= 0 ? lit : current; about >= 0) Say(PresetHelp(kPresets[about]));
   }
 
   void Choose(const char* name) {
@@ -371,124 +454,130 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
   }
 
   void DrawController() {
-    Title(T("El mando"), 4);
-    bool any = false;
+    std::string found;
     for (const controls::Device& d : controls::Devices()) {
       if (d.keyboard) continue;
-      any = true;
-      if (d.player > 0) ImGui::BulletText(T("Jugador %d: %s"), d.player, d.name.c_str());
-      else ImGui::BulletText("%s", d.name.c_str());
-    }
-    if (!any) {
-      Paragraph(T("Ningún mando conectado. Los de Xbox, PlayStation y Switch Pro andan apenas se conectan. Sin mando "
-                  "jugás con el teclado: F2 > Controles muestra y cambia las teclas."),
-                &kGrey);
-    }
-    if (any || REXCVAR_GET(mk9_first_run_test_cycle_s) > 0) {  // the test: the buttons' chips without a controller
-      ImGui::Spacing();
-      Paragraph(T("Apretá los botones: se encienden los que el juego recibe."));
-      ImGui::Spacing();
-      DrawPadTest();
-      ImGui::Spacing();
-      Paragraph(T("Qué golpe hace cada botón se cambia en el menú del juego: OPCIONES > MANDO."), &kGrey);
-    }
-    const bool start = ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
-    if (any) Paragraph(T("START sigue."), &kGrey);
-    const int pressed = Buttons(T("Siguiente"), T("Atrás"));
-    if (pressed > 0 || start) Go(kDone);
-    if (pressed < 0) Go(kQuality);
-  }
-
-  // The controller's buttons as chips, lit while held (the overlay's ImGui gets the pads as its gamepad keys).
-  void DrawPadTest() {
-    struct Chip {
-      ImGuiKey key;
-      const char* label;
-    };
-    const Chip rows[3][6] = {  // each frame: the labels in the language chosen a step before
-        {{ImGuiKey_GamepadFaceDown, "A"}, {ImGuiKey_GamepadFaceRight, "B"}, {ImGuiKey_GamepadFaceLeft, "X"},
-         {ImGuiKey_GamepadFaceUp, "Y"}, {ImGuiKey_GamepadBack, "BACK"}, {ImGuiKey_GamepadStart, "START"}},
-        {{ImGuiKey_GamepadL1, "LB"}, {ImGuiKey_GamepadR1, "RB"}, {ImGuiKey_GamepadL2, "LT"},
-         {ImGuiKey_GamepadR2, "RT"}, {ImGuiKey_GamepadL3, "L3"}, {ImGuiKey_GamepadR3, "R3"}},
-        {{ImGuiKey_GamepadDpadUp, T("Arriba")}, {ImGuiKey_GamepadDpadDown, T("Abajo")},
-         {ImGuiKey_GamepadDpadLeft, T("Izquierda")}, {ImGuiKey_GamepadDpadRight, T("Derecha")},
-         {ImGuiKey_GamepadLStickUp, T("Stick")}, {ImGuiKey_None, nullptr}},
-    };
-    const float width = 92 * options_ui::UiScale();
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    for (const auto& row : rows) {
-      for (int i = 0; i < 6 && row[i].label; ++i) {
-        if (i) ImGui::SameLine();
-        bool down = ImGui::IsKeyDown(row[i].key);
-        if (row[i].key == ImGuiKey_GamepadLStickUp) {
-          for (ImGuiKey k : {ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown, ImGuiKey_GamepadLStickLeft,
-                             ImGuiKey_GamepadLStickRight}) {
-            down |= ImGui::IsKeyDown(k);
-          }
-        }
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const ImVec2 size(width, ImGui::GetFrameHeight());
-        list->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y),
-                            down ? IM_COL32(242, 184, 64, 255) : IM_COL32(60, 30, 26, 255), 5.0f);
-        const ImVec2 text = ImGui::CalcTextSize(row[i].label);
-        list->AddText(ImVec2(at.x + (size.x - text.x) * 0.5f, at.y + (size.y - text.y) * 0.5f),
-                      down ? IM_COL32(20, 12, 8, 255) : IM_COL32(220, 210, 205, 255), row[i].label);
-        ImGui::Dummy(size);
+      if (!found.empty()) found += "\n";
+      if (d.player > 0) {
+        char line[160];
+        std::snprintf(line, sizeof(line), T("Jugador %d: %s"), d.player, d.name.c_str());
+        found += line;
+      } else {
+        found += d.name;
       }
     }
+    if (found.empty()) {
+#if defined(__ANDROID__)
+      Say(T("Ningún mando conectado. Los de Xbox, PlayStation y Switch Pro andan apenas se conectan, por Bluetooth o USB. Sin "
+            "mando jugás con los botones de la pantalla: en Opciones > Controles se mueven y se agrandan."));
+#else
+      Say(T("Ningún mando conectado. Los de Xbox, PlayStation y Switch Pro andan apenas se conectan. Sin mando jugás con el "
+            "teclado: Opciones > Controles muestra y cambia las teclas."));
+#endif
+    } else {
+      Say(found.c_str(), color::kGood, 18.0f, Face::kStrong);
+    }
+    if (found.empty() && REXCVAR_GET(mk9_first_run_test_cycle_s) <= 0) return;
+    Say(T("Apretá los botones: se encienden los que el juego recibe. START sigue."));
+    Space(8.0f);
+    DrawPadTest();
+    Space(8.0f);
+    Say(T("Qué golpe hace cada botón se cambia en el menú del juego: OPCIONES > MANDO."), color::kFaint, 16.0f);
+  }
+
+  // The controller's buttons as the game draws them, lit while held (the overlay's ImGui gets the pads as its gamepad
+  // keys).
+  void DrawPadTest() {
+    struct Pad {
+      ImGuiKey key;
+      Art art;
+      const char* label;  // where the art has none
+    };
+    static constexpr Pad rows[2][8] = {
+        {{ImGuiKey_GamepadFaceDown, Art::kPadA, "A"}, {ImGuiKey_GamepadFaceRight, Art::kPadB, "B"},
+         {ImGuiKey_GamepadFaceLeft, Art::kPadX, "X"}, {ImGuiKey_GamepadFaceUp, Art::kPadY, "Y"},
+         {ImGuiKey_GamepadL1, Art::kPadLB, "LB"}, {ImGuiKey_GamepadR1, Art::kPadRB, "RB"},
+         {ImGuiKey_GamepadL2, Art::kPadLT, "LT"}, {ImGuiKey_GamepadR2, Art::kPadRT, "RT"}},
+        {{ImGuiKey_GamepadDpadLeft, Art::kPadLeft, "<"}, {ImGuiKey_GamepadDpadRight, Art::kPadRight, ">"},
+         {ImGuiKey_GamepadDpadUp, Art::kPadUp, "^"}, {ImGuiKey_GamepadDpadDown, Art::kPadDown, "v"},
+         {ImGuiKey_GamepadLStickUp, Art::kPadLS, "L"}, {ImGuiKey_GamepadBack, Art::kPadBack, "BACK"},
+         {ImGuiKey_GamepadStart, Art::kPadStart, "START"}, {ImGuiKey_GamepadL3, Art::kCount, "L3"}},
+    };
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const float w = ImGui::GetContentRegionAvail().x, cell = std::floor(std::min(w / 8.0f, U(104.0f))), h = std::round(U(66.0f)), size = std::round(U(44.0f));
+    for (const auto& row : rows) {
+      const ImVec2 at = ImGui::GetCursorScreenPos();
+      for (int i = 0; i < 8; ++i) {
+        const Pad& pad = row[i];
+        bool down = ImGui::IsKeyDown(pad.key);
+        if (pad.key == ImGuiKey_GamepadLStickUp) {
+          for (ImGuiKey k : {ImGuiKey_GamepadLStickDown, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight}) down |= ImGui::IsKeyDown(k);
+        }
+        const ImVec2 a(at.x + float(i) * cell, at.y), b(a.x + cell - U(6.0f), a.y + h - U(6.0f)), c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+        list->AddRectFilled(a, b, down ? IM_COL32(150, 52, 16, 230) : IM_COL32(26, 13, 11, 220));
+        list->AddRect(a, b, down ? color::kGold : IM_COL32(104, 72, 38, 150), 0, 0, std::max(1.0f, std::round(Units())));
+        const float alpha = down ? 1.0f : 0.42f, art = pad.art == Art::kCount ? 0.0f : PadButton(nullptr, c, size, pad.art);
+        if (art > 0.0f) {
+          PadButton(list, ImVec2(c.x - art * 0.5f, c.y - size * 0.5f), size, pad.art, alpha);
+        } else {
+          const float text = U(20.0f);
+          Text(list, Face::kStrong, text, ImVec2(c.x - TextWidth(Face::kStrong, text, pad.label) * 0.5f, c.y - text * 0.62f), Fade(color::kText, alpha), pad.label);
+        }
+      }
+      ImGui::Dummy(ImVec2(cell * 8.0f, h));
+    }
+  }
+
+  // What each key does: the keyboard's and the controller's.
+  void KeyRow(std::initializer_list<const char*> keys, std::initializer_list<Art> pads, const char* what) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const float w = ImGui::GetContentRegionAvail().x, h = std::round(U(44.0f)), size = std::round(U(29.0f)), middle = U(330.0f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    if (key_row_++ % 2 == 0) list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(255, 214, 170, 9));
+    const float y = at.y + (h - size) * 0.5f, small = U(15.0f);
+    float x = at.x + U(12.0f);
+    int n = 0;
+    for (const char* key : keys) {
+      if (n++) x += U(5.0f);
+      x += KeyCap(list, ImVec2(x, y), size, key);
+    }
+    if (pads.size() && Get(*pads.begin(), size)) {
+      if (keys.size()) x += U(9.0f) + Text(list, Face::kRegular, small, ImVec2(x + U(9.0f), at.y + (h - small * 1.24f) * 0.5f), color::kFaint, "/") + U(9.0f);
+      n = 0;
+      for (const Art pad : pads) {
+        if (n++) x += U(3.0f);
+        x += PadButton(list, ImVec2(x, y), size, pad);
+      }
+    }
+    const float text = U(17.5f);
+    const float from = std::max(at.x + middle, x + U(18.0f));
+    Text(list, Face::kRegular, text, ImVec2(from, at.y + (h - text * 1.24f) * 0.5f), color::kText, what, at.x + w - from - U(8.0f));
+    ImGui::Dummy(ImVec2(w, h));
   }
 
   void DrawDone() {
-    Title(T("¡Listo!"), 0);
-    Paragraph(T("Para tener a mano:"));
-    ImGui::Spacing();
-    if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg |
-                                           ImGuiTableFlags_PadOuterX)) {
+    Say(T("Para tener a mano:"));
+    key_row_ = 0;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
 #if defined(__ANDROID__)
-      // mk9-lauta (2026-12-15): a phone: the touch controls' menu button and the game's ONLINE item
-      const std::pair<const char*, const char*> rows[] = {
-          {T("Botón de arriba a la izquierda"), T("Las opciones: gráficos, controles táctiles, pantalla e idioma")},
-          {T("ONLINE (F1) en el menú"), T("El online: salas, chat global, tu perfil y los replays")},
-          {T("Botón de arriba a la derecha"), T("La pausa")},
-          {T("Deslizar el dedo"), T("Ver más en una ventana")},
-          {T("BACK + Y (mando)"), T("El online")},
-          {T("BACK + START (mando)"), T("Las opciones")},
-      };
+    // mk9-lauta (2026-12-15): a phone: the touch controls' menu button and the game's ONLINE item
+    KeyRow({T("Arriba a la izquierda")}, {Art::kPadBack, Art::kPadStart}, T("El menú: las opciones, el online, el chat y tu perfil"));
+    KeyRow({"ONLINE"}, {Art::kPadBack, Art::kPadY}, T("El online, desde el menú del juego"));
+    KeyRow({T("Arriba a la derecha")}, {Art::kPadStart}, T("La pausa"));
+    KeyRow({T("Deslizar el dedo")}, {}, T("Ver más en una ventana"));
 #else
-      const std::pair<const char*, const char*> rows[] = {
-          {"F1", T("El online: salas, chat global, tu perfil y los replays")},
-          {"F2", T("Las opciones: gráficos, controles, pantalla e idioma")},
-          {"F11  /  Alt + Enter", T("Pantalla completa o ventana")},
-          {T("BACK + Y (mando)"), T("El online")},
-          {T("BACK + START (mando)"), T("Las opciones")},
-          {"LB  /  RB", T("Cambiar de pestaña")},
-          {"B", T("Volver o cerrar")},
-      };
+    KeyRow({"F1"}, {Art::kPadBack, Art::kPadY}, T("El online: las salas, el chat, tu perfil y los replays"));
+    KeyRow({"F2"}, {Art::kPadBack, Art::kPadStart}, T("Las opciones: gráficos, controles, interfaz e idioma"));
+    if (const std::string key = online_ui::ChatKeyName(); !key.empty()) {
+      KeyRow({key.c_str()}, {Art::kPadBack, Art::kPadUp}, T("En una pelea online: escribirle a la sala sin abrir el menú"));
+    }
+    KeyRow({"F11"}, {}, T("Pantalla completa o ventana"));
+    KeyRow({}, {Art::kPadLB, Art::kPadRB}, T("En el menú: cambiar de página"));
 #endif
-      for (const auto& [key, what] : rows) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::PushFont(renut::gpu::overlay::StrongFont(), 0.0f);
-        ImGui::TextColored(kGold, "%s", key);
-        ImGui::PopFont();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(what);
-      }
-      ImGui::EndTable();
-    }
-    const bool restart = language_ != started_language_;
-    if (restart) {
-      ImGui::Spacing();
-      Paragraph(T("El idioma nuevo se ve al volver a abrir el juego."), &kGold);
-    }
-    bool restart_now = false;
-    const int pressed = restart ? Buttons(T("Jugar"), T("Atrás"), T("Reiniciar ahora"), &restart_now)
-                                : Buttons(T("Jugar"), T("Atrás"));
-    if (pressed < 0) Go(kController);
-    if (pressed > 0) Finish(true);
-    if (restart_now) {
-      Finish(true);
-      updater::Restart();
+    ImGui::PopStyleVar();
+    if (language_ != started_language_) {
+      Space(8.0f);
+      Say(T("El idioma nuevo se ve al volver a abrir el juego."), color::kGold);
     }
   }
 
@@ -500,9 +589,12 @@ class FirstRunWindow : public renut::gpu::overlay::Dialog {
     REXLOG_INFO("[first run] {}", done ? "done" : "skipped");
   }
 
+  static constexpr const char* kStepNames[4] = {"Idioma", "Tu nombre", "Calidad", "Mando"};
+
   const std::chrono::steady_clock::time_point since_ = std::chrono::steady_clock::now();
-  bool started_ = false, focus_window_ = true, focus_main_ = true, focus_name_ = true;
-  Step step_ = kWelcome;
+  bool started_ = false, focus_window_ = true, focus_main_ = true, focus_name_ = true, enter_ = false;
+  Step step_ = kWelcome, drawn_ = kWelcome;
+  int key_row_ = 0;
   std::string language_, started_language_, preset_, detected_, pc_, note_;
   char name_buf_[24] = {};
 };

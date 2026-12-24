@@ -2,6 +2,7 @@
 # Watch button (mk9_online_test=watch): the game starts again as the room's spectator.
 param([int]$Seconds = 90, [int]$Delay = 12)
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+. (Join-Path $PSScriptRoot '..\test_env.ps1')
 $exe = Join-Path $root 'out\pc\mk9.exe'
 Remove-Item (Join-Path $root 'out\pc\logs\uiwatch.log') -ErrorAction SilentlyContinue
 $pair = Start-Process -FilePath powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @(

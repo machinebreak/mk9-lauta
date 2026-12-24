@@ -15,6 +15,8 @@
 #include <rex/input/read_hook.h>  // sa2-nx (2026-10-20): late input on SA2's reads
 #include <vector>
 
+#include "mk9_background.h"
+#include "mk9_frame_hint.h"
 #include "renut_engine/perf/frame_stats.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/log.h"
@@ -270,6 +272,10 @@ void Execute(Item &item) {
   }
 }
 
+// mk9-lauta (2026-12-23): how long this thread waits for work before it looks by itself: far longer while the game is
+// stopped out of a phone's screen (mk9_background.h).
+std::chrono::milliseconds IdleWait() { return std::chrono::milliseconds(mk9::background::Holding() ? 100 : 2); }
+
 void Run() {
   {
     // banjo-nx: the thread may be a plain pthread on the Switch (Start), so it records its own id.
@@ -290,7 +296,7 @@ void Run() {
         // mk9-nx (mk9_record_after_swap): work behind the gate waits for the frame's Swap, a waiter, or kGateWatchdog.
         const Clock::time_point since = Clock::now();
         while (RunnableLocked() == 0 && !g_stopping) {
-          g_work_cv.wait_for(lock, std::chrono::milliseconds(2));
+          g_work_cv.wait_for(lock, IdleWait());
           // mk9-lauta (2026-11-10): a drain whose guest render thread stopped queueing work: it waits on work behind
           // the gate (mk9_drain_gate watch)
           if (g_gate_held_open && RunnableLocked() == 0 && !g_queue.empty() && Clock::now() - g_last_push > kDrainStall) {
@@ -313,7 +319,7 @@ void Run() {
       } else if (WakeBatch() > 1) {
         // sa2-nx (sa2_renut_wake_batch): draws queued without a wake are taken within 2 ms at the latest.
         while (g_queue.empty() && !g_stopping)
-          g_work_cv.wait_for(lock, std::chrono::milliseconds(2));
+          g_work_cv.wait_for(lock, IdleWait());
       } else {
         g_work_cv.wait(lock, [] { return !g_queue.empty() || g_stopping; });
       }
@@ -587,6 +593,7 @@ uint64_t QueueFrame(std::function<void()> work) {
         std::chrono::duration<double, std::milli>(g_busy + so_far - g_waited).count();
     g_busy = -so_far;
     g_waited = {};
+    mk9::frame_hint::ThisThread(mk9::frame_hint::Stage::kRender);  // mk9-lauta (2026-12-23)
     frame_stats::OnRenderThreadFrame(busy_ms);
     bool wake;
     {

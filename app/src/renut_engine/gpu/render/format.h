@@ -159,12 +159,16 @@ enum class TexelConversion : u8 {
   Depth24,       // Fmt24_8 / Fmt24_8_Float: depth in the high 24 bits, to R32_FLOAT
   CTX1,          // 4x4 blocks of two-component (normal map) data, decoded to R8G8
   // mk9-lauta (2026-12-15): DXT1/3/5, DXT5A and DXN decoded on the CPU, for a GPU without BC textures (all Mali and
-  // PowerVR, some Adreno drivers: SetHostBlockCompression)
+  // PowerVR, some Adreno drivers: SetHostBlockTextures)
   BC1,           // to RGBA8
   BC2,           // to RGBA8
   BC3,           // to RGBA8
   BC4,           // to R8
   BC5,           // to R8G8
+  // mk9-lauta (2026-12-22): DXT1/3/5 blocks rewritten as ASTC ones (bc_to_astc.h), for the same GPUs
+  AstcBC1,
+  AstcBC2,
+  AstcBC3,
 };
 
 struct TextureFormatInfo {
@@ -181,13 +185,15 @@ struct TextureFormatInfo {
 };
 
 // 'is_signed' picks the SNORM host format where one exists (all components
-// signed in the fetch constant).
-TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed);
+// signed in the fetch constant). 'volume': a 3D texture (mk9-lauta 2026-12-22: never ASTC, which is for 2D ones alone
+// on most GPUs).
+TextureFormatInfo GetTextureFormatInfo(GpuTextureFormat format, bool is_signed, bool volume = false);
 
-// mk9-lauta (2026-12-15): whether the host samples BC1-BC5 textures (set once the device is made, before any texture):
-// without, GetTextureFormatInfo gives those formats decoded_blocks infos (TexelConversion::BC1..BC5).
-void SetHostBlockCompression(bool supported);
-bool HostBlockCompression();
+// mk9-lauta (2026-12-15): what becomes of BC1-BC5 textures on this device (set once it is made, before any texture):
+// sampled as they are; DXT1/3/5 as ASTC and the rest decoded (2026-12-22); or all of them decoded (decoded_blocks,
+// TexelConversion::BC1..BC5).
+enum class BlockTextures : u8 { Sampled, Astc, Decoded };
+void SetHostBlockTextures(BlockTextures textures);
 
 // Converts 'count' guest blocks (already byte-swapped per the fetch endian)
 // into host blocks.

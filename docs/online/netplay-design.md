@@ -877,9 +877,12 @@ rechaza con su motivo.
   lenta: los menús responden con retraso": los menús esperan los botones del otro, el juego no se trabó.
 - **Sin noticias del otro** (C5): `SessionInfo` lleva los segundos desde la última palabra del otro y los del corte
   (`mk9_net_timeout_s`, 20). A los 10 s un aviso en el medio de la pantalla dice cuántos quedan antes de que la sesión
-  termine (el log lo anota una vez). Probado matando al invitado: aviso a los 10 s, fin a los 20.
+  termine (el log lo anota una vez). Probado matando al invitado: aviso a los 10 s, fin a los 20. (2026-12-22: el log lo
+  decía, pero el aviso no llegaba a la pantalla porque el juego parado no presentaba nada: ver la interfaz en README.md.)
 - **El cartel en la pelea** (F4, `mk9_online_badge`: F2 > Online): completo, sólo la señal u oculto; los avisos
-  (conexión inestable, esperando al otro, desync) se ven siempre, y en los menús completo.
+  (conexión inestable, esperando al otro, desync) se ven siempre, y en los menús completo. (2026-12-22: vale para toda
+  la sesión, menús incluidos, y las escenas quedan limpias: las entradas de los peleadores, el FINISH HIM, la fatality y
+  la pose del ganador sólo muestran los avisos.)
 - Los tres se prueban con `tools/online/dev/silent_peer.ps1` (una sala del lobby local: el cartel es de las sesiones de
   sala, no de las de UDP directo).
 
@@ -1016,7 +1019,7 @@ la pelea) y en la selección cada uno mueve su cursor y elige su luchador. En la
 relevo (LB) lo pide el que está peleando. Con 3 JUGADORES, el que queda solo en su equipo elige dos luchadores, como en
 el tag de a dos. Sólo hacía falta que la sesión lleve dos mandos por máquina:
 
-- **`mk9_net_local_players` (1 o 2).** La sala lo marca ("Somos dos en esta PC"), y el juego de la sesión lo recibe
+- **`mk9_net_local_players` (1 o 2).** La sala lo marca ("Somos dos acá"), y el juego de la sesión lo recibe
   (`--mk9_net_local_players=2`). El HELLO lo dice (bit 4 de los ajustes) y cada máquina sabe cuántos hay en la otra.
 - **Los paquetes.** Una máquina con dos manda 30 bytes por cuadro en vez de 18: el pad de siempre y los 12 bytes del
   `X_INPUT_GAMEPAD` del segundo (`Pad::bytes2`); hasta 40 cuadros por paquete. La predicción y las comparaciones usan
@@ -1430,3 +1433,26 @@ ms y 1 % de pérdida, 36 mil cuadros iguales; 30 min a 50 ± 15 ms y 2 %, 8 pele
 75 ± 20 ms y 2 % con cortes de la red de 1,5, 3, 6 y 12 s (`mk9_net_blackouts`), 6 peleas, 83 mil cuadros iguales,
 cada corte una espera y la pelea sigue sola, sin volcados de cuelgue (la espera al otro no cuenta); ningún cierre ni
 cuelgue, y 11 mil eventos de FMOD validados contra FMOD (`mk9_test_event_live`) sin un solo error.
+
+### La 1.5.0: soltar el botón, las pulsaciones y las listas de las barras (2026-12-23)
+
+Protocolo 16, el de la 1.4.8: juegan entre sí.
+
+**Soltar el botón, cada uno lo suyo** (`mk9_release_check.h`). El juego prueba cada especial al apretar el botón y al
+soltarlo. Si un jugador lo apaga, las dos máquinas tienen que apagárselo a él: la opción viaja en su mando de cada cuadro
+(bit 0x0800 de los botones, que el juego no usa), así que un rollback la vuelve a leer igual. El HELLO dice con un bit (el
+4 de sus marcas) que ese juego la conoce: con la 1.4.8 del otro lado no se marca nada y queda la del juego original.
+
+**Las pulsaciones entre dos cuadros** (`change_queue.h`). Los drivers del teclado, del mando y del táctil guardan cada
+cambio en orden y cada cuadro del juego toma el suyo: antes se leía el estado del momento, y en un cuadro largo (una
+espera, un rollback hondo) se perdía lo que se había apretado y soltado en el medio. No cambia lo que viaja: el mando de
+cada cuadro, como siempre.
+
+**Las listas de las barras y los cuadros sin escena** (`hidden_draw.cpp`). Los cuadros que un rollback vuelve a jugar no
+dibujan la escena 3D. El pedido al hilo de render que dibuja la escena (`sub_8284E450`) es también el que dibuja y vacía
+las dos listas de lo que dejaron las barras, los retratos y los textos (`sub_826009F0`, 64 lugares cada una). Sin él se
+juntaban: el cuadro siguiente las dibujaba enteras (182 dibujos en vez de 26, lo transparente más oscuro: el parpadeo de
+la #34) y con muchos cuadros repetidos pasaban de 64 y rompían la memoria que sigue, que son los cierres que
+`mk9_cleanup_guard.cpp` frena desde la 1.4.8. Ahora esos cuadros mandan, en el lugar del pedido de la escena, uno que
+las vacía. Con SyncTest (`mk9_synctest=3100,8,6`) el brillo del retrato queda en 49,45-49,47 en los 24 cuadros que siguen
+a cada rollback (antes bajaba a 43,38), y las listas no pasan de 1 (`mk9_batch_watch`).

@@ -13,10 +13,10 @@ project(mk9 VERSION 1.0.4 LANGUAGES CXX)
 # The release version, shown in the homebrew menu (the NRO's NACP); the installer's manifest names the same.
 set(MK9_VERSION "${PROJECT_VERSION}")
 # mk9-lauta: the PC port's own version (the window's title, the release's zip); MK9_VERSION stays mk9-nx's
-set(MK9_LAUTA_VERSION "1.4.8")
+set(MK9_LAUTA_VERSION "1.5.1")
 # mk9-lauta (2026-12-15): the Android build of that version: 1 to 98 its betas (vX.Y.Z-android.N on GitHub), 99 its
 # release (vX.Y.Z). The APK's versionCode is the version's number times 100 plus it (app/android/app/build.gradle).
-set(MK9_ANDROID_BUILD "3")
+set(MK9_ANDROID_BUILD "4")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,6 +54,9 @@ set(MK9_SOURCES
     # Presented frames per second in the log (hook on the game's Direct3D swap, sub_82BF6D58).
     src/mk9_frame_counter.cpp
     src/mk9_frame_budget.cpp
+    src/mk9_frame_hint.cpp
+    # mk9-lauta (2026-12-23): the game out of a phone's screen (mk9_background.h)
+    src/mk9_background.cpp
     # The job system: a parent job waiting for its children keeps popping them (jobs.toml; the Krypt hang).
     src/mk9_jobs.cpp
     # mk9-lauta: Kratos from the community's Xbox 360 port, when the player installed it (kratos.toml).
@@ -92,20 +95,35 @@ set(MK9_SOURCES
     # player, the pads), the screen and the language, the online fights' input delay.
     src/options_ui.cpp
     src/first_run_ui.cpp
+    # mk9-lauta (2026-12-22): the one menu (F1 and F2) in the game's style, with its art read from the player's packages.
+    src/mk9_package.cpp
+    src/ui/mk_art.cpp
+    src/ui/mk_style.cpp
+    src/ui/hub.cpp
+    src/ui/notices.cpp
+    src/ui/start_screens.cpp
     # The release's logo and Lauta's networks: the welcome, F2, the main menu's corner (mk9_brand.h).
     src/mk9_brand.cpp
     # mk9-lauta (2026-12-15): the on-screen touch controls (Android; a PC with mk9_touch_controls = on)
     src/mk9_touch.cpp
     src/mk9_gpu_driver_android.cpp
+    # mk9-lauta (2026-12-22): how the game ended the last time, as Android tells it (mk9_last_exit.h)
+    src/mk9_last_exit.cpp
+    # mk9-lauta (2026-12-23, issue #33): the logs folder keeps the last starts' (mk9_logs_keep)
+    src/mk9_log_cleanup.cpp
     src/mk9_input_display.cpp
     # mk9-lauta (2026-11-17): frame data in Practice: each attack's startup and advantage (mk9_frame_data.h).
     src/mk9_frame_data.cpp
     src/mk9_practice_record.cpp
+    # mk9-lauta (2026-12-24): the offline modes' cheats (mk9_cheats.h)
+    src/mk9_cheats.cpp
     # mk9-lauta (2026-11-23): the character select's fighters in 3D (mk9_select_preview.h)
     src/mk9_select_preview.cpp
     # mk9-lauta (2026-11-21): the PS Vita version's extra costumes, made from the player's files (mk9_vita_costumes.h).
     src/mk9_vita_costumes.cpp
     src/mk9_controls.cpp
+    src/mk9_release_check.cpp
+    src/mk9_input_test.cpp
     # The main menu's Xbox LIVE entry and its message, in the game's languages, point to this version's online (F1).
     src/mk9_localization.cpp
     # The first start's installer: the player's .iso or folder of the game, checked and extracted (mk9_installer.h).
@@ -122,6 +140,7 @@ set(MK9_SOURCES
     src/mk9_native_bones.cpp
     # mk9-lauta (2026-12-09): the game's deferred deletions checked before they run (online crashes of 1.4.4).
     src/mk9_cleanup_guard.cpp
+    src/mk9_heap_check.cpp
     src/mk9_trace_7b08.cpp
     src/mk9_native_constants.cpp
     # The SA2-only parts of the renderer glue that are not ported (native Direct3D layer, census): off.
@@ -143,6 +162,7 @@ set(MK9_SOURCES
     src/online/room.cpp
     src/online/session.cpp
     src/online/online_ui.cpp
+    src/online/online_hud.cpp
     src/online/flags.cpp
     src/online/avatars.cpp
     src/online/profiles.cpp
@@ -165,6 +185,7 @@ set(MK9_SOURCES
     src/online/quiesce.cpp
     src/online/sound_memory.cpp
     src/online/write_trace.cpp
+    src/online/nan_trace.cpp
     src/online/seed.cpp
     # mk9-lauta (2026-11-13): what the game asks its operating system for, on Windows and on Linux
     src/mk9_platform.cpp
@@ -183,7 +204,7 @@ if(MK9_EXTRA_SOURCES)
 endif()
 
 if(WIN32)
-    add_executable(mk9 WIN32 ${MK9_SOURCES})
+    add_executable(mk9 WIN32 ${MK9_SOURCES} mk9.manifest)  # (the linker embeds it)
 elseif(ANDROID)
     # mk9-lauta (2026-12-15): Android. The game is libmain.so: the app's Java activity (app/android, SDL's
     # SDLActivity) loads it and starts it through SDL_main (docs/android/plan.md).
@@ -397,17 +418,21 @@ if(NOT REXGLUE_PLATFORM_SWITCH)  # the Switch writes its mk9.toml itself (Defaul
                 "$<TARGET_FILE_DIR:mk9>/gamecontrollerdb.txt"
         VERBATIM)
     # The PC build's defaults compiled in (app/mk9_pc_defaults.toml: the keyboard's fighting layout, the SDK's
-    # developer screens off), applied before mk9.toml (src/mk9_app.h BuiltInConfig); no player file is written (the
-    # template above is copied).
+    # developer screens off), applied before mk9.toml (src/mk9_app.h BuiltInConfig).
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_pc_defaults.toml" MK9_BUILTIN_CONFIG)
     if(ANDROID)
         # mk9-lauta (2026-12-15): Android's own defaults after the PC's (no mk9.toml template beside an APK)
+        set(MK9_PLAYER_CONFIG "")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_android_defaults.toml" MK9_ANDROID_DEFAULTS)
         string(APPEND MK9_BUILTIN_CONFIG "\n${MK9_ANDROID_DEFAULTS}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                      "${CMAKE_CURRENT_SOURCE_DIR}/mk9_android_defaults.toml")
+    else()
+        # mk9-lauta (2026-12-24): the template, written beside the executable when there is none (DefaultConfigFile): the
+        # packages do not bring one, so a new version unpacked over the old one leaves the player's options alone
+        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9.toml" MK9_PLAYER_CONFIG)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mk9.toml")
     endif()
-    set(MK9_PLAYER_CONFIG "")
     # the game files' sizes, checked at every start (src/mk9_file_check.cpp)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/mk9_game_files.txt" MK9_GAME_FILES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mk9_pc_defaults.toml"

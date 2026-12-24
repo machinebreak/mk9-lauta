@@ -124,6 +124,11 @@ void PlayMessageSound() {
 }  // namespace
 
 void Attention(bool sound) {
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-23): a phone's come as notifications, with their words (mk9_background.cpp)
+  (void)sound;
+  return;
+#endif
   if (!REXCVAR_GET(mk9_online_notify)) return;
   SDL_Window* window = GameWindow();
   if (!window) return;

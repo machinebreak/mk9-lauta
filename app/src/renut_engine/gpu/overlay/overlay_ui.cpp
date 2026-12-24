@@ -16,9 +16,7 @@
 #include <vector>
 
 #include "imgui.h"
-#if defined(__ANDROID__)
-#include "imgui_internal.h"  // mk9-lauta (2026-12-15): a finger's scroll (the hovered window, its scroll)
-#endif
+#include "imgui_internal.h"  // mk9-lauta: a finger's scroll (the hovered window), the text field's place
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/log.h"
@@ -158,7 +156,23 @@ struct Frame {
   std::vector<ImDrawVert> vertices;
   std::vector<ImDrawIdx> indices;
   std::vector<Command> commands;
+  uint64_t serial = 0;  // mk9-lauta (2026-12-22): the same while the builds draw the same (HasNews)
 };
+
+// Whether two builds draw the same picture.
+bool SamePicture(const Frame &a, const Frame &b) {
+  const auto same = [](const auto &x, const auto &y) {
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
+  };
+  return a.width == b.width && a.height == b.height &&
+         std::equal(a.commands.begin(), a.commands.end(), b.commands.begin(), b.commands.end(),
+                    [](const Command &x, const Command &y) {
+                      return x.texture == y.texture && x.index_offset == y.index_offset &&
+                             x.index_count == y.index_count && x.vertex_offset == y.vertex_offset &&
+                             x.clip.x == y.clip.x && x.clip.y == y.clip.y && x.clip.z == y.clip.z && x.clip.w == y.clip.w;
+                    }) &&
+         same(a.vertices, b.vertices) && same(a.indices, b.indices);
+}
 // What ImGui asked of its textures (font atlas pages) since the renderer last
 // looked: the whole texture again for a creation or an update.
 struct TextureRequest {
@@ -173,6 +187,7 @@ struct TextureRequest {
 // thread (building) and the presenting thread (drawing) take it.
 std::mutex g_frame_mutex;
 Frame g_frame;
+uint64_t g_drawn_serial = 0;  // the frame the last present drew
 std::vector<TextureRequest> g_texture_requests;
 ImTextureID g_next_texture = 1;
 std::chrono::steady_clock::time_point g_last_build;
@@ -228,6 +243,10 @@ void ApplyQueuedInput(ImGuiIO &io);
 // mk9-nx online (2026-11-08): a text field of the overlay has the keyboard (the online lobby's chat, a name): the
 // window's key presses and characters go to it only, not on to the game (its releases still go, so no key stays down).
 std::atomic<bool> g_wants_keyboard{false};
+// mk9-lauta (2026-12-22): where that field is (its text line, in the window's pixels), and one the player left by putting
+// the phone's keyboard away. UI thread.
+ImGuiPlatformImeData g_text_field;
+bool g_leave_text_field = false;
 
 // mk9-lauta: the controller for the overlay's navigation, and the window's close.
 std::atomic<PadReader> g_pad_reader{nullptr};
@@ -289,6 +308,10 @@ void BuildFrame(float width, float height) {
   ApplyPad(io);
 
   ImGui::NewFrame();
+  if (g_leave_text_field) {
+    ImGui::ClearActiveID();
+    g_leave_text_field = false;
+  }
 #if defined(__ANDROID__)
   // mk9-lauta (2026-12-15): a finger dragged over a window scrolls it, unless an item took it (a slider, a button held):
   // ImGui scrolls only with a wheel or the thin scrollbar, and the first start's steps and the options are taller than
@@ -320,6 +343,7 @@ void BuildFrame(float width, float height) {
   }
   ImGui::Render();
   g_wants_keyboard.store(io.WantTextInput, std::memory_order_relaxed);
+  g_text_field = GImGui->PlatformImeData;
   ImDrawData *data = ImGui::GetDrawData();
 
   std::lock_guard lock(g_frame_mutex);
@@ -347,6 +371,7 @@ void BuildFrame(float width, float height) {
       frame.commands.push_back(command);
     }
   }
+  frame.serial = SamePicture(frame, g_frame) ? g_frame.serial : g_frame.serial + 1;
   g_frame = std::move(frame);
 }
 
@@ -605,6 +630,7 @@ ImGuiKey KeyFromKeycode(SDL_Keycode key) {
   case SDLK_SPACE: return ImGuiKey_Space;
   case SDLK_RETURN:
   case SDLK_KP_ENTER: return ImGuiKey_Enter;
+  case SDLK_AC_BACK:  // mk9-lauta (2026-12-22): Android's back button closes the menu, as Esc
   case SDLK_ESCAPE: return ImGuiKey_Escape;
   default: return ImGuiKey_None;
   }
@@ -835,10 +861,21 @@ void BuildOnUIThread() {
   // the overlay's text field: SDL gives typed characters (text input events) only while its text input is on
   const bool typing = g_wants_keyboard.load(std::memory_order_relaxed);
   if (window && typing && !g_text_input_ours && !SDL_TextInputActive(window)) {
+    // (Android moves the game up when its keyboard would cover this: the line and, below it, the rest of the field)
+    const SDL_Rect area{int(g_text_field.InputPos.x), int(g_text_field.InputPos.y), 1,
+                        int(g_text_field.InputLineHeight * 1.75f)};
+    SDL_SetTextInputArea(window, &area, 0);
     g_text_input_ours = SDL_StartTextInput(window);
   } else if (window && !typing && g_text_input_ours) {
     SDL_StopTextInput(window);
     g_text_input_ours = false;
+#if defined(__ANDROID__)
+  } else if (window && g_text_input_ours && !SDL_TextInputActive(window)) {
+    // the back key put the keyboard away (SDL stopped the text input itself): the field goes with it, and a touch on it
+    // brings both back
+    g_text_input_ours = false;
+    g_leave_text_field = true;
+#endif
   }
   g_build_pending.store(false, std::memory_order_release);
 }
@@ -910,7 +947,7 @@ bool EnsurePipeline() {
     return g_pipeline != nullptr;
   plume::RenderDevice *device = Video::Device();
   g_vs = CreateHostShader(device, RENUT_HOST_SHADER(overlay_vs), "overlay_vs");
-  g_ps = CreateHostShader(device, RENUT_HOST_SHADER(overlay_ps), "overlay_ps");
+  g_ps = CreateHostShader(device, RENUT_HOST_SHADER(overlay_ps), "overlay_ps", true);
   if (g_vs && g_ps) {
     const plume::RenderInputElement elements[] = {
         plume::RenderInputElement("POSITION", 0, 0, plume::RenderFormat::R32G32_FLOAT, 0,
@@ -977,6 +1014,8 @@ float DpiScale() {
   return 1.0f;
 }
 
+bool Typing() { return g_wants_keyboard.load(std::memory_order_relaxed); }
+
 void SetPadReader(PadReader reader) { g_pad_reader.store(reader, std::memory_order_release); }
 
 void SetCloseFilter(CloseFilter filter) { g_close_filter.store(filter, std::memory_order_release); }
@@ -1035,6 +1074,9 @@ bool Start(UIThreadRunner run_on_ui_thread) {
     io.BackendPlatformName = "renut";
     io.BackendRendererName = "renut";
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
+    // mk9-lauta (2026-12-22): no list of windows to go through (Ctrl+Tab, the controller's X held): they are not that kind
+    GImGui->ConfigNavWindowingWithGamepad = false;
+    GImGui->ConfigNavWindowingKeyNext = GImGui->ConfigNavWindowingKeyPrev = 0;
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-17): the system's clipboard through SDL's (Dear ImGui's own on Linux is a buffer of its own:
     // "Copiar código" and Apóyame's Mercado Pago alias never left the overlay). The build runs on SDL's main thread.
@@ -1196,8 +1238,14 @@ void SetFingerHandler(FingerHandler handler) {
 #endif
 }
 
+bool HasNews() {
+  std::lock_guard lock(g_frame_mutex);
+  return g_frame.serial != g_drawn_serial || !g_texture_requests.empty();
+}
+
 void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) {
   std::lock_guard lock(g_frame_mutex);
+  g_drawn_serial = g_frame.serial;
   if (!g_texture_requests.empty())
     ApplyTextureRequests();
   const Frame &frame = g_frame;
@@ -1215,8 +1263,7 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
   cmd->setGraphicsPipelineLayout(State().utility_layout.get());
   cmd->setPipeline(g_pipeline.get());
-  cmd->setGraphicsDescriptorSet(State().texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(State().sampler_set.get(), 1);
+  Video::BindUtilityTablesLocked(cmd);
   const plume::RenderVertexBufferView vertex_view(vertices.ref, vertices.size);
   cmd->setVertexBuffers(0, &vertex_view, 1, &kVertexSlot);
   const plume::RenderIndexBufferView index_view(
@@ -1246,7 +1293,7 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
       continue;
     cmd->setScissors(plume::RenderRect(left, top, right, bottom));
     push.texture_index = it->second.slot;
-    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    Video::PushUtilityLocked(cmd, push);
     cmd->drawIndexedInstanced(command.index_count, 1, command.index_offset,
                               int32_t(command.vertex_offset), 0);
   }

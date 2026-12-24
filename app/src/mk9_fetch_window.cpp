@@ -22,6 +22,12 @@
 #else
 #include "imgui.h"
 #include "mk9_small_window.h"
+#if defined(__ANDROID__)
+#include <utility>
+
+#include "mk9_background.h"
+#include "ui/start_screens.h"
+#endif
 #endif
 
 namespace mk9::fetch_window {
@@ -157,6 +163,34 @@ bool Run(const Words& words, const std::function<bool(float& progress)>& downloa
   return !w.closed;
 #else
   bool closed = false;
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-23): with the game out of the screen the download goes on (mk9_background.h)
+  background::Work work(words.heading, [&, told = false]() mutable -> std::string {
+    float progress = 0;
+    if (downloading(progress)) return Amount(progress, words.bytes);
+    if (!std::exchange(told, true)) background::Tell(words.heading, i18n::T("Terminó: tocá para seguir."));
+    return {};
+  });
+  // mk9-lauta (2026-12-23): the whole screen, in the menus' style (ui/start_screens.h)
+  small_window::Run(
+      words.title.c_str(), 560, 230,
+      [&](const small_window::Look& look) {
+        ui::Downloading s;
+        if (!downloading(s.progress)) return false;
+        s.progress = std::clamp(s.progress, 0.0f, 1.0f);
+        s.heading = words.heading;
+        s.text = words.text;
+        s.amount = Amount(s.progress, words.bytes);
+        s.closing = i18n::T("Si cerrás el juego, la descarga sigue la próxima vez que lo abras.");
+        ui::DrawDownloading(s, {look.scale, ImVec4(look.cut_left, look.cut_top, look.cut_right, look.cut_bottom)});
+        return true;
+      },
+      [&closed] {
+        closed = true;
+        return true;
+      });
+  return !closed;
+#else
   small_window::Run(
       words.title.c_str(), 560, 230,
       [&](const small_window::Look& look) {
@@ -180,6 +214,7 @@ bool Run(const Words& words, const std::function<bool(float& progress)>& downloa
         return true;
       });
   return !closed;
+#endif
 #endif
 }
 

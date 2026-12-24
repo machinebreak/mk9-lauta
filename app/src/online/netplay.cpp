@@ -62,8 +62,8 @@
 // Packets (little-endian): u16 'M9', u8 version, u8 type, then
 //   HELLO    u8 player, u8 delay, u32 build, u32 seed (the host's: the generators start from it, seed.h),
 //            u8 rollback (the host's mk9_net_rollback), u8 rollback delay, u8 release length + the release (8 and
-//            up), u8 settings (10 and up: bit 0, the game thread's clock made of frames, virtual_time.h), u8 the
-//            session's machines (12 and up; the player byte is the sender's machine number)
+//            up), u8 settings (10 and up: bit 0, the game thread's clock made of frames, virtual_time.h; the others in
+//            SendHello), u8 the session's machines (12 and up; the player byte is the sender's machine number)
 //   INPUT    u32 epoch, u32 ack (the peer's last frame received in order, +1), u32 first, u8 count, count x 18 bytes
 //            (the guest's X_INPUT_GAMEPAD, big-endian, then the busy and the ready flags, then u32 a sound callback's
 //            announcement, sound_sync.h), u32 hash frame (~0: none),
@@ -93,6 +93,8 @@
 // second players).
 
 #include "mk9_kratos.h"
+#include "mk9_overlay_input.h"
+#include "mk9_release_check.h"
 #include "mk9_vita_costumes.h"
 #include "mk9_platform.h"
 #include "online/netplay.h"
@@ -378,6 +380,8 @@ struct Peer {
   int version = -1;                  // the protocol version of a HELLO that was not this one's (another release)
   int machines = -1;                 // the session's machines, as its HELLO said
   std::string release;               // its release, as its HELLO said it (8 and up)
+  // mk9-lauta (2026-12-23): its game reads each player's release check from their pad (mk9_release_check.h)
+  bool release_check = false;
   int64_t seed = -1;
   uint32_t barrier = 0;              // the newest epoch it has reached the barrier of
   int64_t last_frame = -1;           // ... and its last frame of the epoch before (its later pads: neutral)
@@ -1168,6 +1172,16 @@ void SteadyAnalog(const uint8_t* base, uint8_t* bytes, uint8_t* bytes2) {
   if (changed) ++g_steadied;
 }
 
+// mk9-lauta (2026-12-23): this machine's choice of the release check into its pads, when every other machine's game
+// knows to look for it there (mk9_release_check.h): both play both players' moves.
+void MarkReleaseCheck(Pad* pad) {
+  bool known = true;
+  ForPeers([&](int, Peer& p) { known = known && p.release_check; });
+  if (!known) return;
+  mk9::release_check::Mark(pad->bytes);
+  if (g.local_players == 2) mk9::release_check::Mark(pad->bytes2);
+}
+
 // An epoch's seed: the host's for epoch 0, then an integer hash of it and the epoch (the same on both machines).
 uint32_t EpochSeed(uint32_t epoch) {
   if (epoch == 0) return g.seed;
@@ -1365,7 +1379,7 @@ void EndSession(EndReason why, bool goodbye) {
   // when this side still has the lobby (its own connection did not go: the other's did).
   if (g_end_base && g.started && !g.watching && !g.replay && g.machines == 2 && !g.koth &&
       g.game_state.load(std::memory_order_relaxed) == fight_state::kStatePlay) {
-    const bool lobby_up = lobby::Snapshot().link == lobby::Link::kOnline;
+    const bool lobby_up = lobby::Snapshot().up;
     if (why == EndReason::kLeft || why == EndReason::kPeerLeft || (why == EndReason::kPeerLost && lobby_up)) {
       const bool won = why != EndReason::kLeft;
       fight_state::Forfeit(g_end_base, g.player, won);
@@ -1435,9 +1449,10 @@ bool SendHello(Peer& peer) {
   p.insert(p.end(), release.begin(), release.begin() + std::min<size_t>(release.size(), 15));
   // the settings both games must share; bit 1 (mk9-lauta 2026-11-11): Kratos installed (mk9_kratos.h); bit 2
   // (2026-11-13): two players at this machine (its pads carry the second's: PadBytes); bit 3 (2026-11-21): the PS Vita
-  // costumes (mk9_vita_costumes.h)
+  // costumes (mk9_vita_costumes.h); bit 4 (2026-12-23, not a setting to share): this game plays each player's release
+  // check as their pad says (mk9_release_check.h), which 1.4.8 does not
   p.push_back(uint8_t((virtual_time::Enabled() ? 1 : 0) | (mk9::kratos::Installed() ? 2 : 0) |
-                      (g.local_players == 2 ? 4 : 0) | (mk9::vita_costumes::Installed() ? 8 : 0)));
+                      (g.local_players == 2 ? 4 : 0) | (mk9::vita_costumes::Installed() ? 8 : 0) | 16));
   p.push_back(uint8_t(g.machines));  // (12 and up) the session's machines: every machine must say the same
   const bool sent = peer.link->Send(p.data(), p.size());
   peer.last_sent_us = NowUs();
@@ -1573,6 +1588,11 @@ void ReceiveFrom(int machine, Peer& peer) {
             REXLOG_INFO("[net] players at each machine: {} here, {} at player {}'s", g.local_players, peer.players,
                         machine + 1);
           }
+        }
+        peer.release_check = left >= 14 + p[12] && ((p[13 + p[12]] >> 4) & 1);
+        if (!peer.release_check && !mk9::release_check::On()) {
+          REXLOG_WARN("[net] player {}'s game does not know the release check's option: it stays on in this session",
+                      machine + 1);
         }
         // the settings both games must share (a test switch changed on one side)
         if (left >= 14 + p[12] && ((p[13 + p[12]] >> 1) & 1) != (mk9::kratos::Installed() ? 1 : 0)) {
@@ -1788,6 +1808,17 @@ void RevivePaths() {
   });
 }
 
+// mk9-lauta (2026-12-22): the controllers for the overlay's windows are read as each frame starts, on this thread: a wait
+// long enough to notice goes on reading them, or the menu (its way out) and the warning about a silent player had no
+// controller, and on a phone no menu button, until the other player came back or the session ended.
+void ScreensDuring(uint64_t wait_start) {
+  static uint64_t read_at = 0;
+  const uint64_t now = NowUs();
+  if (now - wait_start < 100000 || now - read_at < 16000) return;
+  read_at = now;
+  mk9::overlay_input::OnFrame();
+}
+
 // Waits until done() (receiving, resending this side's inputs every 4 ms) or a machine goes quiet for the timeout.
 template <typename Done>
 void WaitFor(Done done) {
@@ -1801,6 +1832,7 @@ void WaitFor(Done done) {
     if (g.ended) break;
     if (NowUs() - OldestSentUs() > 4000) SendInputs();
     RevivePaths();
+    ScreensDuring(wait_start);
     if (const int quiet = Quietest(); quiet >= 0 && NowUs() - g.peers[quiet].last_heard_us > TimeoutUs()) {
       REXLOG_ERROR("[net] no word from player {} for {} s", quiet + 1, TimeoutUs() / 1000000);
       EndSession(EndReason::kPeerLost, false);
@@ -1903,6 +1935,10 @@ Pad ReadLocalPad() {
   auto* runtime = REX_KERNEL_STATE() ? REX_KERNEL_STATE()->emulator() : nullptr;
   auto* is = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
   if (!is) return pad;
+  // mk9-lauta (2026-12-23): this input takes what the player did since the one before, in order: what they pressed and
+  // let go while this game waited for the other's inputs comes out over the next frames instead of being lost
+  // (rex/input/change_queue.h; "the game eats my inputs"). The game's own reads (the frames run again too) take nothing.
+  is->NewFrame();
   if (g.local_players == 2) {
     rex::input::X_INPUT_STATE state{};
     if (is->GetState(0, &state) == 0) std::memcpy(pad.bytes, &state.gamepad, 12);
@@ -2170,6 +2206,7 @@ bool Handshake() {
     Receive();
     TakeEndRequest();
     if (g.ended) return false;
+    ScreensDuring(start);
     bool other_version = false, other_count = false;
     ForPeers([&](int, Peer& peer) {
       if (peer.version < 0) return;
@@ -2246,6 +2283,7 @@ bool WaitAtBarrier() {
     Receive();
     TakeEndRequest();
     if (g.ended) break;
+    ScreensDuring(start);
     const int quiet = Quietest();
     if ((quiet >= 0 && NowUs() - g.peers[quiet].last_heard_us > TimeoutUs()) || NowUs() - start > TimeoutUs() * 3) {
       REXLOG_ERROR("[net] player {} never reached the barrier of epoch {}", missing() + 1, next);
@@ -2663,6 +2701,7 @@ void LockstepFrame(PPCContext& ctx, uint8_t* base) {
       SteadyAnalog(base, mine.bytes, mine.bytes2);  // mk9-lauta (2026-11-22): first, so the buttons see it steady
       online_buttons::ToGameButtons(mine.bytes);
       online_buttons::ToGameButtons(mine.bytes2);
+      MarkReleaseCheck(&mine);
     }
     ReplayPad(g.epoch, target, &mine);  // mk9_net_input_replay (tests)
     mine.busy = SampleBusy(base);
@@ -2777,6 +2816,7 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
       // mk9-lauta (2026-11-16): the player's buttons as the game's own (online_buttons.h)
       online_buttons::ToGameButtons(pad.bytes);
       online_buttons::ToGameButtons(pad.bytes2);
+      MarkReleaseCheck(&pad);
       ReplayPad(g.epoch, g.latest + g.delay, &pad);  // mk9_net_input_replay (tests)
       // no pause in a fight with rollback: the pause menu's load would turn the rest of the fight to lockstep, and a
       // player could hold the other one there (START is X_INPUT_GAMEPAD's 0x0010, the buttons' low byte)
@@ -3488,6 +3528,16 @@ int LocalPlayer() {
 
 bool WaitingForPeer() { return g_waiting_since_us.load(std::memory_order_relaxed) != 0; }
 
+std::atomic<uint64_t> g_preparing_since_us{0};
+std::atomic<uint32_t> g_preparing_total{0}, g_preparing_left{0}, g_preparing_limit_s{0};
+
+Preparing PreparingFight() {
+  const uint64_t since = g_preparing_since_us.load(std::memory_order_acquire);
+  if (!since) return {};
+  return {g_preparing_total.load(std::memory_order_relaxed), g_preparing_left.load(std::memory_order_relaxed),
+          float(double(NowUs() - since) * 1e-6), float(g_preparing_limit_s.load(std::memory_order_relaxed))};
+}
+
 bool Active() {
   if (!g.configured) Configure();
   // a host waits for its guests; a room's guest waits for the paths too; a spectator has no path. (mk9-lauta,
@@ -3512,7 +3562,15 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
         const int capped = SessionGame() ? std::min(limit_s, 8) : limit_s;
         const auto t0 = std::chrono::steady_clock::now();
         size_t at_start = 0;
-        const size_t left = ::renut::gpu::WaitPrebuildIdle(uint32_t(capped) * 1000u, &at_start);
+        ::renut::gpu::WaitPrebuildIdle(0, &at_start);
+        g_preparing_total.store(uint32_t(at_start), std::memory_order_relaxed);
+        g_preparing_left.store(uint32_t(at_start), std::memory_order_relaxed);
+        g_preparing_limit_s.store(uint32_t(capped), std::memory_order_relaxed);
+        g_preparing_since_us.store(at_start ? NowUs() : 0, std::memory_order_release);
+        const size_t left = ::renut::gpu::WaitPrebuildIdle(uint32_t(capped) * 1000u, nullptr, [](size_t now) {
+          g_preparing_left.store(uint32_t(now), std::memory_order_relaxed);
+        });
+        g_preparing_since_us.store(0, std::memory_order_release);
         if (at_start) {
           REXLOG_INFO("[pipeline] the fight's start waited {} ms for {} listed pipelines ({} left; "
                       "mk9_prebuild_wait_s {})",

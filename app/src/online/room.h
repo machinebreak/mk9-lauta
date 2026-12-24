@@ -78,6 +78,7 @@ struct State {
   // the fight starts only when both have the same (mk9_kratos.h); content_differs says so for the screens
   std::string other_mods;
   bool content_differs = false;
+  std::string content_why;  // mk9-lauta (2026-12-22): ... and what to do about it, in words
   // mk9-lauta (2026-11-10): spectators. The watching game: the two players (the host's answer), or the room has
   // feed::kMaxWatchers already (watch_full); the host: how many watch.
   bool watching = false, watch_full = false;

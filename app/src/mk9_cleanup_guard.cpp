@@ -29,6 +29,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "online/hidden_draw.h"
 #include "online/write_trace.h"
 
 // mk9-lauta (2026-12-15): who writes the lists' index (write_trace.h WatchRange), from the first deferred deletion on
@@ -255,6 +256,9 @@ REX_HOOK_RAW(sub_82781940) {
 // emptied first, by the function that empties it at a frame end (sub_825B2958, on this same render thread): its
 // objects are deleted, or put in the deferred deletion lists while referenced, a few commands earlier than the frame
 // end would have.
+// (2026-12-23, issue #34: they are the sets of what the HUD drew, and what empties them is the scene's command, which a
+// rollback's frames run again had not had since 1.4.2: now those empty them too (online/hidden_draw.cpp). This stays
+// for whatever else could fill them.)
 REXCVAR_DEFINE_BOOL(mk9_batch_watch, false, "MK9",
                     "Tests: log how many game ticks' batches wait in the render thread's two arrays (sub_8258A1A0)");
 REXCVAR_DEFINE_BOOL(mk9_batch_flush, true, "MK9",
@@ -310,10 +314,26 @@ REX_HOOK_RAW(sub_8258A1A0) {
 }
 
 REX_HOOK_RAW(sub_8258A1E0) {
+  if (mk9::hidden_draw::RunEmptyLists(ctx, base)) return;  // (issue #34)
   static const bool watch = REXCVAR_GET(mk9_batch_watch);
   if (watch) NoteBatch(base, 1, Ld32(base, ctx.r3.u32 + 4));
   FlushBatchesIfFull(ctx, base, 1);
   __imp__sub_8258A1E0(ctx, base);
+}
+
+// mk9-lauta (2026-12-23, issue #45): a bone asked of a component without a mesh (jobs.toml: sub_8290B228's climb to the
+// first ancestor whose matrix is made). With a mesh the root's always is; without one the climb stayed at the root for
+// ever, and the game with it: Reptile in his MK3 costume, who takes off a mask that was not found (its name was wrong,
+// mk9_vita_costumes.cpp), froze the game each time he won.
+bool Mk9BoneWithoutMesh(PPCRegister& r10, PPCRegister& r31) {
+  if (r10.u32 != 0) return false;
+  static std::atomic<uint64_t> times{0};
+  const uint64_t n = times.fetch_add(1, std::memory_order_relaxed);
+  if ((n & (n - 1)) == 0) {  // 1, 2, 4, 8, ...: rare in the log
+    REXLOG_WARN("[bones] a bone of a component without a mesh (its pose at {:08X}; {} so far): the game goes on without "
+                "that piece", r31.u32, n + 1);
+  }
+  return true;
 }
 
 REX_HOOK_RAW(sub_826009F0) {

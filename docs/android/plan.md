@@ -1,7 +1,10 @@
 # MK9 by Lauta en Android: plan
 
-> Estado: plan del 2026-12-15, sin código todavía. Es la guía del /goal del port: cada fase termina con algo que se
-> puede mostrar (un log, una captura, un número).
+> El plan del 2026-12-15, la guía del port: cada fase termina con algo que se puede mostrar (un log, una captura, un
+> número). Estado al 2026-12-23: el código de todas las fases está hecho y probado en el emulador, contra la PC y con la
+> PC haciéndose pasar por 17 celulares (`gpus.md`). Falta todo lo que pide celulares de verdad: que arranque y se vea
+> igual en cada familia de GPU, los fps, el calor, las 200 peleas cruzadas y la semana de beta. Cómo reportarlo está en
+> `probadores.md`.
 
 ## 1. Qué vamos a hacer
 
@@ -111,10 +114,20 @@ solos al primer arranque (por GPU, RAM y una prueba corta), cambiables en F2.
 
 ### 5.6 Shaders y pipelines sin tirones
 - El SPIR-V va adentro del APK: el mismo de Windows, como en el build de Linux (`tools/renut_linux_shader_cache.py`).
-- `VkPipelineCache` guardado por driver. El primer arranque prepara los ~1.750 pipelines de `pipeline_list.bin` con una
-  barra de progreso (en paralelo en Adreno y Xclipse, de a uno en Mali y PowerVR).
-- En la pelea, un pipeline que falta se arma en segundo plano y ese dibujo se omite un momento (como `mk9_async_pipelines`
-  en Switch), en vez de congelar la imagen.
+- `VkPipelineCache` guardado por driver.
+- El APK lleva una lista de las combinaciones de shaders con que dibuja el juego (`pipeline_list.bin`). Cada una se arma
+  en segundo plano apenas el juego carga sus dos shaders, durante las cargas, y el comienzo de una pelea espera a las que
+  falten (hasta 15 s; en línea, 8), con un cartel. Las más pedidas van primero. Lo que el celular dibuja y la lista no
+  tiene se agrega a su propio archivo.
+- La lista es la de la versión de PC sin lo que ninguna de 14 corridas de Arcade (tres peleas al azar cada una) pidió:
+  2.661 de 5.380 (`tools/android/pipeline_list.py`). Al arrancar se arman 453 en vez de 1.074, y unas 82 por pelea en vez
+  de 160; una corrida usa unas 230 y le faltan 3.
+- De a una en todos los celulares (`mk9_pipeline_workers`), detrás de los hilos del juego: hay drivers de Mali, PowerVR y
+  Adreno que se cierran armando varias a la vez (`gpus.md`).
+- En un celular de 4 GB no quedan vivas: se sueltan apenas compiladas y el caché del driver las devuelve cuando un dibujo
+  las pide (`mk9_prebuild_keep`).
+- Omitir un dibujo mientras se arma su pipeline (`mk9_async_pipelines`) se probó en la Switch y quedó apagado: competía
+  con el juego y la pelea andaba peor que con todo preparado en la carga.
 
 ### 5.7 Presentación
 FIFO con 3 imágenes; pre-rotación de la swapchain (que Android no tenga que rotar la imagen aparte); pantalla fija a
@@ -130,9 +143,18 @@ swapchain al volver a la app o al rotar.
   de 4 KB. El timeline del rollback y las store cards ya usan páginas de 4 KB por software: no dependen del sistema.
 - **Señales**: el manejador de SIGSEGV/SIGBUS del SDK convive con el de ART (sigchain);
   `android:allowNativeHeapPointerTagging="false"`; un cierre deja la pila en el log (como `[crash]` en PC) y el tombstone.
-- **Hilos**: el hilo principal del juego, el de render de UE3 y el de Renut en los núcleos grandes (leídos de
-  `cpufreq`), los workers en los chicos. Sesión de ADPF (Android 12+) con objetivo de 16,7 ms y la duración real de cada
-  cuadro. La API térmica (Android 11+) baja la resolución o pasa a 30 de imagen **antes** de que el celular se frene solo.
+- **Hilos**: un cuadro pasa por tres, uno detrás del otro: el del juego, el de render de UE3 y el de Renut. Android 13 o
+  más nuevo sabe cuáles son y cuánto trabajó el más cargado en cada cuadro (ADPF, `mk9_frame_hint.cpp`; objetivo 11 ms,
+  8 en una sala, que tiene que poder repetir cuadros) y sube la velocidad del procesador cuando hace falta. En qué núcleo
+  corre cada uno lo decide él; la línea `[perf]` de cada minuto dice cuánto trabajó cada uno y si estuvo en los rápidos.
+- **El hilo que espera los eventos no dormía nunca** (betas 1 a 3): un error de SDL le hacía usar un núcleo entero todo
+  el tiempo, en un celular con dos núcleos grandes uno de los dos. Arreglado como en SDL (`SDL_events.c`, marcado
+  `mk9-lauta`).
+- **SDL**: nuestra copia es de marzo de 2026. De lo que SDL arregló después para Android se pasó a mano lo que nos toca,
+  marcado igual: un cierre al arrancar en algunos Mali (`getenv` desde el driver), mandos y USB, y el sonido cuando
+  Android lo corta y no se puede volver a abrir (antes el juego se cerraba).
+- **Calor**: si el celular se frena, los cuadros tardan más y la imagen pasa sola a 30 o a menos resolución. Bajarla
+  **antes**, con la API térmica (Android 11+), cuando los probadores digan cuánto calienta.
 - **RAM**: presupuestos para 4, 6 y 8 GB; `onTrimMemory`. El timeline del rollback ocupa ~70 MB (medido en PC).
 - **Puntos calientes**: simpleperf en peleas; reemplazos nativos con NEON donde haga falta (como `mk9_native_mix`).
 
@@ -152,11 +174,25 @@ Un celular entra al mismo lobby que una PC. Ícono de plataforma en la sala: un 
 protocolo de la pelea.
 
 ### 7.3 Determinismo x86 ↔ ARM (lo más delicado)
-Hoy PC con PC da los mismos hashes cuadro a cuadro. Entre x86 y ARM quedan dos diferencias posibles del hardware:
-- **NaN**: una operación inválida (0×∞, ∞−∞) da en x86 un NaN negativo y en ARM uno positivo (el de PowerPC). Importa
-  sólo si el juego guarda ese NaN donde se compara.
+Hoy PC con PC da los mismos hashes cuadro a cuadro. La referencia es la PC: donde un ARM calculaba otra cosa, se
+corrigió del lado de ARM (`sdk/include/rex/ppc/same_results.h`) y el código de la PC quedó igual byte por byte.
+
+**Medido (2026-12-23)** con `tools/android/fp_check`, que corre el código recompilado para los dos procesadores con los
+mismos datos (ARM con QEMU, sin celular):
+- Las 1.242 formas de instrucción con decimales del juego, 3.600 datos cada una (comunes, enormes, denormales, ceros con
+  signo, infinitos, NaN): **ninguna da otro valor**. Antes eran 45: `fnmsub` daba +0 donde la PC da −0 (con eso `sin(0)`
+  del juego salía distinto), `fctid` redondeaba 12,5 a 13 y no a 12, y `vmaxfp`/`vminfp` no aplastaban los denormales.
+- Las 67.736 funciones del juego que se pueden llamar solas, enteras y con los mismos objetos de Linux y del APK
+  (498.783 llamadas): en 18 cambia un valor, y las 18 hicieron antes una operación inválida (el NaN de abajo).
+  **Ninguna diferencia tiene otra causa.** Otras 183 llamadas sólo terminan en la PC: las 39 que se miraron una por una
+  cortan en el mismo lugar, un contador atómico en una dirección inventada sin alinear (las del juego están alineadas).
+- **NaN**: una operación inválida (0×∞, 0÷0) da en x86 un NaN negativo y en ARM uno positivo. Es la única diferencia que
+  queda, y se deja: el juego hace unas 60 por cuadro, casi todas en lugares de un vector que nadie lee, y con
+  `--mk9_nan_trace=true` (Windows; anota cada una y mira lo que las dos máquinas comparan) ninguna llegó a lo comparado
+  en 27.000 cuadros de pelea con mandos al azar. Corregir el signo en cada cuenta costaría CPU en el celular.
 - **Flush-to-zero** (el modo de los vectores de Xbox): ARM decide si un resultado es "demasiado chico" antes de
-  redondear y x86 después. Difiere sólo en resultados justo en el borde.
+  redondear y x86 después. Con los datos de la prueba, que buscan ese borde, no apareció ninguna diferencia en las
+  instrucciones que el juego usa en ese modo.
 
 `log2f` de la libm aparece en una sola función, en la zona de Direct3D (`sub_82BEE5B0`), no en la pelea.
 
@@ -174,8 +210,15 @@ re-simulado en cada celular y va en el saludo de la sesión: el retraso automát
 (menos rollbacks). Es protocolo nuevo: sale junto con una versión de PC (las dos 1.5.0; el actualizador las iguala).
 
 ### 7.5 Llamadas y cambio de app
-Si el jugador sale de la app en plena sesión: seguir unos segundos y mostrar una notificación para volver. El rival ve
-las reglas de siempre (10 s "Sin noticias", 20 s gana). Probarlo con llamadas reales y con el selector de apps.
+Con la app fuera de la pantalla el juego se detiene entero (`mk9_background.cpp`): en una pelea contra la CPU abre antes
+su propio menú de pausa, el mismo que abre la consola cuando se apaga el mando, y sus demás hilos quedan estacionados
+como en un rollback (`guest_park.h`), sin sonido. Hasta la beta 3 seguía andando y sonando de fondo.
+
+Sigue lo que otros esperan o lo que tarda: una sala abierta (hasta 15 minutos: su código se manda por otra app), una
+pelea online (en silencio; el rival ve las reglas de siempre), la copia de la ISO y las descargas del comienzo. Para eso
+hace falta un servicio con una notificación (`AwayService.java`): sin él, Android congela la app a los pocos segundos.
+Otra notificación, con sonido, dice quién entró a la sala, quién está listo, qué escribe y que empieza la pelea (se apaga
+en Opciones > Online). Se prueba en la PC con `--mk9_test_away=<segundos>,<cuántos>`. Falta una llamada de verdad.
 
 ## 8. Controles y pantallas
 
@@ -217,7 +260,7 @@ está" (no ocupa más) o "copiar al celular" (después se puede borrar la ISO) �
 preparar los gráficos → menú.
 
 ## 9. Archivos, instalación y actualizaciones
-- La ISO por el selector de Android, con permiso permanente; leída en el lugar con el `disc_image_device` del SDK sobre
+- La ISO por el selector de Android (abre en Descargas), con permiso permanente; leída en el lugar con el `disc_image_device` del SDK sobre
   el descriptor, o copiando los 1.263 archivos que usa el juego (la lógica del instalador de PC).
 - Todo en el almacenamiento de la app (`Android/data/<paquete>/files`: `game_root`, `user_data`, `logs`, cachés). Botón
   "Compartir logs" para mandarlos al Discord.
@@ -262,7 +305,7 @@ Lo más largo: F2 (Mali) y F5 (crossplay).
 | Calor: el celular baja la frecuencia a los 10 minutos | API térmica + resolución dinámica + 30 de imagen; sesiones de prueba de 20 minutos |
 | Un celular flojo no alcanza a re-simular | retraso automático con el costo medido |
 | RAM (4 GB) y espacio (8 GB) | ISO en el lugar, presupuestos de texturas, ASTC en vez de descomprimir |
-| Android cierra la app en segundo plano | notificación y las reglas de 10/20 s |
+| Android cierra la app en segundo plano | el juego se detiene solo; lo que sigue, con una notificación (7.5); las reglas de 10/20 s |
 | Romper la versión de PC sin querer | todo detrás de `REX_PLATFORM_ANDROID` o de CMake; pruebas de PC después de cada fase |
 | Compilación pesada (160 MB de C++) con el disco lleno | liberar espacio en F0; compilar Android desde Windows con el NDK; no correr juegos mientras compila |
 

@@ -45,9 +45,13 @@ REXCVAR_DEFINE_BOOL(renut_capture_overlay, false, "Banjo/Renut",
 
 // banjo-nx (2026-10-18, the deko3d depth of field): one of the game's textures on screen and in the captures in place of
 // the frame, to compare a pass's inputs between the back ends (the [trace] resolve lines name the headers).
+// mk9-lauta (2026-12-23): the same frames of a paused fight drawn the two ways, to compare them pixel by pixel.
+REXCVAR_DEFINE_DOUBLE(renut_vulkan_tile_passes_until_s, 0.0, "MK9/Renderer",
+                      "Test: renut_vulkan_tile_passes goes off this many seconds after the first frame (0: it stays)");
 REXCVAR_DEFINE_STRING(banjo_renut_diag_show_texture, "", "Banjo/Renut",
                       "Diagnostic: show the host texture of this guest texture header (hex address, as the [trace] "
-                      "resolve lines name them) instead of the frame, on screen and in captures");
+                      "resolve lines name them; or \"scene\", the drawing before its post-processing and its text) "
+                      "instead of the frame, on screen and in captures");
 REXCVAR_DEFINE_DOUBLE(banjo_renut_diag_show_gamma, 1.0, "Banjo/Renut",
                       "Diagnostic: banjo_renut_diag_show_texture's exponent (depth near 1 shows with 64 or so)");
 
@@ -126,17 +130,23 @@ bool FollowAndroidWindow(VideoState &s) {
 }
 #endif
 
-// The most of the game's frame trimmed off either axis to fill the output (renut_present_max_trim).
+// The most of the game's frame trimmed off each axis to fill the output.
+// mk9-lauta (2026-12-22): it was 15 % off either one. MK9 uses its frame's whole height (the clock starts 3 % down, the
+// life bars 5 %, and the super meters end 4 % from the bottom), so a phone or an ultrawide monitor showed half of the life
+// bars: a wider output has bars at its sides now, and the whole picture. Across, the edges are the console's margin for
+// televisions: what a 16:10 screen needs to be filled (5 % off each side) still goes.
 // macOS (2026-12-21): 0 by default. A MacBook's screen is 16:10, so the 16:9 frame lost a tenth of its width (menu
 // text and the overlay's buttons at the edges); with 0 the whole frame shows, with thin bars.
 #if defined(__APPLE__)
 #define RENUT_PRESENT_MAX_TRIM_DEFAULT 0.0
 #else
-#define RENUT_PRESENT_MAX_TRIM_DEFAULT 0.15
+#define RENUT_PRESENT_MAX_TRIM_DEFAULT 0.10
 #endif
 REXCVAR_DEFINE_DOUBLE(renut_present_max_trim, RENUT_PRESENT_MAX_TRIM_DEFAULT, "Nuts&Bolts/Graphics",
-                      "The most of the game's frame trimmed off its edges to fill a window of another shape without "
-                      "bars (0.15 = up to 15%); past it, bars. 0 = always the whole frame, with bars");
+                      "The most of the game's frame trimmed off its sides to fill a narrower window without bars (0.10 = "
+                      "up to 10%); past it, bars. 0 = always the whole frame, with bars");
+// A shape that is 16:9 but for a pixel or two (1366x768) is filled: no hair of a bar at its sides.
+constexpr float kHair = 0.01f;
 
 struct FrameFit {
   plume::RenderViewport viewport;
@@ -145,8 +155,8 @@ struct FrameFit {
 
 // The frame fills the output (a window that is not the frame's shape, say a
 // maximized one) without bars: it covers it, keeping its proportions, and the
-// part that overflows is trimmed evenly from both edges. Past kMaxTrim, the
-// rest is fitted with bars.
+// part that overflows is trimmed evenly from both edges. Past the most of
+// each axis, the rest is fitted with bars.
 FrameFit FitFrame(uint32_t out_w, uint32_t out_h, uint32_t src_w, uint32_t src_h) {
   FrameFit fit;
   fit.viewport = plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h));
@@ -154,12 +164,13 @@ FrameFit FitFrame(uint32_t out_w, uint32_t out_h, uint32_t src_w, uint32_t src_h
     return fit;
   const float out_aspect = float(out_w) / float(out_h);
   float src_aspect = float(src_w) / float(src_h);
-  const float kMaxTrim = std::clamp(float(REXCVAR_GET(renut_present_max_trim)), 0.0f, 0.5f);
+  const float max_trim = std::clamp(float(REXCVAR_GET(renut_present_max_trim)), 0.0f, 0.5f);
   if (src_aspect > out_aspect) {
-    fit.visible[0] = std::max(out_aspect / src_aspect, 1.0f - kMaxTrim);
+    fit.visible[0] = std::max(out_aspect / src_aspect, 1.0f - max_trim);
     src_aspect *= fit.visible[0];
   } else {
-    fit.visible[1] = std::max(src_aspect / out_aspect, 1.0f - kMaxTrim);
+    const float share = src_aspect / out_aspect;
+    fit.visible[1] = share >= 1.0f - kHair ? share : 1.0f;
     src_aspect /= fit.visible[1];
   }
   float w = float(out_w), h = float(out_h);
@@ -284,8 +295,7 @@ void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uin
 
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setPipeline(s.present_pipeline.get());
-  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  Video::BindUtilityTablesLocked(cmd, UtilityReads::Present);
 
   UtilityPush push{};
   // The frame's share of the texture, less what the fit trims from its edges.
@@ -305,7 +315,7 @@ void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uin
                                  ? g_gamma.slot
                                  : 0u;
   push.param1 = std::bit_cast<float>(ramp_slot);
-  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  Video::PushUtilityLocked(cmd, push, UtilityReads::Present);
   cmd->drawInstanced(3, 1, 0, 0);
 }
 
@@ -474,10 +484,9 @@ void ServeCaptureLocked(VideoState &s, const PresentImage *image) {
 
 // banjo_renut_diag_show_texture: the texture to show instead of the frame, when it has a 2D host texture and slot.
 bool DiagTextureImageLocked(PresentImage &out) {
-  static const u32 va = [] {
-    const std::string v = REXCVAR_GET(banjo_renut_diag_show_texture);
-    return v.empty() ? 0u : u32(std::strtoul(v.c_str(), nullptr, 16));
-  }();
+  static const std::string asked = REXCVAR_GET(banjo_renut_diag_show_texture);
+  static const u32 named = asked.empty() ? 0u : u32(std::strtoul(asked.c_str(), nullptr, 16));
+  const u32 va = asked == "scene" ? SceneTextureLocked() : named;
   if (!va)
     return false;
   HostTexture *t = FindHostTextureLocked(va);
@@ -532,6 +541,14 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   if (s.swap_chain->needsResize() || s.resize_requested.exchange(false, std::memory_order_acq_rel))
     RebuildSwapChain(s);
   UpdateGammaRampLocked(s);  // sa2-nx (2026-10-20): before the capture and the scan-out, which both apply it
+  if (const double until = REXCVAR_GET(renut_vulkan_tile_passes_until_s); until > 0.0 && s.tile_passes) {
+    static const auto first = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - first).count() >= until) {
+      s.tile_passes = false;
+      plume::SetVulkanTilePasses(false);
+      RGPU_INFO("Passes: no longer made for a GPU that draws by tiles (renut_vulkan_tile_passes_until_s)");
+    }
+  }
   ServeCaptureLocked(s, image);  // banjo-nx: test captures (banjo_renut_capture.h)
   if (s.swap_framebuffers.empty()) {
     // Minimized or failed resize: keep the frame ring moving without a present.
@@ -639,7 +656,8 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     covers = fit.viewport.x <= 0.0f && fit.viewport.y <= 0.0f && fit.viewport.x + fit.viewport.width >= float(out_w) &&
              fit.viewport.y + fit.viewport.height >= float(out_h);
   }
-  if (!covers)
+  // mk9-lauta (2026-12-23): a GPU that draws by tiles clears them for nothing, and reads an older frame into them if not.
+  if (!covers || s.tile_passes)
     cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
 
   if (scan_out)
@@ -796,7 +814,10 @@ void Video::PresentOverlayOnly() {
   // new image's memory is not cleared (Vulkan's came zeroed), a full-screen frame of other data. With the overlay up
   // the last frame is presented under it, but only from a texture a resolve wrote (else the overlay on black).
   // banjo_renut_stall_present = true: as before.
-  if (s.guest_ready && !banjo::renut_gpu::StallPresentOn() && !OverlayDrawer::HasLatest())
+  // mk9-lauta (2026-12-22): that looked only at the SDK's own menus. In a session, the game waiting for a player whose
+  // game had closed left the picture still for 20 s: neither the "no word from" warning with its way out nor the menu
+  // (F1) was ever on the display. Our overlay's frame is presented too, each time it is not the one already there.
+  if (s.guest_ready && !banjo::renut_gpu::StallPresentOn() && !OverlayDrawer::HasLatest() && !overlay::HasNews())
     return;
   PresentImage image =
       s.guest_ready && s.last_front_buffer ? FrontBufferImageLocked(s.last_front_buffer) : PresentImage{};

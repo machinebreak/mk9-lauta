@@ -18,6 +18,7 @@
 // mk9-lauta (2026-11-13): Linux: the disc read by pread, SHA-256 by mk9_sha256.h, the window a small one of the game's
 // (mk9_small_window.h: SDL's, drawn with Dear ImGui), SDL's file dialogs
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -29,9 +30,15 @@
 #include "imgui.h"
 #include <rex/system.h>
 
-#include "mk9_platform.h"
 #include "mk9_sha256.h"
 #include "mk9_small_window.h"
+#if defined(__ANDROID__)
+#include <spdlog/sinks/basic_file_sink.h>
+
+#include "mk9_background.h"
+#include "mk9_hardware.h"
+#include "ui/start_screens.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -57,6 +64,7 @@
 #include <rex/logging.h>
 #include <toml++/toml.hpp>
 
+#include "mk9_platform.h"
 #include "online/i18n.h"
 
 #if defined(MK9_BUILTIN_CONFIG)
@@ -67,8 +75,6 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "ole32.lib")
-// Windows' own look for the installer's buttons and bar (common controls 6)
-#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 
 namespace mk9::installer {
@@ -82,6 +88,14 @@ using i18n::T;
 template <typename... Args>
 std::string Tf(const char* es, Args&&... args) {
   return fmt::format(fmt::runtime(T(es)), std::forward<Args>(args)...);
+}
+
+// mk9-lauta (2026-12-24, issue #26): the player's copy, given from outside (mk9_installer.h). Empty: none.
+fs::path GivenCopy() {
+  for (const char* name : {"MK9_INSTALL_FROM", "MK9_TEST_INSTALL"}) {
+    if (const fs::path path = platform::EnvPath(name); !path.empty()) return path;
+  }
+  return {};
 }
 
 // --- The game's files: path, size, SHA-256 (app/mk9_game_files.txt) ------------------------------------------------
@@ -216,6 +230,17 @@ class Disc {
       error = T("No se pudo abrir el archivo.");
       return false;
     }
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-23): a file of a cloud's app comes through a pipe, with no way to read it from its middle
+    struct stat about {};
+    const bool known = fstat(fd_, &about) == 0;
+    const bool seekable = lseek(fd_, 0, SEEK_CUR) >= 0;
+    REXLOG_INFO("[installer] the image: {} MB{}", known ? uint64_t(about.st_size) >> 20 : 0, seekable ? "" : ", which cannot be read from its middle");
+    if (!seekable) {
+      error = T("Ese archivo está en la nube: bajalo al celular y elegilo desde ahí.");
+      return false;
+    }
+#endif
     // where the game partition starts: a plain image, or a whole disc of each Xbox 360 disc generation
     static const uint64_t kPartitions[] = {0, 0x2080000, 0xFD90000, 0x18300000};
     for (uint64_t partition : kPartitions) {
@@ -227,7 +252,12 @@ class Disc {
       Walk(partition, root_sector, root_size, "", 0, seen);
       if (!files_.empty()) return true;
     }
-    error = T("No es una imagen de un disco de Xbox 360.");
+    // mk9-lauta (2026-12-23): the image as it was downloaded, still in its archive
+    uint8_t first[8] = {};
+    Read(0, first, sizeof(first));
+    const bool packed = std::memcmp(first, "PK\x03\x04", 4) == 0 || std::memcmp(first, "Rar!", 4) == 0 || std::memcmp(first, "7z\xBC\xAF", 4) == 0;
+    error = packed ? T("Ese archivo está comprimido (.zip, .rar o .7z): descomprimilo y elegí la imagen .iso que tiene adentro.")
+                   : T("No es una imagen de un disco de Xbox 360.");
     return false;
   }
 
@@ -377,6 +407,56 @@ const char* WrongVersion() {
            "Es, It, Pt).");
 }
 
+// mk9-lauta (2026-12-24, issue #35): the disc of another version (the American one), for the log a player can send: which
+// program it is, and how much of what the game uses is there. The program here was made from the European disc's.
+// (logs/mk9_install.log: on a phone the installer's log is that file already; on a PC there is no log yet)
+void LogOtherVersion(Disc& disc, const std::vector<GameFile>& files, const fs::path& exe_folder) {
+  size_t same = 0, missing = 0, other = 0;
+  std::vector<std::string> lines;
+  for (const GameFile& f : files) {
+    const Disc::Entry* e = disc.Find(f.path);
+    if (e && e->size == f.size) {
+      ++same;
+      continue;
+    }
+    ++(e ? other : missing);
+    if (lines.size() < 80) lines.push_back(e ? fmt::format("{}: {} bytes, ours {}", f.path, e->size, f.size) : f.path + ": missing");
+  }
+  lines.insert(lines.begin(), fmt::format("another version of the game: of our {} files, {} are there with the same size, {} with another, {} are missing",
+                                          files.size(), same, other, missing));
+  const auto write = [&] {
+    for (const std::string& line : lines) REXLOG_WARN("[installer] {}", line);
+#if !defined(__ANDROID__)
+    std::error_code ec;
+    fs::create_directories(exe_folder / "logs", ec);
+    std::ofstream out(exe_folder / "logs" / "mk9_install.log", std::ios::binary | std::ios::trunc);
+    out << "MK9 by Lauta " MK9_LAUTA_VERSION "\n";
+    for (const std::string& line : lines) out << line << '\n';
+#endif
+  };
+  const Disc::Entry* program = disc.Find("default.xex");
+  std::vector<uint8_t> xex(program && program->size >= 4096 && program->size <= (64u << 20) ? size_t(program->size) : 0);
+  if (xex.empty() || !disc.Read(program->offset, xex.data(), xex.size())) return write();
+  Sha256 sha;
+  sha.Update(xex.data(), xex.size());
+  std::string hash;
+  for (const uint8_t byte : sha.Finish()) hash += fmt::format("{:02x}", byte);
+  // the XEX's execution info (optional header 0x40006): the media, the version and the title
+  const auto word = [&](size_t at) {
+    return at + 4 <= xex.size() ? uint32_t(xex[at]) << 24 | uint32_t(xex[at + 1]) << 16 | uint32_t(xex[at + 2]) << 8 | xex[at + 3] : 0u;
+  };
+  std::string info = "no execution info";
+  const uint32_t headers = std::min(word(20), 64u);
+  for (uint32_t i = 0; i < headers; ++i) {
+    if (word(24 + i * 8) != 0x00040006) continue;
+    const size_t at = word(28 + i * 8);
+    info = fmt::format("media {:08X}, version {:08X}, base version {:08X}, title {:08X}, disc {} of {}", word(at), word(at + 4), word(at + 8),
+                       word(at + 12), at + 18 < xex.size() ? xex[at + 18] : 0, at + 19 < xex.size() ? xex[at + 19] : 0);
+  }
+  lines.insert(lines.begin() + 1, fmt::format("its default.xex: {} bytes, SHA-256 {}, {}", program->size, hash, info));
+  write();
+}
+
 bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job) {
   SetStatus(job, T("Leyendo la imagen..."));
   Disc disc;
@@ -395,16 +475,23 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
   for (const GameFile& f : files) {
     const Disc::Entry* e = disc.Find(f.path);
     if (!e) {
+      LogOtherVersion(disc, files, exe_folder);
       SetStatus(job, Tf("A la imagen le falta {}: {}", f.path, WrongVersion()));
       return false;
     }
     if (e->size != f.size) {
+      LogOtherVersion(disc, files, exe_folder);
       SetStatus(job, Tf("En la imagen, {} tiene otro tamaño: {}", f.path, WrongVersion()));
       return false;
     }
     total += f.size;
   }
   job.bytes_total = total;
+  std::error_code ec;
+  const fs::path partial = exe_folder / "game_root.partial";
+  // mk9-lauta (2026-12-23): a cut install of ours, up to 7 GB, before the free space is measured (it was after: a try cut
+  // near its end left no room for the next one, for ever)
+  fs::remove_all(partial, ec);
 #if defined(_WIN32)
   ULARGE_INTEGER free_bytes{};
   if (GetDiskFreeSpaceExW(exe_folder.c_str(), &free_bytes, nullptr, nullptr) &&
@@ -421,9 +508,6 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
     return false;
   }
 #endif
-  std::error_code ec;
-  const fs::path partial = exe_folder / "game_root.partial";
-  fs::remove_all(partial, ec);  // a cut install of ours
   fs::create_directories(partial, ec);
   if (ec) {
 #if defined(_WIN32)
@@ -525,16 +609,23 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
   return true;
 }
 
-// The player's mk9.toml: game_data_root set to this folder (the line replaced, or added).
+// The player's mk9.toml: game_data_root set to this folder (the line replaced, or added). With none yet, the template
+// first, which the SDK would write later (mk9_app.h DefaultConfigFile) but not over this one.
 void KeepGameRoot(const fs::path& exe_folder, const fs::path& root) {
   const fs::path config = exe_folder / "mk9.toml";
   std::vector<std::string> lines;
-  {
-    std::ifstream in(config, std::ios::binary);
+  const auto read = [&](std::istream&& in) {
     for (std::string line; std::getline(in, line);) {
       if (!line.empty() && line.back() == '\r') line.pop_back();
       lines.push_back(line);
     }
+  };
+  if (std::error_code ec; fs::exists(config, ec)) {
+    read(std::ifstream(config, std::ios::binary));
+#if defined(MK9_BUILTIN_CONFIG)
+  } else {
+    read(std::istringstream(kMk9PlayerConfig));
+#endif
   }
   std::string value;
 #if defined(_WIN32)
@@ -572,7 +663,14 @@ bool InstallFromFolder(const fs::path& folder, const fs::path& exe_folder, Job& 
 #else
     const fs::path path = OnDisk(folder, f.path);
 #endif
-    const uint64_t size = fs::file_size(path, ec);
+    uint64_t size = fs::file_size(path, ec);
+    if (!ec && size != f.size && (f.path == "Config/Coalesced.ini" || f.path == "Xbox360TOC.txt")) {
+      // mk9-lauta (2026-12-24): a folder this game made, with Kratos in it (nearly every one): he changes these two and
+      // keeps the disc's (mk9_kratos.h). It was turned away; the start's own check knows his (kratos::PatchedSize)
+      std::error_code none;
+      const uint64_t kept = fs::file_size(folder / "kratos_backup" / fs::path(f.path).filename(), none);
+      if (!none) size = kept;
+    }
     if (ec) {
       problems.push_back(Tf("{}: falta", f.path));
     } else if (size != f.size) {
@@ -717,9 +815,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_TIMER: {
       if (!w.auto_started) {
         w.auto_started = true;
-        char test[MAX_PATH] = {};
-        if (GetEnvironmentVariableA("MK9_TEST_INSTALL", test, sizeof(test))) {
-          const fs::path path(Wide(test));
+        if (const fs::path path = GivenCopy(); !path.empty()) {
           std::error_code ec;
           Start(!fs::is_directory(path, ec), path);
         }
@@ -876,6 +972,11 @@ struct Window {
   std::mutex picked_mutex;
   std::optional<std::pair<bool, fs::path>> picked;  // a dialog's answer (an image?, its path), for the loop
   bool dialog_failed = false;                       // picked_mutex
+#if defined(__ANDROID__)
+  ui::Installing phone;       // what its page shows (ui/start_screens.h)
+  bool ask_first = false;     // the game cannot run on it: said before anything is copied, until the player goes on
+  uint64_t measured_at = 0;   // the free space, SDL_GetTicks' ms
+#endif
 };
 Window* g_window = nullptr;
 
@@ -894,7 +995,23 @@ void Start(bool image, const fs::path& path) {
   REXLOG_INFO("[installer] from {}", path.string());
   w.worker = std::thread([image, path] {
     Window& w = *g_window;
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-23): it takes minutes: the copy goes on with the game out of the screen (mk9_background.h)
+    background::Work work(T("Instalando el juego"), [&w] {
+      const uint64_t total = w.job.bytes_total, done = w.job.bytes_done;
+      return total ? Tf("{} % ({} de {} MB)", done * 100 / total, done / 1000000, total / 1000000)  // as its page
+                   : std::string(T("Revisando los archivos..."));
+    });
+#endif
     const bool ok = image ? InstallFromDisc(path, w.exe_folder, w.job) : InstallFromFolder(path, w.exe_folder, w.job);
+#if defined(__ANDROID__)
+    if (ok) {
+      background::Tell(T("El juego ya está instalado"), T("Tocá para jugar."));
+    } else if (!w.job.cancel) {
+      std::lock_guard lock(w.job.mutex);
+      background::Tell(T("La instalación se cortó"), w.job.status);
+    }
+#endif
     w.job.ok = ok;
     w.job.running = false;
     w.job.done = true;
@@ -937,13 +1054,102 @@ void Pick(bool folder) {
   SDL_DestroyProperties(props);
 }
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-23): the game's log starts after the installer: until then its lines were in Android's own alone,
+// which no player can send. A file for them, which "MK9 logs" shares as the game's.
+class OwnLog {
+ public:
+  explicit OwnLog(const fs::path& exe_folder) {
+    std::error_code ec;
+    fs::create_directories(exe_folder / "logs", ec);
+    try {
+      sink_ = std::make_shared<spdlog::sinks::basic_file_sink_mt>((exe_folder / "logs" / "mk9_install.log").string(), true);
+    } catch (const spdlog::spdlog_ex& e) {
+      REXLOG_WARN("[installer] no log file: {}", e.what());
+      return;
+    }
+    sink_->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] %v");
+    rex::AddSink(sink_);
+    if (const auto logger = rex::GetLogger()) logger->flush_on(spdlog::level::info);  // (the game's log makes its own)
+  }
+  ~OwnLog() {
+    if (sink_) rex::RemoveSink(sink_);
+  }
+
+ private:
+  spdlog::sink_ptr sink_;
+};
+
+// mk9-lauta (2026-12-23): a phone's page, in the menus' style: the phone looked at first (its GPU, its memory, its free
+// space), then the steps, or how far the copy went.
+void LookAtPhone() {
+  Window& w = *g_window;
+  // a copy cut before (Android ended the game while it was in the background): its room first
+  std::error_code ec;
+  if (const fs::path partial = w.exe_folder / "game_root.partial"; fs::exists(partial, ec)) {
+    REXLOG_INFO("[installer] an earlier copy was cut: its files are removed");
+    fs::remove_all(partial, ec);
+  }
+  const hardware::Info info = hardware::Detect(false);
+  w.phone.gpu = info.gpu;
+  w.phone.gpu_cannot = w.ask_first = info.cannot_draw;
+  w.phone.memory = info.ram;
+  for (const GameFile& f : GameFiles()) w.phone.needed += f.size;
+  w.phone.needed += 256ull << 20;
+  std::error_code space_ec;
+  const fs::space_info space = fs::space(w.exe_folder, space_ec);
+  hardware::LogPhone();
+  REXLOG_INFO("[installer] {}, Vulkan {}.{}{}, {} MB of memory, {} MB free{}", info.gpu.empty() ? "no Vulkan GPU" : info.gpu,
+              info.vulkan_api >> 22, (info.vulkan_api >> 12) & 0x3FF,
+              info.cannot_draw ? " (the renderer cannot draw with it)" : "", info.ram >> 20,
+              space_ec ? 0 : space.available >> 20, space_ec ? " (" + space_ec.message() + ")" : std::string());
+}
+
+void DrawPhone(const small_window::Look& look) {
+  Window& w = *g_window;
+  ui::Installing& s = w.phone;
+  if (const uint64_t now = SDL_GetTicks(); !w.job.running && (!w.measured_at || now - w.measured_at >= 1000)) {
+    w.measured_at = now;
+    std::error_code ec;
+    const fs::space_info space = fs::space(w.exe_folder, ec);
+    s.free_known = !ec;
+    s.free = ec ? 0 : uint64_t(space.available);
+  }
+  s.running = w.job.running;
+  s.finished = w.closing_at != 0;
+  s.done = w.job.bytes_done;
+  s.total = w.job.bytes_total;
+  if (s.running) {
+    std::lock_guard lock(w.job.mutex);
+    s.status = w.job.status;
+  } else {
+    s.status = w.status;
+  }
+  switch (ui::DrawInstalling(s, w.ask_first, {look.scale, ImVec4(look.cut_left, look.cut_top, look.cut_right, look.cut_bottom)})) {
+    case ui::InstallPress::kNone: break;
+    case ui::InstallPress::kChoose:
+      w.status.clear();
+      Pick(false);
+      break;
+    case ui::InstallPress::kLeave:
+      REXLOG_INFO("[installer] closed by the player");
+      w.quit = true;
+      break;
+    case ui::InstallPress::kCancel: w.job.cancel = true; break;
+    case ui::InstallPress::kAnyway:
+      REXLOG_INFO("[installer] to be installed anyway");
+      w.ask_first = false;
+      break;
+  }
+}
+#endif
+
 // What Windows' timer does (every frame here), then the window's contents. False: the window closes.
 bool Frame(const small_window::Look& look) {
   Window& w = *g_window;
   if (!w.auto_started) {
     w.auto_started = true;
-    if (const char* test = std::getenv("MK9_TEST_INSTALL"); test && *test) {
-      const fs::path path(test);
+    if (const fs::path path = GivenCopy(); !path.empty()) {
       std::error_code ec;
       Start(!fs::is_directory(path, ec), path);
     }
@@ -955,8 +1161,13 @@ bool Frame(const small_window::Look& look) {
     w.picked.reset();
     if (w.dialog_failed) {
       w.dialog_failed = false;
+#if defined(__ANDROID__)
+      w.status = T("Android no pudo abrir su selector de archivos. Instalá un administrador de archivos (por ejemplo, "
+                   "Files de Google) y volvé a probar.");
+#else
       w.status = T("No se pudo abrir el selector de archivos de tu escritorio: arrastrá la ISO o la carpeta a "
                    "esta ventana.");
+#endif
     }
   }
   const uint64_t total = w.job.bytes_total, done = w.job.bytes_done;
@@ -984,34 +1195,28 @@ bool Frame(const small_window::Look& look) {
     }
   }
 
+#if defined(__ANDROID__)
+  DrawPhone(look);
+  return true;
+#else
   const float s = look.scale;
   ImGui::PushFont(look.title, 34.0f * s);
   ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1.0f), "mk9-lauta");
   ImGui::PopFont();
   ImGui::Spacing();
-#if defined(__ANDROID__)
-  // mk9-lauta (2026-12-15): a phone picks a file with Android's own picker; there is no folder to drag
-  ImGui::TextWrapped(
-      "%s", T("Para jugar hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, "
-              "guardada en el celular. Se revisa que sea la versión correcta y se prepara una sola vez: se copian ~7 GB "
-              "a la carpeta del juego (después podés borrar la ISO). Hacen falta unos 8 GB libres."));
-#else
   ImGui::TextWrapped(
       "%s", T("Para jugar hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360. Elegí la imagen .iso del "
               "disco, o la carpeta donde ya la tenés extraída (la que tiene default.xex). Se revisa que sea la versión "
               "correcta y se prepara una sola vez: desde la ISO se copian ~7 GB al lado del juego. También podés "
               "arrastrar la ISO o la carpeta a esta ventana."));
-#endif
   ImGui::Spacing();
   ImGui::Spacing();
   const bool busy = w.job.running || w.closing_at;
   const ImVec2 button(200.0f * s, 36.0f * s);
   ImGui::BeginDisabled(busy);
   if (ImGui::Button(T("Elegir la ISO..."), button)) Pick(false);
-#if !defined(__ANDROID__)  // Android's picker gives a folder as a tree of documents, not a path the game can read
   ImGui::SameLine();
   if (ImGui::Button(T("Elegir una carpeta..."), button)) Pick(true);
-#endif
   ImGui::EndDisabled();
   ImGui::SameLine(ImGui::GetWindowWidth() - 120.0f * s - ImGui::GetStyle().WindowPadding.x);
   ImGui::BeginDisabled(w.closing_at != 0);
@@ -1027,10 +1232,14 @@ bool Frame(const small_window::Look& look) {
   if (w.show_bar) ImGui::ProgressBar(w.progress, ImVec2(-1.0f, 22.0f * s), "");
   ImGui::TextWrapped("%s", w.status.c_str());
   return true;
+#endif
 }
 
 void RunWindow() {
   Window& w = *g_window;
+#if defined(__ANDROID__)
+  LookAtPhone();
+#endif
   const bool opened = small_window::Run(
       T("mk9-lauta - Instalación"), 620, 330, Frame,
       [&w] {
@@ -1059,7 +1268,7 @@ void RunWindow() {
         rex::SimpleMessageBoxType::Error,
         Tf("No se encontraron los archivos del juego y no se pudo abrir la ventana del instalador ({}).\n\nPoné "
            "la carpeta game_root de tu copia del juego (Xbox 360, Komplete Edition) al lado del programa mk9, o "
-           "arrancá el juego con la variable MK9_TEST_INSTALL apuntando a tu .iso o a la carpeta que tiene "
+           "arrancá el juego con la variable MK9_INSTALL_FROM apuntando a tu .iso o a la carpeta que tiene "
            "default.xex.",
            why));
   }
@@ -1076,7 +1285,7 @@ fs::path ConfiguredRoot(const fs::path& config_path) {
   std::error_code ec;
   if (config_path.empty() || !fs::is_regular_file(config_path, ec)) return {};
   try {
-    const toml::table config = toml::parse_file(config_path.string());
+    const toml::table config = toml::parse_file(rex::path_to_utf8(config_path));
     if (const auto value = config["game_data_root"].value<std::string>(); value && !value->empty()) {
       return fs::path(Wide(*value));
     }
@@ -1090,6 +1299,10 @@ fs::path Run(const fs::path& exe_folder) {
   Window window;
   window.exe_folder = exe_folder;
   g_window = &window;
+#if defined(__ANDROID__)
+  const OwnLog own_log(exe_folder);
+  REXLOG_INFO("[installer] MK9 by Lauta " MK9_LAUTA_VERSION " for Android, beta {}", MK9_ANDROID_BUILD);
+#endif
   REXLOG_INFO("[installer] no game files found: the installer opens");
 #if defined(_WIN32)
   std::thread ui(RunWindow);  // its own thread: a COM apartment and a message loop of its own

@@ -9,7 +9,8 @@
 // so). While a recording is made or played, player 2's controller looks connected (the capture interface's blocks, as
 // an online session's guest's: netplay::OverrideBlock) and gets the inputs. A direction is kept as forward or back: a
 // recording made with the dummy on one side plays on the other side mirrored. Never in an online session. The
-// recording stays while the game is open. F2 > Controles turns it off (mk9_practice_record).
+// recording stays while the game is open. F2 > Juego turns it off (mk9_practice_record); F2 > Interfaz, how much of
+// it is on the screen (mk9_practice_panel).
 
 #pragma once
 

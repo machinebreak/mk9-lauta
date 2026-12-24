@@ -512,9 +512,11 @@ uint32_t SurfaceSampleSlotLocked(HostSurface *surface) {
 }
 
 // banjo-nx (2026-10-18): the bindless slot of a depth/stencil target's stencil view (read as uint by the depth
-// resolve), or kInvalidDescriptor (no stencil, D3D12, or no view). Tried once a surface.
+// resolve), or kInvalidDescriptor (no stencil, or no view). Tried once a surface.
+// mk9-lauta (2026-12-23): on Direct3D 12 and 11 as well (they had none, and the stencil read as 0): MK9's last pass of the
+// scene reads it to tell the fighters from the stage, and without it every fighter was blurred whole.
 uint32_t SurfaceStencilSlotLocked(HostSurface *surface) {
-  if (!surface || !surface->texture || !UsesVulkanBindings() || !plume::RenderFormatIsStencil(surface->format))
+  if (!surface || !surface->texture || !plume::RenderFormatIsStencil(surface->format))
     return kInvalidDescriptor;
   if (surface->stencil_slot != UINT32_MAX)
     return surface->stencil_slot;

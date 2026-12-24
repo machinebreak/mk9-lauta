@@ -134,7 +134,7 @@ de Vita (lockstep con retraso adaptativo, un paquete por cuadro, hash de estado 
 | ¿Modo Tag? (compañeros) | `0x833C6C54+13436` | `sub_824022D0` sólo agrega los compañeros si no es 0 |
 
 Como el layout coincide con el del .exe de PC, los desplazamientos de MK9Hook son buenas pistas para el estado de la
-pelea: súper barra info `+0xC14` (float), escala de daño info `+0x17EC`, objeto del luchador = `GetObj(info, 0)`
+pelea: súper barra info `+0xC14` (float; confirmado 2026-12-24: el bloque del jugador es `0x833C6C54 + 520 + 3212 * jugador`), escala de daño info `+0x17EC`, objeto del luchador = `GetObj(info, 0)`
 (PC `0x895B70`), vida objeto `+0x78C0` (float), velocidad objeto `+0xF4`, actor = objeto `+8`, posición actor
 `+0xDC` (FVector). A confirmar en la 360.
 
@@ -278,7 +278,7 @@ de después.
 
 ## La selección en 3D (2026-11-24, `mk9_select_preview.cpp`)
 
-F2 > Controles, "Personajes en 3D en la selección" (`mk9_select_preview`, apagada de fábrica, se prende y se apaga en
+F2 > Juego, "Personajes en 3D en la selección" (`mk9_select_preview`, apagada de fábrica, se prende y se apaga en
 vivo): en la selección de personaje (estado 7) cada lado muestra a su luchador en 3D en vez de su ilustración, con el
 traje que se está eligiendo, en guardia, y al elegirlo se burla de su rival. Sólo offline.
 
@@ -387,3 +387,33 @@ traje que se está eligiendo, en guardia, y al elegirlo se burla de su rival. S�
   `mk9_select_preview_test_toggle=600,900` (la opción dada vuelta en esos cuadros), `mk9_select_preview_turn`,
   `mk9_select_preview_place`, `mk9_select_preview_lights`, `mk9_select_preview_test_survey`. El registro de nativas con
   sus argumentos (`mk9_native_log_args`) mostró la elección y el menú de trajes.
+
+## Los especiales, el dibujo del cuadro y la memoria (2026-12-23)
+
+**Los especiales y las cadenas.** Cada cuadro, `sub_823D3720` prueba por luchador `sub_823D2A60` (los especiales: la lista
+en +29988, cuántos en +30188) y después `sub_823D0F20` (golpes y cadenas). Cada especial: +80 cuántos cuadros vale la
+secuencia, +116 el botón, +120 las direcciones, +124 si también vale al soltar. El objeto del jugador está en +30264
+(vtable `0x820045A0`): +28 = `sub_82A06A80`, apretado en este cuadro; +44 = `sub_82A07B38`, soltado en este cuadro. Las
+direcciones las mira `sub_82A04AB8`. Dentro de un combo el guion del golpe llama a la nativa `0x824881B8`
+(`sub_82A0C9C0(jugador, botón, valen los dos, ...)`).
+
+**El último filtro de la escena** (suaviza los bordes y mezcla el desenfoque). En las peleas 1 contra 1 son dos dibujos con
+máscara: PS `8C64092FD294B9C1` (los luchadores, stencil igual a 0x80) y PS `D2777B36A03EE7E4` (el escenario, distinto). Con
+cuatro luchadores y en los escenarios más pesados es uno solo, PS `B5768AE2A7CD55E9`. El paso hasta los píxeles vecinos sale
+de la constante `TargetDimensions`, que el juego llena con 1280x720: el renderer la cambia por la resolución interna.
+
+**Del juego al hilo de render.** `sub_828A42E0` es el Draw del viewport. `sub_8284E880` arma el pedido de la escena (vtable
+`0x8211D330`), cuyo trabajo `sub_8284E450` dibuja la escena (`sub_8284DB10`) y después las dos listas de lo que dejaron los
+canvas: la 0 en `0x833EDD10` (cuántos en `0x833EDE9C`) y la 1 en `0x833EDC08` (`0x833EDEA0`), con
+`sub_826009F0(cuál)`; `sub_825B2958(cuál)` las vacía. Las llenan los pedidos `sub_8258A1A0` y `sub_8258A1E0`. La cola es
+un anillo en `0x8341E4E0` (`sub_82360D20(salida, cola, bytes)` reserva; al terminar, `lwsync` y la suma en +8).
+
+**La memoria del juego.** El GMalloc de UE3 (puntero en `0x833D9074`) pide a `sub_829AE668(montón, tamaño, alineación)` y
+devuelve con `sub_829AF0E0(bloque)`. Hasta 2 KB: `sub_82AC3548` y `sub_82AC3E70` (montón `0x83423C20`). Hasta 256 KB:
+`sub_82A500A8` y `sub_82A4FE30` (montón `0x83423BE0`). Más: `sub_82A4D130` y `sub_82A4CF20`. Las listas de bloques libres
+son sin candado ({secuencia 16 | cuántos 16, puntero 32}: `sub_82A49558` saca, `sub_82A503D8` pone, `sub_82AC1B70` rellena), y
+los superbloques llevan un candado por número de hilo (`sub_82AC2D38`, `sub_82AC2E80`). `mk9_heap_check` los vigila.
+
+**La recolección de basura** (`sub_826DD740(marcas, completa)`): las raíces son las de `RF_RootSet` (0x4000) y las que se
+le piden, siempre `RF_Native`. A veces corre con paquetes en la lista de carga: están pedidos en ese mismo cuadro y sin
+empezar, así que no hay nada a medio cargar.

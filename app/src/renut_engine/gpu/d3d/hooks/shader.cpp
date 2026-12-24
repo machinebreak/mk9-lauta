@@ -251,6 +251,30 @@ void DestroyShaderRecord(ShaderRecord *shader) {
 
 namespace {
 
+// mk9-lauta (2026-12-23, #43): the register of a pixel shader's constant "TargetDimensions", by the names its container
+// has, or -1. Four of MK9's shaders have it, the ones of the scene's last pass (one for the fighters and one for the
+// stage; one for both in tag fights and on the heavier stages; one with motion blur): the step from a pixel to its
+// neighbours, (1/1280, 0, 0, 1/720), which the draw makes one of the target's own (draw.cpp).
+int NeighbourStepRegister(const uint8_t *container, u32 virtual_size) {
+  static constexpr char kName[] = "TargetDimensions";
+  auto word = [container](u32 at) {
+    return u32(container[at]) << 24 | u32(container[at + 1]) << 16 | u32(container[at + 2]) << 8 | container[at + 3];
+  };
+  const u32 table = word(16) + 4;  // ShaderContainer::constantTableOffset, past the size before the table
+  if (virtual_size < 40 || word(16) == 0 || table > virtual_size - 28)
+    return -1;
+  const u32 count = word(table + 12), infos = table + word(table + 16);
+  if (count > 512 || infos > virtual_size || count * 20 > virtual_size - infos)
+    return -1;
+  for (u32 i = 0; i < count; ++i) {
+    const u32 info = infos + i * 20, name = table + word(info);
+    const u32 set = word(info + 4) >> 16, reg = word(info + 4) & 0xFFFF;
+    if (set == 2 && reg < 256 && name <= virtual_size - sizeof(kName) && !std::memcmp(container + name, kName, sizeof(kName)))
+      return int(reg);
+  }
+  return -1;
+}
+
 u32 CreateShaderRecord(const be_u32 *function, bool pixel) {
   if (!function)
     return 0;
@@ -272,6 +296,8 @@ u32 CreateShaderRecord(const be_u32 *function, bool pixel) {
 
   shader->hash = HashShaderContainer(container);
   shader->entry = FindShaderEntry(shader->hash);
+  if (pixel)
+    shader->neighbour_step = NeighbourStepRegister(container, header->virtualSize);
   if (!shader->entry)
     CaptureMissingShader(container, pixel, shader->hash);
   PipelineShaderLoaded(shader->entry);
@@ -308,8 +334,10 @@ void RegisterGuestShader(u32 shader_va, u32 physical_va, bool pixel) {
   if (!FindShaderEntry(hash))
     CaptureMissingShader(container.data(), pixel, hash);
 
+  const int neighbour_step = pixel ? NeighbourStepRegister(container.data(), virtual_size) : -1;
+
   // In order with the draws that use it (render thread).
-  render_thread::Queue([shader_va, pixel, hash, kind] {
+  render_thread::Queue([shader_va, pixel, hash, kind, neighbour_step] {
     auto &shader = g_guest_shaders[shader_va];
     if (shader && shader->hash == hash && shader->kind == kind)
       return;
@@ -322,6 +350,7 @@ void RegisterGuestShader(u32 shader_va, u32 physical_va, bool pixel) {
     shader->self_va = shader_va;
     shader->hash = hash;
     shader->entry = FindShaderEntry(hash);
+    shader->neighbour_step = neighbour_step;
     PipelineShaderLoaded(shader->entry);
   });
 }

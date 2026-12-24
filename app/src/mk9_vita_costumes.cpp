@@ -37,6 +37,7 @@ bool PackMissing() { return false; }
 
 #include "miniz.h"
 #include "mk9_fetch_window.h"
+#include "mk9_package.h"
 #include "mk9_platform.h"
 #include "mk9_updater.h"
 #include "online/i18n.h"
@@ -72,17 +73,17 @@ constexpr const char* kPackSha = "e96f7e310f900f340f8149fdfa11979c4b1d279677e0c2
 constexpr uint64_t kPackSize = 15309810;
 
 namespace fs = std::filesystem;
+using package::Be16;
+using package::Be32;
+using package::Be64;
+using package::PackageImage;
 
 constexpr std::string_view kGameMount = "\\Device\\Harddisk0\\Partition1";
-constexpr uint32_t kPackageTag = 0x9E2A83C1;
 
 std::atomic<bool> g_installed{false};
 std::atomic<uint32_t> g_signature{0};
 std::string g_summary;
 
-uint16_t Be16(const uint8_t* p) { return uint16_t((p[0] << 8) | p[1]); }
-uint32_t Be32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
-uint64_t Be64(const uint8_t* p) { return (uint64_t(Be32(p)) << 32) | Be32(p + 4); }
 
 // A reader over the bundle and the patches: every read checked against the end.
 struct Reader {
@@ -104,174 +105,6 @@ struct Reader {
   }
   const uint8_t* Bytes(size_t n) { return Need(n) ? (p += n, p - n) : nullptr; }
 };
-
-// ---------------------------------------------------------------------------------------------------------------------
-// LZO1X, the game's package compression: lzo1x_decompress_safe's state machine (every read and write checked).
-
-bool Lzo1x(const uint8_t* src, size_t src_len, uint8_t* dst, size_t dst_len) {
-  const uint8_t* ip = src;
-  const uint8_t* const ip_end = src + src_len;
-  uint8_t* op = dst;
-  uint8_t* const op_end = dst + dst_len;
-  size_t t = 0;
-  auto have = [&](size_t n) { return size_t(ip_end - ip) >= n; };
-  auto room = [&](size_t n) { return size_t(op_end - op) >= n; };
-  auto literals = [&](size_t n) {
-    if (!have(n) || !room(n)) return false;
-    std::memcpy(op, ip, n);
-    op += n;
-    ip += n;
-    return true;
-  };
-  auto run = [&](size_t base, size_t& out) {  // a length's 0 bytes (255 each), then its last byte
-    size_t n = 0;
-    while (true) {
-      if (!have(1)) return false;
-      if (*ip != 0) break;
-      n += 255;
-      ++ip;
-    }
-    out = n + base + *ip++;
-    return true;
-  };
-  auto copy = [&](size_t back, size_t n) {  // from 'back' bytes before (may overlap the bytes it writes)
-    if (back == 0 || back > size_t(op - dst) || !room(n)) return false;
-    const uint8_t* from = op - back;
-    for (size_t i = 0; i < n; ++i) *op++ = from[i];
-    return true;
-  };
-  enum { kLoop, kFirstLiteralRun, kMatch, kMatchDone, kMatchNext } state = kLoop;
-  if (!have(1)) return false;
-  if (*ip > 17) {
-    t = size_t(*ip++) - 17;
-    if (t < 4) {
-      state = kMatchNext;
-    } else {
-      if (!literals(t)) return false;
-      state = kFirstLiteralRun;
-    }
-  }
-  while (true) {
-    switch (state) {
-      case kLoop:
-        if (!have(1)) return false;
-        t = *ip++;
-        if (t >= 16) {
-          state = kMatch;
-          break;
-        }
-        if (t == 0 && !run(15, t)) return false;
-        if (!literals(t + 3)) return false;
-        state = kFirstLiteralRun;
-        break;
-      case kFirstLiteralRun: {
-        if (!have(2)) return false;
-        t = *ip++;
-        if (t >= 16) {
-          state = kMatch;
-          break;
-        }
-        const size_t back = 1 + 0x0800 + (t >> 2) + (size_t(*ip++) << 2);
-        if (!copy(back, 3)) return false;
-        state = kMatchDone;
-        break;
-      }
-      case kMatch: {
-        if (t >= 64) {
-          if (!have(1)) return false;
-          const size_t back = 1 + ((t >> 2) & 7) + (size_t(*ip++) << 3);
-          if (!copy(back, (t >> 5) + 1)) return false;
-        } else if (t >= 32) {
-          t &= 31;
-          if (t == 0 && !run(31, t)) return false;
-          if (!have(2)) return false;
-          const size_t back = 1 + (ip[0] >> 2) + (size_t(ip[1]) << 6);
-          ip += 2;
-          if (!copy(back, t + 2)) return false;
-        } else if (t >= 16) {
-          const size_t far = (t & 8) << 11;
-          t &= 7;
-          if (t == 0 && !run(7, t)) return false;
-          if (!have(2)) return false;
-          const size_t back = far + (ip[0] >> 2) + (size_t(ip[1]) << 6);
-          ip += 2;
-          if (back == 0) return op == op_end;  // the end of the stream: all of the block written
-          if (!copy(back + 0x4000, t + 2)) return false;
-        } else {
-          if (!have(1)) return false;
-          const size_t back = 1 + (t >> 2) + (size_t(*ip++) << 2);
-          if (!copy(back, 2)) return false;
-        }
-        state = kMatchDone;
-        break;
-      }
-      case kMatchDone:
-        t = ip[-2] & 3;
-        state = t == 0 ? kLoop : kMatchNext;
-        break;
-      case kMatchNext:
-        if (!literals(t) || !have(1)) return false;
-        t = *ip++;
-        state = kMatch;
-        break;
-    }
-  }
-}
-
-// A package's decompressed image, the coordinates the patches copy from: the file's bytes up to its first chunk's
-// uncompressed offset (the summary), then each LZO chunk decompressed at its offset.
-bool PackageImage(const std::string& raw, std::vector<uint8_t>& img, std::string& why) {
-  const auto* d = reinterpret_cast<const uint8_t*>(raw.data());
-  const size_t n = raw.size();
-  if (n < 64 || Be32(d) != kPackageTag) return why = "no es un paquete del juego", false;
-  const int32_t folder = int32_t(Be32(d + 20));
-  if (folder < 0 || folder > 256) return why = "encabezado raro", false;
-  const size_t flags_at = 24 + size_t(folder);
-  size_t table = 0, count = 0;
-  for (size_t p = flags_at + 32; p + 24 <= std::min<size_t>(n, 0x400); ++p) {  // the compression flags (2), the count
-    if (Be32(d + p) != 2) continue;
-    const uint32_t c = Be32(d + p + 4);
-    if (c == 0 || c >= 4096) continue;
-    const uint32_t us = Be32(d + p + 12), co = Be32(d + p + 16);
-    if (us == 0 || us > 0x200000 || co == 0 || co + 4 > n || Be32(d + co) != kPackageTag) continue;
-    table = p + 8;
-    count = c;
-    break;
-  }
-  if (!table || table + 16 * count > n) return why = "sin tabla de bloques", false;
-  size_t size = 0;
-  for (size_t i = 0; i < count; ++i) {
-    size = std::max<size_t>(size, size_t(Be32(d + table + 16 * i)) + Be32(d + table + 16 * i + 4));
-  }
-  const size_t first = Be32(d + table);
-  if (first > n || first > size || size > (1u << 30)) return why = "tabla de bloques rara", false;
-  img.assign(size, 0);
-  std::memcpy(img.data(), d, first);
-  for (size_t i = 0; i < count; ++i) {
-    const size_t uo = Be32(d + table + 16 * i), us = Be32(d + table + 16 * i + 4), co = Be32(d + table + 16 * i + 8);
-    if (co + 16 > n || Be32(d + co) != kPackageTag) return why = "bloque roto", false;
-    const size_t block = Be32(d + co + 4), usize = Be32(d + co + 12);
-    if (block == 0 || usize < us || uo + us > size) return why = "bloque roto", false;
-    const size_t blocks = (usize + block - 1) / block;
-    size_t p = co + 16 + 8 * blocks, out = uo;
-    if (p > n) return why = "bloque roto", false;
-    std::vector<uint8_t> tail;
-    for (size_t b = 0; b < blocks; ++b) {
-      const size_t bc = Be32(d + co + 16 + 8 * b), bu = Be32(d + co + 16 + 8 * b + 4);
-      if (p + bc > n) return why = "bloque cortado", false;
-      if (out + bu <= uo + us) {
-        if (!Lzo1x(d + p, bc, img.data() + out, bu)) return why = "LZO roto", false;
-      } else {  // the chunk's last block past its size (never in the game's): through a buffer
-        tail.assign(bu, 0);
-        if (!Lzo1x(d + p, bc, tail.data(), bu)) return why = "LZO roto", false;
-        std::memcpy(img.data() + out, tail.data(), std::min(bu, uo + us - out));
-      }
-      p += bc;
-      out += bu;
-    }
-  }
-  return true;
-}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The bundle: 'MK9V' u32 version; u32 costumes; per costume: u16+key, u32 DLC id, u16 INI edits (u8 kind: 0 a line
@@ -508,6 +341,41 @@ bool Made(const fs::path& file, const Patch& patch) {
   if (fs::file_size(file, ec) != patch.size || ec) return false;
   std::string mark;
   return ReadAll(Mark(file), mark) && mark == Hex(patch.sha, 32);
+}
+
+// mk9-lauta (2026-12-23): a slip in a published patch, corrected in the package it made. The pack stays the same: its
+// packages' SHA-256 are the set's signature, which the rooms compare, and with others this version could not play online
+// with the 1.4.8.
+struct Correction {
+  std::string_view file;
+  uint64_t offset;
+  std::string_view was, is;  // of the same length
+};
+constexpr Correction kCorrections[] = {
+    // Reptile MK3 (issue #45): his script asks for the mask he takes off when he wins by the MK1 costume's name, and the
+    // package has it by its own: a piece without a mesh, and the game froze looking for its bones (jobs.toml).
+    {"CHAR_Reptile_E.xxx", 0x7A00B3, "RE_C_Cowl_Sk", "RE_E_Cowl_Sk"},
+};
+
+void Correct(const fs::path& file) {
+  const std::string name = rex::path_to_utf8(file.filename());
+  for (const Correction& c : kCorrections) {
+    if (name != c.file) continue;
+    std::string now(c.was.size(), '\0');
+    {
+      std::ifstream in(file, std::ios::binary);
+      if (!in.seekg(std::streamoff(c.offset)) || !in.read(now.data(), std::streamsize(now.size())) || now != c.was) continue;
+    }
+    std::fstream out(file, std::ios::binary | std::ios::in | std::ios::out);
+    out.seekp(std::streamoff(c.offset));
+    out.write(c.is.data(), std::streamsize(c.is.size()));
+    out.flush();
+    if (out) {
+      REXLOG_INFO("[costumes] {} corrected: {} -> {}", name, c.was, c.is);
+    } else {
+      REXLOG_WARN("[costumes] {} could not be corrected ({} -> {})", name, c.was, c.is);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -958,6 +826,7 @@ void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::pat
         }
         ++made;
       }
+      Correct(folder / rex::to_path(p.target));
       mine.emplace_back(p.target.substr(p.target.rfind('/') + 1), p.size);
     }
     if (!ok) continue;

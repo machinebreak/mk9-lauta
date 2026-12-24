@@ -3,6 +3,7 @@
 #include "online/stats.h"
 
 #include "mk9_platform.h"
+#include "online/fight_state.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -46,8 +47,8 @@ void LoadLocked() {
       m.at = j.value("at", int64_t(0));
       m.rival = j.value("rival", "");
       m.rival_country = j.value("cc", "");
-      m.mine = j.value("mine", "");
-      m.theirs = j.value("theirs", "");
+      m.mine = fight_state::DisplayName(j.value("mine", ""));  // (mk9-lauta, 2026-12-22: "Cyberzero", as it was kept)
+      m.theirs = fight_state::DisplayName(j.value("theirs", ""));
       m.result = j.value("result", 0);
     } catch (const std::exception&) {
       continue;

@@ -91,7 +91,9 @@ const uint32_t XAPC::kDummyRundownRoutine;
 
 using namespace rex::literals;
 
-uint32_t next_xthread_id_ = 0;
+// mk9-lauta (2026-12-23): atomic: two threads made at the same instant could get the same id, and the game's memory
+// allocator, whose lock is by thread id, would have let both in at once.
+std::atomic<uint32_t> next_xthread_id_{0};
 
 XThread::XThread(KernelState* kernel_state)
     : XObject(kernel_state, kObjectType), guest_thread_(true) {}

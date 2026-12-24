@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "ui/hub.h"
+
 namespace mk9::options_ui {
 
 // Once (any thread): the window goes into the overlay.
@@ -24,7 +26,13 @@ bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values
 // mk9-lauta: the overlay windows' text size (mk9_ui_scale; inside an overlay frame, on the UI thread).
 float UiScale();
 
-// mk9-lauta (2026-11-16): the window opens (any thread; at its next frame) on its Apóyame tab (the main menu's Apoyar).
+// mk9-lauta (2026-11-16): the menu opens (any thread; at its next frame) on its support page (the main menu's Apoyar).
 void OpenSupport();
+
+// mk9-lauta (2026-12-22): for the menu (ui/hub.h; UI thread, inside its frame): the options' page, about and support;
+// and whether a key is being chosen for an action (the menu's own keys wait), and that let go of.
+void DrawPage(ui::hub::Page page);
+bool Capturing();
+void StopCapture();
 
 }  // namespace mk9::options_ui

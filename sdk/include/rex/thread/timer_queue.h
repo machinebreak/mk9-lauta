@@ -75,4 +75,8 @@ std::weak_ptr<TimerQueueWaitItem> QueueTimerRecurring(std::function<void(void*)>
                                                       TimerQueueWaitItem::clock::time_point due,
                                                       TimerQueueWaitItem::clock::duration interval);
 
+// mk9-lauta (2026-12-23): no timer fires while held (the game out of a phone's screen, all its threads parked: its
+// 1 ms clock would go on waking the processor up). Then the recurring ones go on from that moment.
+void HoldTimers(bool hold);
+
 }  // namespace rex::thread

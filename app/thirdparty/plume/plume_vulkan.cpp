@@ -14,7 +14,9 @@
 #include <cmath>
 #include <climits>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <unordered_map>
@@ -59,6 +61,39 @@ namespace plume {
     void SetVulkanPipelineRobustnessOff(bool enabled) {
         PipelineRobustnessOff.store(enabled, std::memory_order_relaxed);
     }
+
+    static std::atomic<bool> SerialPipelines{ false };  // mk9-lauta
+    static std::mutex SerialPipelinesMutex;
+
+    void SetVulkanSerialPipelines(bool enabled) {
+        SerialPipelines.store(enabled, std::memory_order_relaxed);
+    }
+
+    static std::atomic<bool> TilePasses{ false };  // mk9-lauta
+
+    void SetVulkanTilePasses(bool enabled) {
+        TilePasses.store(enabled, std::memory_order_relaxed);
+    }
+
+    static std::unique_lock<std::mutex> LockSerialPipelines() {
+        return SerialPipelines.load(std::memory_order_relaxed) ? std::unique_lock(SerialPipelinesMutex) : std::unique_lock<std::mutex>();
+    }
+
+    // mk9-lauta (2026-12-23): MK9_TRACE_PASSES=<file> in the environment (a test): for a tenth of a second of every ten,
+    // what the command lists do to the images: each pass with its attachments, clears and draws, and the barriers and
+    // copies between them. tools/android/pass_report.py says from it what a phone's GPU, which draws by tiles, reads
+    // and writes back in a frame.
+    static bool TracePasses = false;
+
+    static FILE *PassTraceFile() {
+        static FILE *file = []() -> FILE * {
+            const char *path = std::getenv("MK9_TRACE_PASSES");
+            return (path != nullptr) && (path[0] != 0) ? std::fopen(path, "w") : nullptr;
+        }();
+        return file;
+    }
+
+#   define PLUME_TRACE(...) do { if (TracePasses) fprintf(PassTraceFile(), __VA_ARGS__); } while (0)
 
     // Writes that may have happened while an image was in this layout. Layouts that only read need no
     // memory dependency (an execution dependency covers write-after-read); unknown contents need none.
@@ -227,7 +262,9 @@ namespace plume {
     };
 
     static constexpr char PipelineCacheMagic[4] = { 'P', 'L', 'P', 'C' };
-    static constexpr uint32_t PipelineCacheVersion = 1;
+    // mk9-lauta (2026-12-22): 2: every shader of Renut's changed (render/spirv_adapt.h), and the old ones' pipelines
+    // would stay in the file for nothing.
+    static constexpr uint32_t PipelineCacheVersion = 2;
 
     static uint64_t fnv1a64(uint64_t hash, const void *data, size_t size) {
         const uint8_t *bytes = static_cast<const uint8_t *>(data);
@@ -237,6 +274,42 @@ namespace plume {
         }
 
         return hash;
+    }
+
+    // mk9-lauta (2026-12-22): tests: the GPU without the features MK9_TEST_GPU_LACKS names ("multiViewport,depthClamp"):
+    // what a phone's GPU is asked for, seen on a PC with the validation layer (docs/android/gpus.md).
+    static void removeTestFeatures(VkPhysicalDeviceFeatures &features) {
+        const char *lacks = std::getenv("MK9_TEST_GPU_LACKS");
+        if (lacks == nullptr || *lacks == '\0') {
+            return;
+        }
+
+#   define PLUME_FEATURE(name) { #name, &VkPhysicalDeviceFeatures::name }
+        static const struct { const char *name; VkBool32 VkPhysicalDeviceFeatures::*feature; } known[] = {
+            PLUME_FEATURE(robustBufferAccess), PLUME_FEATURE(geometryShader), PLUME_FEATURE(tessellationShader),
+            PLUME_FEATURE(sampleRateShading), PLUME_FEATURE(dualSrcBlend), PLUME_FEATURE(logicOp),
+            PLUME_FEATURE(multiDrawIndirect), PLUME_FEATURE(depthClamp), PLUME_FEATURE(fillModeNonSolid),
+            PLUME_FEATURE(depthBounds), PLUME_FEATURE(wideLines), PLUME_FEATURE(alphaToOne), PLUME_FEATURE(multiViewport),
+            PLUME_FEATURE(samplerAnisotropy), PLUME_FEATURE(textureCompressionBC),
+            PLUME_FEATURE(textureCompressionASTC_LDR), PLUME_FEATURE(occlusionQueryPrecise),
+            PLUME_FEATURE(pipelineStatisticsQuery), PLUME_FEATURE(vertexPipelineStoresAndAtomics),
+            PLUME_FEATURE(shaderTessellationAndGeometryPointSize), PLUME_FEATURE(shaderImageGatherExtended),
+            PLUME_FEATURE(shaderStorageImageExtendedFormats), PLUME_FEATURE(shaderStorageImageMultisample),
+            PLUME_FEATURE(shaderStorageImageReadWithoutFormat), PLUME_FEATURE(shaderStorageImageWriteWithoutFormat),
+            PLUME_FEATURE(shaderClipDistance), PLUME_FEATURE(shaderCullDistance), PLUME_FEATURE(shaderFloat64),
+            PLUME_FEATURE(shaderInt64), PLUME_FEATURE(shaderInt16), PLUME_FEATURE(shaderResourceResidency),
+            PLUME_FEATURE(shaderResourceMinLod), PLUME_FEATURE(sparseBinding), PLUME_FEATURE(variableMultisampleRate),
+            PLUME_FEATURE(inheritedQueries),
+        };
+#   undef PLUME_FEATURE
+
+        const std::string list = std::string(",") + lacks + ",";
+        for (const auto &entry : known) {
+            if (list.find(std::string(",") + entry.name + ",") != std::string::npos) {
+                features.*(entry.feature) = VK_FALSE;
+                fprintf(stderr, "MK9_TEST_GPU_LACKS: the GPU without %s.\n", entry.name);
+            }
+        }
     }
 
 #if defined(__SWITCH__)
@@ -352,6 +425,8 @@ namespace plume {
         VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
         // banjo-nx (2026-10-17): per-pipeline robustness (SetVulkanPipelineRobustnessOff).
         VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME,
+        // mk9-lauta (2026-12-22): ASTC texels of 8 bits a component (VulkanTextureView).
+        VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME,
 #   if !defined(__SWITCH__)
         VK_KHR_PRESENT_ID_EXTENSION_NAME,
         VK_KHR_PRESENT_WAIT_EXTENSION_NAME,
@@ -529,6 +604,10 @@ namespace plume {
             return VK_FORMAT_BC7_UNORM_BLOCK;
         case RenderFormat::BC7_UNORM_SRGB:
             return VK_FORMAT_BC7_SRGB_BLOCK;
+        case RenderFormat::ASTC_4X4_UNORM:
+            return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+        case RenderFormat::ASTC_4X4_UNORM_SRGB:
+            return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
         default:
             assert(false && "Unknown format.");
             return VK_FORMAT_UNDEFINED;
@@ -1428,6 +1507,15 @@ namespace plume {
         viewInfo.subresourceRange.baseArrayLayer = desc.arrayIndex;
         viewInfo.subresourceRange.layerCount = arraySize;
 
+        // mk9-lauta (2026-12-22): 8 bits a component is all these textures have, and what a Mali keeps in its texture
+        // cache is half as large with them as with the 16-bit floats ASTC's texels are otherwise. (The sRGB ones are.)
+        VkImageViewASTCDecodeModeEXT decodeMode = {};
+        if (texture->device->astcDecodeModeSupported && viewInfo.format == VK_FORMAT_ASTC_4x4_UNORM_BLOCK) {
+            decodeMode.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT;
+            decodeMode.decodeMode = VK_FORMAT_R8G8B8A8_UNORM;
+            viewInfo.pNext = &decodeMode;
+        }
+
         VkResult res = vkCreateImageView(texture->device->vk, &viewInfo, nullptr, &vk);
         if (res != VK_SUCCESS) {
             fprintf(stderr, "vkCreateImageView failed with error code 0x%X.\n", res);
@@ -1526,7 +1614,9 @@ namespace plume {
         VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo = {};
         if (descriptorSetDesc.lastRangeIsBoundless && (descriptorSetDesc.descriptorRangesCount > 0)) {
             bindingFlags.clear();
-            bindingFlags.resize(descriptorSetDesc.descriptorRangesCount, 0);
+            // mk9-lauta (2026-12-22): the ranges before the last one as well: Renut's draws have their samplers and their
+            // textures in one set (render/pipeline.cpp, BuildDrawLayout), written while earlier frames use it.
+            bindingFlags.resize(descriptorSetDesc.descriptorRangesCount, VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
             bindingFlags[descriptorSetDesc.descriptorRangesCount - 1] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
 
             flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
@@ -1660,7 +1750,11 @@ namespace plume {
         samplerInfo.addressModeW = toVk(desc.addressW, device->capabilities.samplerMirrorClampToEdge);
         samplerInfo.mipLodBias = desc.mipLODBias;
         samplerInfo.anisotropyEnable = desc.anisotropyEnabled;
-        samplerInfo.maxAnisotropy = float(desc.maxAnisotropy);
+        // mk9-lauta (2026-12-22): up to what the GPU takes (1 on the Adreno 650's driver and the PowerVR GE8320's)
+        samplerInfo.maxAnisotropy = std::clamp(float(desc.maxAnisotropy), 1.0f, std::max(device->physicalDeviceProperties.limits.maxSamplerAnisotropy, 1.0f));
+        if (samplerInfo.maxAnisotropy <= 1.0f || !device->samplerAnisotropySupported) {
+            samplerInfo.anisotropyEnable = VK_FALSE;
+        }
         samplerInfo.compareEnable = desc.comparisonEnabled;
         samplerInfo.compareOp = toVk(desc.comparisonFunc);
         samplerInfo.minLod = desc.minLOD;
@@ -1735,6 +1829,7 @@ namespace plume {
         }
 #   endif
 
+        std::unique_lock<std::mutex> serial = LockSerialPipelines();
         VkResult res = vkCreateComputePipelines(device->vk, device->pipelineCache, 1, &pipelineInfo, nullptr, &vk);
 #   if defined(__SWITCH__)
         if (countMisses) {
@@ -1847,19 +1942,18 @@ namespace plume {
             inputAssembly.primitiveRestartEnable = VK_TRUE;
         }
 
-        uint32_t renderTargetCount = desc.renderTargetCount;
-        if (renderTargetCount == 0 && desc.depthTargetFormat != RenderFormat::UNKNOWN) {
-            renderTargetCount = 1;
-        }
-
+        // mk9-lauta (2026-12-22): one viewport and scissor, for every color target (they were one a target). A viewport
+        // is chosen by the index a shader writes, which none here does, not by the target; more than one needs the
+        // multiViewport feature, which two thirds of the phones lack, and each had to be set before the draw.
         VkPipelineViewportStateCreateInfo viewportState = {};
         viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = renderTargetCount;
-        viewportState.scissorCount = renderTargetCount;
+        viewportState.viewportCount = 1;
+        viewportState.scissorCount = 1;
 
         VkPipelineRasterizationStateCreateInfo rasterization = {};
         rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterization.depthClampEnable = !desc.depthClipEnabled;
+        // mk9-lauta (2026-12-22): where the GPU has it (one phone in ten does not); without it depth is clipped.
+        rasterization.depthClampEnable = !desc.depthClipEnabled && device->depthClampSupported;
         rasterization.rasterizerDiscardEnable = VK_FALSE;
         rasterization.polygonMode = VK_POLYGON_MODE_FILL;
         rasterization.lineWidth = 1.0f;
@@ -2034,6 +2128,7 @@ namespace plume {
             pipelineInfo.pNext = &robustnessInfo;
         }
 
+        std::unique_lock<std::mutex> serial = LockSerialPipelines();
         VkResult res = vkCreateGraphicsPipelines(device->vk, device->pipelineCache, 1, &pipelineInfo, nullptr, &vk);
 #   if defined(__SWITCH__)
         if (countMisses) {
@@ -2047,6 +2142,7 @@ namespace plume {
     }
 
     VulkanGraphicsPipeline::~VulkanGraphicsPipeline() {
+        std::unique_lock<std::mutex> serial = LockSerialPipelines();  // mk9-lauta (2026-12-23): nor destroyed meanwhile
         if (vk != VK_NULL_HANDLE) {
             vkDestroyPipeline(device->vk, vk, nullptr);
         }
@@ -3054,10 +3150,7 @@ namespace plume {
         depthAttachmentReadOnly = desc.depthAttachmentReadOnly;
 
         VkResult res;
-        std::vector<VkAttachmentDescription> attachments;
-        std::vector<VkAttachmentReference> colorReferences;
         std::vector<VkImageView> imageViews;
-        VkAttachmentReference depthReference = {};
         for (uint32_t i = 0; i < desc.colorAttachmentsCount; i++) {
             const VulkanTexture *colorAttachment;
             VkImageView colorAttachmentImageView;
@@ -3076,9 +3169,15 @@ namespace plume {
             colorAttachments.emplace_back(colorAttachment);
             imageViews.emplace_back(colorAttachmentImageView);
 
+            // mk9-lauta (2026-12-22): what every attachment covers (it was the first one's size): a framebuffer larger
+            // than one of its attachments is not valid, and a phone's tiles then have nothing behind them there.
             if (i == 0) {
                 width = uint32_t(colorAttachment->desc.width);
                 height = colorAttachment->desc.height;
+            }
+            else {
+                width = std::min(width, uint32_t(colorAttachment->desc.width));
+                height = std::min(height, uint32_t(colorAttachment->desc.height));
             }
 
             VkAttachmentReference reference = {};
@@ -3124,6 +3223,10 @@ namespace plume {
             if (desc.colorAttachmentsCount == 0) {
                 width = uint32_t(depthAttachment->desc.width);
                 height = depthAttachment->desc.height;
+            }
+            else {
+                width = std::min(width, uint32_t(depthAttachment->desc.width));  // mk9-lauta (2026-12-22): as above
+                height = std::min(height, uint32_t(depthAttachment->desc.height));
             }
 
             depthReference.attachment = uint32_t(attachments.size());
@@ -3196,6 +3299,61 @@ namespace plume {
         if (renderPass != VK_NULL_HANDLE) {
             vkDestroyRenderPass(device->vk, renderPass, nullptr);
         }
+
+        for (const auto &clearing : clearingPasses) {
+            vkDestroyRenderPass(device->vk, clearing.second, nullptr);
+        }
+    }
+
+    // mk9-lauta (2026-12-23): differs from renderPass in its load operations alone, so the framebuffer and the pipelines
+    // take either.
+    VkRenderPass VulkanFramebuffer::passThatClears(uint32_t clears) const {
+        for (const auto &clearing : clearingPasses) {
+            if (clearing.first == clears) {
+                return clearing.second;
+            }
+        }
+
+        std::vector<VkAttachmentDescription> clearingAttachments = attachments;
+        for (uint32_t i = 0; i < colorAttachments.size(); i++) {
+            if (clears & (1u << i)) {
+                clearingAttachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            }
+        }
+
+        if (depthAttachment != nullptr) {
+            VkAttachmentDescription &depth = clearingAttachments.back();
+            if (clears & (1u << ClearDepthBit)) {
+                depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            }
+
+            if (clears & (1u << ClearStencilBit)) {
+                depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            }
+        }
+
+        VkSubpassDescription subpass = {};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.pColorAttachments = !colorReferences.empty() ? colorReferences.data() : nullptr;
+        subpass.colorAttachmentCount = uint32_t(colorReferences.size());
+        subpass.pDepthStencilAttachment = (depthAttachment != nullptr) ? &depthReference : nullptr;
+
+        VkRenderPassCreateInfo passInfo = {};
+        passInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        passInfo.pAttachments = clearingAttachments.data();
+        passInfo.attachmentCount = uint32_t(clearingAttachments.size());
+        passInfo.pSubpasses = &subpass;
+        passInfo.subpassCount = 1;
+
+        VkRenderPass pass = VK_NULL_HANDLE;
+        VkResult res = vkCreateRenderPass(device->vk, &passInfo, nullptr, &pass);
+        if (res != VK_SUCCESS) {
+            fprintf(stderr, "vkCreateRenderPass failed with error code 0x%X.\n", res);
+            return VK_NULL_HANDLE;
+        }
+
+        clearingPasses.emplace_back(clears, pass);
+        return pass;
     }
 
     uint32_t VulkanFramebuffer::getWidth() const {
@@ -3365,6 +3523,17 @@ namespace plume {
 
     void VulkanCommandList::begin() {
         resetStateCache();
+        pendingClears = 0;
+        discarded.clear();
+        if (PassTraceFile() != nullptr) {
+            const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (TracePasses && (ms % 10000 >= 100)) {
+                PLUME_TRACE("window ends\n");
+                fflush(PassTraceFile());
+            }
+            TracePasses = ms % 10000 < 100;
+            PLUME_TRACE("begin %p\n", (void *)(vk));
+        }
 #if defined(__APPLE__)
         graphicsSet0 = VK_NULL_HANDLE;
         graphicsSet0Layout = VK_NULL_HANDLE;
@@ -3383,7 +3552,8 @@ namespace plume {
     }
 
     void VulkanCommandList::end() {
-        endActiveRenderPass();
+        endActiveRenderPass("end");
+        PLUME_TRACE("end %p\n", (void *)(vk));
 
         VkResult res = vkEndCommandBuffer(vk);
         if (res != VK_SUCCESS) {
@@ -3405,7 +3575,15 @@ namespace plume {
             return;
         }
 
-        endActiveRenderPass();
+        // mk9-lauta (2026-12-23): clears still to come wait for the next pass, unless a barrier is for what they clear.
+        bool clearsWait = (activeRenderPass == VK_NULL_HANDLE) && (pendingClears != 0);
+        for (uint32_t i = 0; (i < textureBarriersCount) && clearsWait; i++) {
+            clearsWait = !targetFramebuffer->contains(static_cast<const VulkanTexture *>(textureBarriers[i].texture));
+        }
+
+        if (!clearsWait) {
+            endActiveRenderPass(textureBarriersCount ? "texture barrier" : "buffer barrier");
+        }
 
         const bool geometryEnabled = queue->device->capabilities.geometryShader;
         const bool rtEnabled = queue->device->capabilities.raytracing;
@@ -3474,6 +3652,11 @@ namespace plume {
             imageMemoryBarrier.subresourceRange.aspectMask = toAspectFlags(interfaceTexture->desc.format, interfaceTexture->desc.flags);
             imageMemoryBarriers.emplace_back(imageMemoryBarrier);
             srcStageMask |= toStageFlags(interfaceTexture->barrierStages, geometryEnabled, rtEnabled);
+            PLUME_TRACE("barrier %p image %p %d to %d\n", (void *)(vk), (void *)(interfaceTexture->vk), int(interfaceTexture->textureLayout), int(textureBarrier.layout));
+            if ((textureBarrier.layout != RenderTextureLayout::COLOR_WRITE) && (textureBarrier.layout != RenderTextureLayout::DEPTH_WRITE)) {
+                takeDiscarded(interfaceTexture);  // something else is about to write it, or to read it as it is
+            }
+
             interfaceTexture->textureLayout = textureBarrier.layout;
             interfaceTexture->barrierStages = stages;
         }
@@ -3528,6 +3711,7 @@ namespace plume {
     void VulkanCommandList::drawInstanced(uint32_t vertexCountPerInstance, uint32_t instanceCount, uint32_t startVertexLocation, uint32_t startInstanceLocation) {
         assert(activeGraphicsPipelineLayout != nullptr);
         checkActiveRenderPass();
+        tracedFirst = (tracedDraws++ == 0) ? vertexCountPerInstance : tracedFirst;
 
         vkCmdDraw(vk, vertexCountPerInstance, instanceCount, startVertexLocation, startInstanceLocation);
     }
@@ -3535,6 +3719,7 @@ namespace plume {
     void VulkanCommandList::drawIndexedInstanced(uint32_t indexCountPerInstance, uint32_t instanceCount, uint32_t startIndexLocation, int32_t baseVertexLocation, uint32_t startInstanceLocation) {
         assert(activeGraphicsPipelineLayout != nullptr);
         checkActiveRenderPass();
+        tracedFirst = (tracedDraws++ == 0) ? indexCountPerInstance : tracedFirst;
 
         vkCmdDrawIndexed(vk, indexCountPerInstance, instanceCount, startIndexLocation, baseVertexLocation, startInstanceLocation);
     }
@@ -3764,7 +3949,12 @@ namespace plume {
     }
 
     void VulkanCommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
-        endActiveRenderPass();
+        // mk9-lauta (2026-12-23): the same targets again: their pass goes on, rather than being written back and read.
+        if ((framebuffer != nullptr) && (framebuffer == targetFramebuffer) && TilePasses.load(std::memory_order_relaxed)) {
+            return;
+        }
+
+        endActiveRenderPass("other targets");
 
         if (framebuffer != nullptr) {
             const VulkanFramebuffer *interfaceFramebuffer = static_cast<const VulkanFramebuffer *>(framebuffer);
@@ -3822,6 +4012,12 @@ namespace plume {
         assert(attachmentIndex < targetFramebuffer->colorAttachments.size());
         assert((clearRectsCount == 0) || (clearRects != nullptr));
 
+        if ((attachmentIndex < std::size(pendingClearColors)) && clearLater(clearRects, clearRectsCount)) {
+            pendingClearColors[attachmentIndex].color = { { colorValue.r, colorValue.g, colorValue.b, colorValue.a } };
+            pendingClears |= 1u << attachmentIndex;
+            return;
+        }
+
         checkActiveRenderPass();
 
         thread_local std::vector<VkClearRect> rectVector;
@@ -3835,6 +4031,7 @@ namespace plume {
         rgba[3] = colorValue.a;
         attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         attachment.colorAttachment = attachmentIndex;
+        PLUME_TRACE("clear %p colour %u after %u draws: %d,%d %ux%u\n", (void *)(vk), attachmentIndex, tracedDraws, rectVector[0].rect.offset.x, rectVector[0].rect.offset.y, rectVector[0].rect.extent.width, rectVector[0].rect.extent.height);
         vkCmdClearAttachments(vk, 1, &attachment, uint32_t(rectVector.size()), rectVector.data());
 #if defined(__APPLE__)
         rebindAfterClear();
@@ -3844,6 +4041,20 @@ namespace plume {
     void VulkanCommandList::clearDepthStencil(bool clearDepth, bool clearStencil, float depthValue, uint32_t stencilValue, const RenderRect *clearRects, uint32_t clearRectsCount) {
         assert(targetFramebuffer != nullptr);
         assert((clearRectsCount == 0) || (clearRects != nullptr));
+
+        if ((targetFramebuffer->depthAttachment != nullptr) && !targetFramebuffer->depthAttachmentReadOnly && clearLater(clearRects, clearRectsCount)) {
+            if (clearDepth) {
+                pendingClearDepth.depthStencil.depth = depthValue;
+                pendingClears |= 1u << VulkanFramebuffer::ClearDepthBit;
+            }
+
+            if (clearStencil) {
+                pendingClearDepth.depthStencil.stencil = stencilValue;
+                pendingClears |= 1u << VulkanFramebuffer::ClearStencilBit;
+            }
+
+            return;
+        }
 
         checkActiveRenderPass();
 
@@ -3861,6 +4072,7 @@ namespace plume {
             attachment.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
         }
 
+        PLUME_TRACE("clear %p depth %u after %u draws: %d,%d %ux%u\n", (void *)(vk), attachment.aspectMask, tracedDraws, rectVector[0].rect.offset.x, rectVector[0].rect.offset.y, rectVector[0].rect.extent.width, rectVector[0].rect.extent.height);
         vkCmdClearAttachments(vk, 1, &attachment, uint32_t(rectVector.size()), rectVector.data());
 #if defined(__APPLE__)
         rebindAfterClear();
@@ -3868,7 +4080,7 @@ namespace plume {
     }
 
     void VulkanCommandList::copyBufferRegion(RenderBufferReference dstBuffer, RenderBufferReference srcBuffer, uint64_t size) {
-        endActiveRenderPass();
+        endActiveRenderPassFor(nullptr, nullptr, "buffer copy");
 
         assert(dstBuffer.ref != nullptr);
         assert(srcBuffer.ref != nullptr);
@@ -3883,7 +4095,8 @@ namespace plume {
     }
 
     void VulkanCommandList::copyTextureRegion(const RenderTextureCopyLocation &dstLocation, const RenderTextureCopyLocation &srcLocation, uint32_t dstX, uint32_t dstY, uint32_t dstZ, const RenderBox *srcBox) {
-        endActiveRenderPass();
+        endActiveRenderPassFor(dstLocation.texture, srcLocation.texture, "copy");
+        PLUME_TRACE("copy %p image %p from %p\n", (void *)(vk), (void *)(dstLocation.texture != nullptr ? static_cast<const VulkanTexture *>(dstLocation.texture)->vk : VK_NULL_HANDLE), (void *)(srcLocation.texture != nullptr ? static_cast<const VulkanTexture *>(srcLocation.texture)->vk : VK_NULL_HANDLE));
         
         assert(dstLocation.type != RenderTextureCopyType::UNKNOWN);
         assert(srcLocation.type != RenderTextureCopyType::UNKNOWN);
@@ -3981,7 +4194,7 @@ namespace plume {
     }
 
     void VulkanCommandList::copyBuffer(const RenderBuffer *dstBuffer, const RenderBuffer *srcBuffer) {
-        endActiveRenderPass();
+        endActiveRenderPassFor(nullptr, nullptr, "buffer copy");
 
         assert(dstBuffer != nullptr);
         assert(srcBuffer != nullptr);
@@ -3996,7 +4209,8 @@ namespace plume {
     }
 
     void VulkanCommandList::copyTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) {
-        endActiveRenderPass();
+        endActiveRenderPassFor(dstTexture, srcTexture, "copy");
+        PLUME_TRACE("copy %p image %p from %p\n", (void *)(vk), (void *)(static_cast<const VulkanTexture *>(dstTexture)->vk), (void *)(static_cast<const VulkanTexture *>(srcTexture)->vk));
 
         assert(dstTexture != nullptr);
         assert(srcTexture != nullptr);
@@ -4165,7 +4379,12 @@ namespace plume {
     }
 
     void VulkanCommandList::discardTexture(const RenderTexture* texture) {
-        // Not required in Vulkan.
+        // Not required in Vulkan. mk9-lauta (2026-12-23): but the next pass on it need not read it (SetVulkanTilePasses).
+        const VulkanTexture *image = static_cast<const VulkanTexture *>(texture);
+        const bool inPass = (activeRenderPass != VK_NULL_HANDLE) && targetFramebuffer->contains(image);
+        if (TilePasses.load(std::memory_order_relaxed) && !inPass && (std::find(discarded.begin(), discarded.end(), image) == discarded.end())) {
+            discarded.push_back(image);
+        }
     }
 
     void VulkanCommandList::resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) {
@@ -4192,15 +4411,115 @@ namespace plume {
             beginInfo.framebuffer = targetFramebuffer->vk;
             beginInfo.renderArea.extent.width = targetFramebuffer->width;
             beginInfo.renderArea.extent.height = targetFramebuffer->height;
+
+            if (!discarded.empty()) {
+                clearDiscarded();
+            }
+
+            VkClearValue clearValues[std::size(pendingClearColors) + 1];
+            const uint32_t clears = pendingClears;
+            if (clears != 0) {
+                const VkRenderPass clearingPass = targetFramebuffer->passThatClears(clears);
+                const uint32_t colorCount = uint32_t(targetFramebuffer->colorAttachments.size());
+                std::copy_n(pendingClearColors, colorCount, clearValues);
+                clearValues[colorCount] = pendingClearDepth;
+                beginInfo.renderPass = (clearingPass != VK_NULL_HANDLE) ? clearingPass : targetFramebuffer->renderPass;
+                beginInfo.pClearValues = clearValues;
+                beginInfo.clearValueCount = colorCount + ((targetFramebuffer->depthAttachment != nullptr) ? 1 : 0);
+                pendingClears = 0;
+            }
+
             vkCmdBeginRenderPass(vk, &beginInfo, VkSubpassContents::VK_SUBPASS_CONTENTS_INLINE);
             activeRenderPass = targetFramebuffer->renderPass;
+            tracedDraws = 0;
+            if (TracePasses) {
+                PLUME_TRACE("pass %p %ux%u", (void *)(vk), targetFramebuffer->width, targetFramebuffer->height);
+                for (const VulkanTexture *color : targetFramebuffer->colorAttachments) {
+                    PLUME_TRACE(" colour %p %d", (void *)(color->vk), int(color->desc.format));
+                }
+                if (targetFramebuffer->depthAttachment != nullptr) {
+                    PLUME_TRACE(" depth%s %p %d", targetFramebuffer->depthAttachmentReadOnly ? "-read" : "", (void *)(targetFramebuffer->depthAttachment->vk), int(targetFramebuffer->depthAttachment->desc.format));
+                }
+                PLUME_TRACE("\n");
+                for (uint32_t i = 0; i < targetFramebuffer->colorAttachments.size(); i++) {
+                    if (clears & (1u << i)) {
+                        PLUME_TRACE("clear %p colour %u after 0 draws: 0,0 %ux%u as it begins\n", (void *)(vk), i, targetFramebuffer->width, targetFramebuffer->height);
+                    }
+                }
+                if ((clears >> VulkanFramebuffer::ClearDepthBit) != 0) {
+                    PLUME_TRACE("clear %p depth %u after 0 draws: 0,0 %ux%u as it begins\n", (void *)(vk), (clears >> VulkanFramebuffer::ClearDepthBit) << 1, targetFramebuffer->width, targetFramebuffer->height);
+                }
+            }
         }
     }
 
-    void VulkanCommandList::endActiveRenderPass() {
+    // mk9-lauta (2026-12-23): whether a clear waits for the pass it is the start of: no draw came before it, and it takes
+    // the whole images.
+    bool VulkanCommandList::clearLater(const RenderRect *clearRects, uint32_t clearRectsCount) const {
+        if ((activeRenderPass != VK_NULL_HANDLE) || !TilePasses.load(std::memory_order_relaxed) || (clearRectsCount > 1)) {
+            return false;
+        }
+
+        return (clearRectsCount == 0) || ((clearRects[0].left <= 0) && (clearRects[0].top <= 0) && (clearRects[0].right >= int32_t(targetFramebuffer->width)) && (clearRects[0].bottom >= int32_t(targetFramebuffer->height)));
+    }
+
+    // Whether discardTexture was given the image, which is then forgotten.
+    bool VulkanCommandList::takeDiscarded(const VulkanTexture *image) {
+        const auto found = std::find(discarded.begin(), discarded.end(), image);
+        if (found == discarded.end()) {
+            return false;
+        }
+
+        discarded.erase(found);
+        return true;
+    }
+
+    // The images of the pass about to begin whose contents nothing needs are cleared to zeros, which costs such a GPU no
+    // more than leaving in them what its tiles held, and shows nothing of it if a draw leaves a pixel out.
+    void VulkanCommandList::clearDiscarded() {
+        for (uint32_t i = 0; i < std::min(targetFramebuffer->colorAttachments.size(), std::size(pendingClearColors)); i++) {
+            if (takeDiscarded(targetFramebuffer->colorAttachments[i]) && !(pendingClears & (1u << i))) {
+                pendingClearColors[i] = {};
+                pendingClears |= 1u << i;
+            }
+        }
+
+        if ((targetFramebuffer->depthAttachment != nullptr) && !targetFramebuffer->depthAttachmentReadOnly && takeDiscarded(targetFramebuffer->depthAttachment)) {
+            if (!(pendingClears & (1u << VulkanFramebuffer::ClearDepthBit))) {
+                pendingClearDepth.depthStencil.depth = 0.0f;
+                pendingClears |= 1u << VulkanFramebuffer::ClearDepthBit;
+            }
+
+            if (!(pendingClears & (1u << VulkanFramebuffer::ClearStencilBit))) {
+                pendingClearDepth.depthStencil.stencil = 0;
+                pendingClears |= 1u << VulkanFramebuffer::ClearStencilBit;
+            }
+        }
+    }
+
+    // Before a copy between these images (null: buffers): clears still to come wait for their pass unless they are of
+    // one of them.
+    void VulkanCommandList::endActiveRenderPassFor(const RenderTexture *first, const RenderTexture *second, const char *why) {
+        if ((activeRenderPass == VK_NULL_HANDLE) && (pendingClears != 0)) {
+            const VulkanTexture *images[] = { static_cast<const VulkanTexture *>(first), static_cast<const VulkanTexture *>(second) };
+            if (std::none_of(std::begin(images), std::end(images), [this](const VulkanTexture *image) { return (image != nullptr) && targetFramebuffer->contains(image); })) {
+                return;
+            }
+        }
+
+        endActiveRenderPass(why);
+    }
+
+    void VulkanCommandList::endActiveRenderPass(const char *why) {
+        if ((activeRenderPass == VK_NULL_HANDLE) && (pendingClears != 0)) {
+            checkActiveRenderPass();  // the clears alone
+        }
+
         if (activeRenderPass != VK_NULL_HANDLE) {
+            PLUME_TRACE("done %p %u draws, the first of %u: %s\n", (void *)(vk), tracedDraws, tracedDraws ? tracedFirst : 0, why);
             vkCmdEndRenderPass(vk);
             activeRenderPass = VK_NULL_HANDLE;
+            passBreaks++;
         }
     }
 
@@ -4589,7 +4908,10 @@ namespace plume {
         // Check for supported features.
         void *featuresChain = nullptr;
         VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures = {};
-        const bool descriptorIndexingFound = supportedOptionalExtensions.find(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME) != supportedOptionalExtensions.end();
+        // mk9-lauta (2026-12-22): or Vulkan 1.2, where it is core and a driver need not list the extension (the Android
+        // emulator's does not). The instance asks for 1.2 (VulkanInterface).
+        const bool vulkan12Device = VK_API_VERSION_MAJOR(physicalDeviceProperties.apiVersion) > 1 || VK_API_VERSION_MINOR(physicalDeviceProperties.apiVersion) >= 2;
+        const bool descriptorIndexingFound = vulkan12Device || supportedOptionalExtensions.find(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME) != supportedOptionalExtensions.end();
         if (descriptorIndexingFound) {
             indexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
             featuresChain = &indexingFeatures;
@@ -4634,7 +4956,8 @@ namespace plume {
         }
 
         VkPhysicalDeviceBufferDeviceAddressFeatures bufferDeviceAddressFeatures = {};
-        const bool bufferDeviceAddressFound = supportedOptionalExtensions.find(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) != supportedOptionalExtensions.end();
+        // mk9-lauta (2026-12-23): Vulkan 1.2 has them of its own, whether or not the driver lists the extension
+        const bool bufferDeviceAddressFound = vulkan12Device || supportedOptionalExtensions.find(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) != supportedOptionalExtensions.end();
         if (bufferDeviceAddressFound) {
             bufferDeviceAddressFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
             bufferDeviceAddressFeatures.pNext = featuresChain;
@@ -4675,6 +4998,7 @@ namespace plume {
         deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         deviceFeatures.pNext = featuresChain;
         vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
+        removeTestFeatures(deviceFeatures.features);
 
         // Check for properties.
         if (rayTracingFound) {
@@ -4707,7 +5031,9 @@ namespace plume {
             createDeviceChain = &accelerationStructureFeatures;
         }
 
-        const bool descriptorIndexingSupported = indexingFeatures.descriptorBindingPartiallyBound && indexingFeatures.descriptorBindingVariableDescriptorCount && indexingFeatures.runtimeDescriptorArray;
+        // mk9-lauta (2026-12-22): and descriptors written after a set is bound, which every boundless set is made with.
+        const bool descriptorIndexingSupported = indexingFeatures.descriptorBindingPartiallyBound && indexingFeatures.descriptorBindingVariableDescriptorCount && indexingFeatures.runtimeDescriptorArray &&
+            indexingFeatures.descriptorBindingSampledImageUpdateAfterBind;
         if (descriptorIndexingSupported) {
             indexingFeatures.pNext = createDeviceChain;
             createDeviceChain = &indexingFeatures;
@@ -4728,6 +5054,8 @@ namespace plume {
             createDeviceChain = &presentWaitFeatures;
         }
 
+        depthClampSupported = deviceFeatures.features.depthClamp;
+        samplerAnisotropySupported = deviceFeatures.features.samplerAnisotropy;
         nullDescriptorSupported = robustnessFeatures.nullDescriptor;
         if (nullDescriptorSupported) {
             robustnessFeatures.pNext = createDeviceChain;
@@ -4736,6 +5064,7 @@ namespace plume {
 
         // banjo-nx: the extension is enabled with the optional ones; its feature has to be asked for too.
         pipelineRobustness = pipelineRobustnessFound && pipelineRobustnessFeatures.pipelineRobustness;
+        astcDecodeModeSupported = supportedOptionalExtensions.find(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME) != supportedOptionalExtensions.end();
         if (pipelineRobustness) {
             pipelineRobustnessFeatures.pNext = createDeviceChain;
             createDeviceChain = &pipelineRobustnessFeatures;
@@ -4909,6 +5238,11 @@ namespace plume {
         allocatorInfo.flags |= memoryBudgetFound ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0;
         allocatorInfo.physicalDevice = physicalDevice;
         allocatorInfo.device = vk;
+#   if defined(__ANDROID__)
+        // mk9-lauta (2026-12-22): the memory is taken in blocks of 256 MB otherwise, and a phone's is everybody's: the
+        // last one, nearly empty, was a tenth of the smaller phones'.
+        allocatorInfo.preferredLargeHeapBlockSize = 32ull << 20;
+#   endif
         allocatorInfo.pVulkanFunctions = &vmaFunctions;
         allocatorInfo.instance = renderInterface->instance;
         // mk9-lauta (2026-11-15): the lower of the instance's and the device's: VMA takes core functions by the version
@@ -4961,6 +5295,7 @@ namespace plume {
         capabilities.displayTiming = supportedOptionalExtensions.find(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) != supportedOptionalExtensions.end();
         capabilities.maxTextureSize = physicalDeviceProperties.limits.maxImageDimension2D;
         capabilities.textureCompressionBC = deviceFeatures.features.textureCompressionBC;
+        capabilities.textureCompressionASTC = deviceFeatures.features.textureCompressionASTC_LDR;
         capabilities.preferHDR = memoryHeapSize > (512 * 1024 * 1024);
         capabilities.dynamicDepthBias = true;
         capabilities.queryPools = true;
@@ -5076,6 +5411,7 @@ namespace plume {
 #   endif
 
         size_t dataSize = 0;
+        std::unique_lock<std::mutex> serial = LockSerialPipelines();  // mk9-lauta (2026-12-23): nor read while one is made
         if ((vkGetPipelineCacheData(vk, pipelineCache, &dataSize, nullptr) != VK_SUCCESS) || (dataSize == 0)) {
             return false;
         }
@@ -5100,6 +5436,7 @@ namespace plume {
             return false;
         }
         VkResult res = vkGetPipelineCacheData(vk, pipelineCache, &dataSize, data.get());
+        serial = {};
         if ((res != VK_SUCCESS) && (res != VK_INCOMPLETE)) {
             return false;
         }

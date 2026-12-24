@@ -403,3 +403,5 @@ using rex::ppc::VectorMaskL;
 using rex::ppc::VectorMaskR;
 using rex::ppc::VectorShiftTableL;
 using rex::ppc::VectorShiftTableR;
+
+#include <rex/ppc/same_results.h>  // last: it takes the names of some SIMD functions on AArch64

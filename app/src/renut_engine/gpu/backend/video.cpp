@@ -130,7 +130,29 @@ constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::R8G8B8A8_U
 constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_UNORM;
 #endif
 
+// mk9-lauta (2026-12-22): the utility layout where each draw binds a set of its own (render/draw_sets.h).
+bool BuildPerDrawUtilityLayout(VideoState &s) {
+  plume::RenderPipelineLayoutBuilder layout;
+  layout.begin(false, true);
+  layout.addDescriptorSet(draw_sets::UtilityBuilder());
+  layout.addPushConstant(0, 2, sizeof(UtilityPush),
+                         plume::RenderShaderStageFlag::VERTEX | plume::RenderShaderStageFlag::PIXEL);
+  layout.end();
+  s.utility_layout = layout.create(s.device.get());
+  if (!s.utility_layout)
+    RGPU_ERROR("Utility pipeline layout creation failed");
+  return s.utility_layout != nullptr;
+}
+
 bool BuildUtilityLayout(VideoState &s) {
+  s.texture_slot_used.assign(kTextureDescriptorCount, false);
+  s.sampler_slot_used.assign(kSamplerDescriptorCount, false);
+  s.texture_slot_used[kNullTextureSlot] = true;
+  s.sampler_slot_used[kLinearClampSamplerSlot] = true;
+  s.sampler_slot_used[kPointClampSamplerSlot] = true;
+  if (draw_sets::PerDraw())
+    return BuildPerDrawUtilityLayout(s);
+
   plume::RenderDescriptorSetBuilder textures;
   textures.begin();
   textures.addTexture(0, kTextureDescriptorCount);
@@ -145,15 +167,12 @@ bool BuildUtilityLayout(VideoState &s) {
   // includes them (plume's D3D12 backend draws sets from one global heap).
   s.texture_set = textures.create(s.device.get());
   s.sampler_set = samplers.create(s.device.get());
-  if (!s.texture_set || !s.sampler_set) {
+  if (IsVulkan())
+    s.draw_table_set = draw_sets::TableBuilder().create(s.device.get());
+  if (!s.texture_set || !s.sampler_set || (IsVulkan() && !s.draw_table_set)) {
     RGPU_ERROR("Bindless descriptor set creation failed");
     return false;
   }
-  s.texture_slot_used.assign(kTextureDescriptorCount, false);
-  s.sampler_slot_used.assign(kSamplerDescriptorCount, false);
-  s.texture_slot_used[kNullTextureSlot] = true;
-  s.sampler_slot_used[kLinearClampSamplerSlot] = true;
-  s.sampler_slot_used[kPointClampSamplerSlot] = true;
 
   plume::RenderPipelineLayoutBuilder layout;
   layout.begin(false, true);
@@ -174,11 +193,13 @@ bool BuildUtilityLayout(VideoState &s) {
   if (IsD3D11()) {
     // mk9-lauta (2026-11-16, docs/renderer/d3d11.md): Direct3D 11 has no descriptor tables: the back end binds the
     // views and the sampler the push constants name (shaders/host/utility.hlsli RENUT_D3D11): t0 the texture, s0 its
-    // sampler, t1 the gamma ramp (present_ps: param1's bits).
+    // sampler, t1 the gamma ramp (present_ps: param1's bits). mk9-lauta (2026-12-23): t2 the stencil the depth resolve
+    // reads, by the index it has where the others have the sampler's (a shader gets the registers it declares).
     const plume::D3D11TableBinding bindings[] = {
         {plume::D3D11TableBinding::Kind::SRV, 0, 0, 0, uint32_t(offsetof(UtilityPush, texture_index)), 0xFFFFFFFFu},
         {plume::D3D11TableBinding::Kind::SAMPLER, 0, 1, 0, uint32_t(offsetof(UtilityPush, sampler_index)), 0xFFFFFFFFu},
         {plume::D3D11TableBinding::Kind::SRV, 1, 0, 0, uint32_t(offsetof(UtilityPush, param1)), 0xFFFFFFFFu},
+        {plume::D3D11TableBinding::Kind::SRV, 2, 0, 0, uint32_t(offsetof(UtilityPush, sampler_index)), 0xFFFFFFFFu},
     };
     plume::D3D11SetTableBindings(s.utility_layout.get(), bindings, uint32_t(std::size(bindings)));
   }
@@ -204,8 +225,8 @@ bool BuildSamplers(VideoState &s) {
     RGPU_ERROR("Sampler creation failed");
     return false;
   }
-  s.sampler_set->setSampler(kLinearClampSamplerSlot, s.linear_clamp_sampler.get());
-  s.sampler_set->setSampler(kPointClampSamplerSlot, s.point_clamp_sampler.get());
+  Video::SetSamplerSlotLocked(kLinearClampSamplerSlot, s.linear_clamp_sampler.get());
+  Video::SetSamplerSlotLocked(kPointClampSamplerSlot, s.point_clamp_sampler.get());
   return true;
 }
 
@@ -234,17 +255,25 @@ bool BuildNullTexture(VideoState &s) {
     return false;
   // Every slot starts pointing at the 2D one, so a stale index still reads a
   // live (zero) descriptor. Contents are uploaded on the first command list.
-  for (uint32_t i = 0; i < kTextureDescriptorCount; ++i) {
-    s.texture_set->setTexture(i, s.null_texture.get(), plume::RenderTextureLayout::SHADER_READ,
-                              s.null_texture_view.get());
-  }
-  s.texture_set->setTexture(kNullTexture3DSlot, s.null_texture_3d.get(),
-                            plume::RenderTextureLayout::SHADER_READ, s.null_texture_3d_view.get());
-  s.texture_set->setTexture(kNullTextureCubeSlot, s.null_texture_cube.get(),
-                            plume::RenderTextureLayout::SHADER_READ,
-                            s.null_texture_cube_view.get());
+  for (uint32_t i = 0; i < kTextureDescriptorCount; ++i)
+    Video::SetTextureSlotLocked(i, s.null_texture.get(), s.null_texture_view.get());
+  Video::SetTextureSlotLocked(kNullTexture3DSlot, s.null_texture_3d.get(), s.null_texture_3d_view.get());
+  Video::SetTextureSlotLocked(kNullTextureCubeSlot, s.null_texture_cube.get(), s.null_texture_cube_view.get());
   s.texture_slot_used[kNullTexture3DSlot] = true;
   s.texture_slot_used[kNullTextureCubeSlot] = true;
+  if (draw_sets::PerDraw()) {
+    // mk9-lauta (2026-12-22): a set of a draw's own has a texture in every place, read or not: this in the stencil's
+    constexpr auto kUintFormat = plume::RenderFormat::R8G8B8A8_UINT;
+    s.null_texture_uint = s.device->createTexture(plume::RenderTextureDesc::Texture2D(1, 1, 1, kUintFormat));
+    if (s.null_texture_uint)
+      s.null_texture_uint_view =
+          s.null_texture_uint->createTextureView(plume::RenderTextureViewDesc::Texture2D(kUintFormat));
+    if (!s.null_texture_uint_view)
+      return false;
+    s.null_texture_uint->setName("renut null texture uint");
+    Video::SetTextureSlotLocked(kNullTextureUintSlot, s.null_texture_uint.get(), s.null_texture_uint_view.get());
+    s.texture_slot_used[kNullTextureUintSlot] = true;
+  }
   // banjo-nx (2026-10-17): banjo_renut_diag_poison_slots, a test of the eviction rules.
   if (banjo::renut_gpu::PoisonSlotsOn()) {
     s.poison_texture = s.device->createTexture(plume::RenderTextureDesc::Texture2D(1, 1, 1, kFormat));
@@ -267,9 +296,9 @@ bool InitializeNullTextures(VideoState &s) {
   std::memset(zero.cpu, 0, 256);
   plume::RenderCommandList *cmd = s.command_list;
   plume::RenderTexture *textures[] = {s.null_texture.get(), s.null_texture_3d.get(),
-                                      s.null_texture_cube.get()};
-  const uint32_t slices[] = {1, 1, 6};
-  for (uint32_t t = 0; t < 3; ++t) {
+                                      s.null_texture_cube.get(), s.null_texture_uint.get()};
+  const uint32_t slices[] = {1, 1, 6, 1};
+  for (uint32_t t = 0; t < (s.null_texture_uint ? 4u : 3u); ++t) {
     cmd->barriers(plume::RenderBarrierStage::COPY,
                   plume::RenderTextureBarrier(textures[t], plume::RenderTextureLayout::COPY_DEST));
     for (uint32_t slice = 0; slice < slices[t]; ++slice) {
@@ -303,7 +332,7 @@ bool InitializeNullTextures(VideoState &s) {
 
 bool BuildPresentPipeline(VideoState &s) {
   s.present_vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(present_vs), "present_vs");
-  s.present_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(present_ps), "present_ps");
+  s.present_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(present_ps), "present_ps", true);
   if (!s.present_vs || !s.present_ps)
     return false;
 
@@ -329,11 +358,12 @@ bool BuildPresentPipeline(VideoState &s) {
 // See depth_resolve.hlsli; present_vs draws the fullscreen triangle.
 bool BuildDepthResolvePipelines(VideoState &s) {
   // banjo-nx (2026-10-18): the colour resolves drawn on deko3d (DrawResolveCopy); optional.
-  s.resolve_copy_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_copy_ps), "resolve_copy_ps");
+  s.resolve_copy_ps =
+      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_copy_ps), "resolve_copy_ps", true);
   s.depth_resolve_ps[0] =
-      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ps), "depth_resolve_ps");
+      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ps), "depth_resolve_ps", true);
   s.depth_resolve_ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ms_ps),
-                                           "depth_resolve_ms_ps");
+                                           "depth_resolve_ms_ps", true);
   for (uint32_t i = 0; i < 2; ++i) {
     if (!s.depth_resolve_ps[i])
       return false;
@@ -361,6 +391,13 @@ bool BuildDepthResolvePipelines(VideoState &s) {
     if (s.depth_resolve_float_pipeline[i])
       s.depth_resolve_float_pipeline[i]->setName(i ? "renut depth resolve, depth only (msaa)"
                                                    : "renut depth resolve, depth only");
+    if (s.tile_passes) {
+      desc.renderTargetCount = 1;
+      s.depth_resolve_alone_pipeline[i] = s.device->createGraphicsPipeline(desc);
+      if (s.depth_resolve_alone_pipeline[i])
+        s.depth_resolve_alone_pipeline[i]->setName(i ? "renut depth resolve, depth alone (msaa)"
+                                                     : "renut depth resolve, depth alone");
+    }
   }
   return true;
 }
@@ -373,10 +410,19 @@ void BuildRectangleListShader(VideoState &s) {
               "point sprites as points");
     return;
   }
+  // mk9-lauta (2026-12-22): it reads the 25 interpolators and the position
+  if (!GeometryReads(s.device.get(), 26 * 4) || draw_sets::FitsShaders()) {
+    RGPU_INFO("The GPU's geometry shaders read too few inputs: rectangle lists are drawn as triangle lists and point "
+              "sprites as points (this game draws neither)");
+    return;
+  }
   s.rectangle_list_gs =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(rectangle_list_gs), "rectangle_list_gs");
-  s.point_sprite_gs =
-      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(point_sprite_gs), "point_sprite_gs");
+  // mk9-lauta (2026-12-22): it reads its constants with 64-bit integers; without them points stay points (this game
+  // draws none)
+  if (draw_sets::HostShaderTarget(false).int64)
+    s.point_sprite_gs =
+        CreateHostShader(s.device.get(), RENUT_HOST_SHADER(point_sprite_gs), "point_sprite_gs");
 }
 
 // See shaders/host/stream_convert_cs.hlsl.
@@ -423,6 +469,8 @@ plume::RenderDescriptorSetBuilder TargetReadbackSetBuilder() {
 // Optional: without it, render targets the game reads back on the CPU (photo
 // mode's photos, guest/photo_capture.cpp) are not read back.
 void BuildTargetReadbackPipeline(VideoState &s) {
+  if (draw_sets::PerDraw())
+    return;  // mk9-lauta (2026-12-22): it reads the table (and this game reads no render target back)
   plume::RenderDescriptorSetBuilder textures;  // the bindless table, as BuildUtilityLayout's
   textures.begin();
   textures.addTexture(0, kTextureDescriptorCount);
@@ -509,9 +557,8 @@ void DrainSlot(VideoState &s, uint32_t slot) {
     if (index >= kFirstDynamicTextureSlot && index < kTextureDescriptorCount) {
       // banjo-nx: banjo_renut_diag_poison_slots points it at magenta instead.
       const bool poison = s.poison_texture != nullptr;
-      s.texture_set->setTexture(index, poison ? s.poison_texture.get() : s.null_texture.get(),
-                                plume::RenderTextureLayout::SHADER_READ,
-                                poison ? s.poison_texture_view.get() : s.null_texture_view.get());
+      Video::SetTextureSlotLocked(index, poison ? s.poison_texture.get() : s.null_texture.get(),
+                                  poison ? s.poison_texture_view.get() : s.null_texture_view.get());
       if (s.texture_slot_used[index] && s.texture_slots_in_use)
         --s.texture_slots_in_use;
       s.texture_slot_used[index] = false;
@@ -924,11 +971,22 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
 
 } // namespace detail
 
+// mk9-lauta (2026-12-23): see SetVulkanTilePasses: on for the phones, whose GPUs all draw by tiles.
+#if defined(__ANDROID__)
+constexpr bool kTilePasses = true;
+#else
+constexpr bool kTilePasses = false;
+#endif
+REXCVAR_DEFINE_BOOL(renut_vulkan_tile_passes, kTilePasses, "MK9/Renderer",
+                    "Vulkan: what a pass clears whole as it starts is not read from memory first, which costs a phone's "
+                    "GPU as much as drawing. The same picture. Takes effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 // mk9-lauta (2026-12-15): BC textures (DXT1/3/5, DXT5A, DXN) on a GPU without them (all Mali and PowerVR, some Adreno
-// drivers) are decoded on the CPU as they upload; "decode" does it on any GPU (a test of that path).
+// drivers) are decoded on the CPU as they upload. (2026-12-22: where it has ASTC ones, DXT1/3/5 are rewritten as those:
+// render/bc_to_astc.h, a quarter of the memory.) "astc" and "decode" do it on any GPU: tests of those paths.
 REXCVAR_DEFINE_STRING(mk9_texture_bc, "auto", "MK9/Renderer",
-                      "BC textures: auto (sampled by the GPU when it can, else decoded on the CPU) or decode (always "
-                      "decoded on the CPU: a test)");
+                      "BC textures: auto (sampled by the GPU when it can, else as ASTC ones when it has those, else "
+                      "decoded on the CPU), astc or decode (always so: tests)");
 
 bool Video::CreateHostDevice() {
   auto &s = State();
@@ -976,11 +1034,12 @@ bool Video::CreateHostDevice() {
 #if defined(__ANDROID__)
   // mk9-lauta (2026-12-16): an Adreno whose own driver cannot draw this game (or mk9_gpu_driver = turnip): Mesa's
   // Turnip, which the APK brings (mk9_gpu_driver_android.h); if it makes no usable device either, the system's again
-  // An Adreno's own driver without 64-bit integers in shaders (most 6xx ones): the shaders that address buffers (173
-  // of the cache's) declare them, so Turnip first, which has them; the system's when Turnip cannot.
+  // An Adreno's own driver without 64-bit integers in shaders (most 6xx ones, of 2019-2021): Turnip first, a newer
+  // driver; the system's when Turnip cannot, or did not get to the game twice in a row. (2026-12-22: it could not draw
+  // the 173 shaders that read by address then; now they do without: render/spirv_adapt.h)
   const bool system_complete = s.device != nullptr && s.device->getCapabilities().shaderInt64;
   if (s.device && !system_complete)
-    RGPU_WARN("Vulkan on {}: no shaderInt64 (the shaders that address buffers need it)", s.device->getDescription().name);
+    RGPU_INFO("Vulkan on {}: no shaderInt64", s.device->getDescription().name);
   if (mk9::gpu_driver::WantTurnip(system_complete)) {
     const bool system_usable = s.device != nullptr;
     std::string turnip_why;
@@ -1080,8 +1139,8 @@ bool Video::CreateHostDevice() {
     {
       const std::string text = fmt::format(
           "Tu celular no pudo arrancar el juego{}.\n\nEl driver de su GPU no tiene lo que el juego necesita: Vulkan "
-          "con direcciones de búfer (VK_KHR_buffer_device_address) e indexado de descriptores. Si hay una "
-          "actualización del sistema, instalala y probá de nuevo.\n\nMandá los logs (el ícono \"MK9 logs\") en el "
+          "con direcciones de búfer (VK_KHR_buffer_device_address). Si hay una actualización del sistema, instalala "
+          "y probá de nuevo.\n\nMandá los logs (el ícono \"MK9 logs\") en el "
           "Discord con el modelo del celular: así se puede ver si tiene arreglo.",
           vulkan_why.empty() ? std::string() : " (" + vulkan_why + ")");
       RGPU_ERROR("No device: {}", vulkan_why.empty() ? std::string("no Vulkan device") : vulkan_why);
@@ -1104,19 +1163,38 @@ bool Video::CreateHostDevice() {
     return false;
   }
   banjo::renut_gpu::OnDeviceCreated(s.device.get());
+  s.tile_passes = IsVulkan() && REXCVAR_GET(renut_vulkan_tile_passes);
+  plume::SetVulkanTilePasses(s.tile_passes);
+  if (s.tile_passes)
+    RGPU_INFO("Passes: made for a GPU that draws by tiles");
+  // mk9-lauta (2026-12-23): another game's port with this renderer crashed on Malis and PowerVRs making several
+  // pipelines at once, and stopped when it made them one by one; so do the drivers of some Adrenos
+  plume::SetVulkanSerialPipelines(OnePipelineAtATime());
+  if (OnePipelineAtATime())
+    RGPU_INFO("Pipelines: one at a time");
   {
-    const bool decode = REXCVAR_GET(mk9_texture_bc) == "decode";
-    const bool host_bc = s.device->getCapabilities().textureCompressionBC && !decode;
-    SetHostBlockCompression(host_bc);
-    RGPU_INFO("Textures: BC1-BC5 {}", host_bc ? "sampled by the GPU"
-                                      : decode ? "decoded on the CPU (mk9_texture_bc = decode)"
-                                               : "decoded on the CPU (the GPU has no BC textures)");
+    const std::string choice = REXCVAR_GET(mk9_texture_bc);
+    const plume::RenderDeviceCapabilities &has = s.device->getCapabilities();
+    const BlockTextures textures = has.textureCompressionBC && choice != "decode" && choice != "astc"
+                                       ? BlockTextures::Sampled
+                                   : has.textureCompressionASTC && choice != "decode" ? BlockTextures::Astc
+                                                                                      : BlockTextures::Decoded;
+    SetHostBlockTextures(textures);
+    RGPU_INFO("Textures: {}{}",
+              textures == BlockTextures::Sampled ? "BC1-BC5 sampled by the GPU"
+              : textures == BlockTextures::Astc  ? "BC1-BC3 rewritten as ASTC, BC4 and BC5 decoded on the CPU"
+                                                 : "BC1-BC5 decoded on the CPU",
+              textures == BlockTextures::Sampled ? ""
+              : has.textureCompressionBC         ? " (mk9_texture_bc = " + choice + ")"
+                                                 : " (the GPU has no BC textures)");
   }
   mk9::renderer_start::DeviceReady(IsVulkan() ? "vulkan" : IsD3D11() ? "d3d11" : "d3d12");
   SetAdapterNames(s.render_interface->getDeviceNames());  // F2's choice of graphics card
   s.backend_description =
       std::string(BackendName(ActiveBackend())) + " on " + s.device->getDescription().name;
   RGPU_INFO("Renderer: {}", s.backend_description);
+
+  draw_sets::Start(s);  // mk9-lauta (2026-12-22): how the draws bind their textures on this device
 
   s.queue = s.device->createCommandQueue(plume::RenderCommandListType::DIRECT);
   if (!s.queue) {
@@ -1168,7 +1246,7 @@ bool Video::CreateHostDevice() {
   BuildTargetReadbackPipeline(s);
   // Optional: without it, scaled resolve destinations keep one level.
   s.texture_mip_ps =
-      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(texture_mip_ps), "texture_mip_ps");
+      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(texture_mip_ps), "texture_mip_ps", true);
   StartPipelinePrebuild();
 
   s.host_ready = true;
@@ -1407,7 +1485,48 @@ void Video::SetTextureSlotLocked(uint32_t slot, plume::RenderTexture *texture,
                                  plume::RenderTextureView *view) {
   if (slot >= kTextureDescriptorCount)
     return;
-  State().texture_set->setTexture(slot, texture, plume::RenderTextureLayout::SHADER_READ, view);
+  if (draw_sets::PerDraw()) {
+    draw_sets::SetTexture(slot, texture, view);
+    return;
+  }
+  auto &s = State();
+  s.texture_set->setTexture(slot, texture, plume::RenderTextureLayout::SHADER_READ, view);
+  if (s.draw_table_set) {  // mk9-lauta (2026-12-22): the draws' one set: each array of theirs is a range of its own
+    for (uint32_t array = 0; array < kDrawTextureArrays; ++array)
+      s.draw_table_set->setTexture(kSamplerDescriptorCount + array * kTextureDescriptorCount + slot, texture,
+                                   plume::RenderTextureLayout::SHADER_READ, view);
+  }
+}
+
+void Video::SetSamplerSlotLocked(uint32_t slot, plume::RenderSampler *sampler) {
+  if (slot >= kSamplerDescriptorCount)
+    return;
+  if (draw_sets::PerDraw()) {
+    draw_sets::SetSampler(slot, sampler);
+    return;
+  }
+  auto &s = State();
+  s.sampler_set->setSampler(slot, sampler);
+  if (s.draw_table_set)
+    s.draw_table_set->setSampler(slot, sampler);
+}
+
+void Video::BindUtilityTablesLocked(plume::RenderCommandList *cmd, UtilityReads reads) {
+  if (draw_sets::PerDraw())
+    return;
+  auto &s = State();
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  if (reads == UtilityReads::Depth)
+    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 2);  // banjo-nx: the stencil view, read as uint
+}
+
+void Video::PushUtilityLocked(plume::RenderCommandList *cmd, UtilityPush push, UtilityReads reads) {
+  if (draw_sets::PerDraw()) {
+    if (plume::RenderDescriptorSet *set = draw_sets::ForUtility(push, reads))
+      cmd->setGraphicsDescriptorSet(set, 0);
+  }
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
 }
 
 uint32_t Video::TextureSlotsInUseLocked() {

@@ -17,9 +17,18 @@ namespace mk9::button_icons {
 // hashed.
 bool Candidate(uint32_t width, uint32_t height);
 
-// The atlas's first level as uploaded (BC3 blocks, 'row_pitch' bytes a row of blocks): redrawn in place when it is one
-// of the Xbox atlases and mk9_button_icons is "switch". Returns whether it was.
+// The atlas's first level as uploaded (BC3 blocks, 'row_pitch' bytes a row of blocks): whether it is one of the Xbox
+// atlases; if so it is redrawn in place with the buttons mk9_button_icons says (none with "xbox"). Render thread.
 bool Paint(uint8_t *data, uint32_t width, uint32_t height, uint32_t row_pitch);
+
+// mk9-lauta (2026-12-24, issue #21): whose buttons they show. The usual (mk9_button_icons), or the keys of the player
+// that opened the pause menu, when that player is on the keyboard (mk9_controls.cpp FollowPause; any thread).
+enum class Source { kUsual, kKeyboard, kSecondKeyboard };
+void SetSource(Source source);
+
+// Another number once what the pictures show is another (the player, the kind of controller, a key): an atlas painted
+// before that is uploaded again. Render thread.
+uint32_t Generation();
 
 // FNV-1a 64 of the level's bytes without row padding (the atlases' table key; for diagnostics).
 uint64_t Hash(const uint8_t *data, uint32_t width, uint32_t height, uint32_t row_pitch);

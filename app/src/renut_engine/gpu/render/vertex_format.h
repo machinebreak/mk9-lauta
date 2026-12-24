@@ -101,6 +101,12 @@ struct HostVertexLayout {
 
 HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 count);
 
+// mk9-lauta (2026-12-22): where Vulkan binds the zero-filled buffer: the last stream's place, which no declaration of
+// the game's uses, as some phones' GPUs take 16 bindings (Adreno 610, PowerVR, Maleoon; docs/android/gpus.md).
+inline u32 VulkanZeroStreamSlot(const HostVertexLayout &layout) {
+  return layout.streams[kMaxVertexStreams - 1].used ? kZeroStreamSlot : kMaxVertexStreams - 1;
+}
+
 // D3DDECLTYPE bits for a vertex fetch of 'format' (GPUVERTEXFORMAT) reading its
 // components in order (the shader applies its own swizzle), or kDeclTypeUnused
 // for a format the layout builder does not handle.

@@ -4,7 +4,7 @@
 // The server is the one the web games share (the VPS, wss://107-172-143-35.sslip.io/lobby?game=mk9pc; its source is
 // ps2-web-recomp's scripts/lobby_server.py, which runs locally for tests too): JSON messages over a WebSocket, a lobby
 // for each game. Here over WinHTTP's WebSocket (TLS for wss), one thread receiving and one sending; it reconnects by
-// itself and says hello again with the name.
+// itself and says hello again with the name, and the room it hosts or is a guest of (lobby.cpp, "the link").
 //
 //   mk9_lobby_url=<ws(s)://host[:port]/lobby?game=mk9pc>   the lobby ("off": none; tests never use the real one)
 
@@ -36,7 +36,8 @@ struct ChatLine {
 enum class Link { kOff, kConnecting, kOnline, kRetrying };
 
 struct State {
-  Link link = Link::kOff;
+  Link link = Link::kOff;   // (kOnline still for the first seconds of a link that fell: it comes back by itself)
+  bool up = false;          // the connection is there right now, and was heard from a moment ago
   std::string name;         // the name the lobby gave
   bool named = false;       // the lobby took the name asked for
   std::string name_error;   // why not: "empty", "reserved", "token"
@@ -71,13 +72,18 @@ void SetName(const std::string& name);
 // global chat and the rooms list. Said with the name at every connection, and at once when it changes.
 void SetCountry(const std::string& country);
 void Chat(const std::string& text);
-// Hosts the room code (open: in the list; playing: no longer waiting for a guest).
+// Hosts the room code (open: in the list; playing: no longer waiting for a guest). mk9-lauta (2026-12-23): kept, as the
+// room joined: a link that comes back says it again, and so does a list that lost it.
 void Host(const std::string& room, const std::string& title, bool open, bool playing);
 void Unhost();
 // Joins the room code as the guest id (the host's relayed messages come to it); "" leaves it. mk9-lauta (2026-11-11):
 // a link that comes back joins it again; in no room, the game is the guest of its own profile room (profiles.h).
 void Join(const std::string& room, const std::string& id);
 void Quick();
+// mk9-lauta (2026-12-23): the connections made so far (any thread): a new one, and what was said last may be lost.
+uint32_t Links();
+// The connection keeps falling: only what a room cannot do without goes through it (no pictures).
+bool Fragile();
 // Relays data to the room's host, or to its guest id.
 void SigToHost(const std::string& room, const nlohmann::json& data);
 void SigToGuest(const std::string& room, const std::string& id, const nlohmann::json& data);

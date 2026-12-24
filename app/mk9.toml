@@ -1,5 +1,5 @@
-# Settings read at startup (ReXGlue cvars). The build copies this file next to the executable when there is none
-# there yet; edit the copy. Any cvar can also be given on the command line (--name=value) or as REX_<NAME>.
+# Settings read at startup (ReXGlue cvars). The game writes this file next to itself when there is none there yet; edit
+# that copy (F2 does). Any cvar can also be given on the command line (--name=value) or as REX_<NAME>.
 
 # The SDK's GPU plugin (the emulated Xenos GPU); sa2_renderer below chooses what draws the game.
 gpu_plugin = "xenos"

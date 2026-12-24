@@ -55,6 +55,9 @@ struct ShaderRecord {
   u32 fetch_strides[d3d::kMaxStreams] = {};
   bool fetch_declaration_built = false;
 
+  // mk9-lauta (2026-12-23): pixel shaders: the register of the constant TargetDimensions, or -1 (NeighbourStepRegister).
+  int neighbour_step = -1;
+
   // Built on first use by a pipeline.
   std::mutex host_mutex;
   std::unique_ptr<plume::RenderShader> host;

@@ -63,14 +63,47 @@ std::string ThermalState();
 // mk9-lauta (2026-12-16): Android's network now ("wifi", "mobile", "ethernet", "vpn", "other", "none"); empty
 // elsewhere. A call into Java: not for the game thread.
 std::string NetworkType();
+// mk9-lauta (2026-12-22): how the game's processes ended since the last start that asked, for mk9_last_exit.h: a line
+// each, the newest first. A call into Java that reads files: not for the game thread.
+std::string LastExits();
 bool OpenUrl(const std::string& url);
+// mk9-lauta (2026-12-23): the game out of the screen (mk9_background.h; any thread). KeepRunning: a notification says
+// what goes on, and Android lets the process run for it, `minutes` at most (called again, the words change).
+// StopRunning: nothing goes on any more. Notify: news, in a notification with a sound (the player back in the game takes
+// it away). channel: what Android calls them in its settings. AskToNotify: the first time, Android asks the player
+// whether the game may show notifications (13 or newer). RestartWaits: StartDetached was called with the game out of
+// the screen, and Android starts it again when the player comes back.
+bool KeepRunning(const std::string& channel, const std::string& title, const std::string& text, int minutes);
+bool StopRunning();
+bool Notify(const std::string& channel, const std::string& title, const std::string& text);
+bool AskToNotify();
+bool RestartWaits();
+// mk9-lauta (2026-12-23): what the phone's camera takes of the screen, in the window's pixels (none on most phones held
+// upright; at a side when they are turned). Asked again once a second: the phone may be turned over. The UI thread.
+struct ScreenRect {
+  int left, top, right, bottom;
+  bool operator==(const ScreenRect&) const = default;
+};
+const std::vector<ScreenRect>& Cutouts();
+// mk9-lauta (2026-12-23): a file the APK carries (its assets, tools/android/build_apk.ps1); empty: none of that name.
+std::vector<char> PackagedFile(const char* name);
 #endif
+
+// A path in an environment variable (UTF-16 on Windows: a folder with accents comes whole); empty: not set.
+std::filesystem::path EnvPath(const char* name);
+
+// mk9-lauta (2026-12-24, issue #26): RecompLauncher started the game (RECOMPLAUNCHER=1, app/recomplauncher.json). It
+// installs the new versions itself, so the game's own updater stays out of the way.
+bool ByLauncher();
 
 // mk9-lauta (2026-11-17, issue #12): portable mode. With a portable.txt next to the executable (and no --user_data_root
 // given), the player's data (the profile's saves, the achievements, the shader cache) goes to a user_data folder
 // beside it instead of Documents\mk9 (Linux: ~/.local/share/mk9). The first time, what the usual folder holds is
 // copied there (not the cache). user_data_root / cache_root: the SDK's choice, changed in place. What it did, for the
 // log once logging is up: PortableNote().
+// mk9-lauta (2026-12-24, issue #26): the same with the folder RecompLauncher gives for what a game makes
+// (RECOMPLAUNCHER_DATA: recompdata, in the game's folder), whose saves it backs up. From then on it is that folder
+// however the game is started.
 void ApplyPortable(std::filesystem::path& user_data_root, std::filesystem::path& cache_root, bool cache_given);
 const std::string& PortableNote();
 

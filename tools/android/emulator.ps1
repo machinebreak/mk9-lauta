@@ -7,6 +7,10 @@
 # No snapshots (an 8 GB RAM image filled the disk) and 4 GB of RAM (with the builds, Windows' page file grew to
 # 35 GB). Needs the emulator and the system image (android sdk install emulator "system-images/android-35/google_apis/x86_64")
 # and Windows' hypervisor platform (emulator -accel-check: WHPX).
+#
+# mk9-lauta (2026-12-22): -Start gives the game a fast clock (fastclock/fastclock.cpp, for the emulator only): this one's
+# Linux reads the emulated HPET, some 20 us a read, and the game reads the clock with every render command: 13 frames a
+# second in the character select where a phone runs 60. -SlowClock leaves it out.
 param(
     [switch]$Create,
     [switch]$Start,
@@ -14,7 +18,8 @@ param(
     [int]$DataGB = 16,
     [int]$RamMB = 4096,
     [int]$Cores = 6,
-    [switch]$Wipe
+    [switch]$Wipe,
+    [switch]$SlowClock
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
@@ -81,4 +86,31 @@ if ($Start) {
     }
     "boot_completed=$((& adb shell getprop sys.boot_completed 2>$null) -join '')"
     & adb shell getprop ro.product.cpu.abilist
+    if (-not $SlowClock) {
+        $out = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'out\fastclock'
+        New-Item -ItemType Directory -Force $out | Out-Null
+        $clang = Join-Path $env:ANDROID_NDK 'toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe'
+        $source = Join-Path $PSScriptRoot 'fastclock'
+        & $clang --target=x86_64-linux-android29 -O2 -Wall -shared -fPIC -static-libstdc++ '-Wl,-soname,libfastclock.so' `
+            -o "$out\libfastclock.so" "$source\fastclock.cpp" -llog
+        if ($LASTEXITCODE -ne 0) { throw 'fastclock did not build' }
+        & $clang --target=x86_64-linux-android29 -O2 -Wall -static-libstdc++ -o "$out\zygote" "$source\zygote.cpp"
+        if ($LASTEXITCODE -ne 0) { throw 'its zygote did not build' }
+        # as root (the image is a userdebug one); SELinux would keep the apps from loading a library of /data/local/tmp.
+        # Until the next boot only: nothing of the image changes.
+        & adb root | Out-Null
+        Start-Sleep -Seconds 2
+        & adb wait-for-device
+        & adb push "$out\libfastclock.so" "$out\zygote" /data/local/tmp/ | Out-Null
+        & adb shell ("setenforce 0; cd /data/local/tmp; chmod 755 libfastclock.so zygote; cp /system/bin/app_process64 app_process64; " +
+            "chmod 755 app_process64; chcon u:object_r:zygote_exec:s0 zygote app_process64; " +
+            "mount --bind app_process64 /system/bin/uncrypt && mount --bind zygote /system/bin/app_process64 && " +
+            "setprop sys.boot_completed 0 && stop && start")
+        for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 2
+            $booted = (& adb shell getprop sys.boot_completed 2>$null) -join ''
+            if ($booted.Trim() -eq '1') { break }
+        }
+        "fast clock: boot_completed=$($booted.Trim()), $((& adb logcat -d -s fastclock | Select-Object -Last 1) -join '')"
+    }
 }

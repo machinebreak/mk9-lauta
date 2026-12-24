@@ -1,0 +1,127 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "MK9 by Lauta",
+  "repo": "machinebreak/mk9-lauta",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Mortal Kombat Komplete Edition for Xbox 360, European disc: its image (.iso), or the folder it is extracted to.",
+      "help": "The American disc is another version of the game and does not work. The first start copies the game's files (about 7 GB) out of the .iso.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "check": { "ids": ["575207FD"] }
+    }
+  ],
+  "start": {
+    "program": ["mk9.exe", "mk9"],
+    "env": { "MK9_INSTALL_FROM": "{input:game}" }
+  },
+  "saves": [
+    "{data}/user_data",
+    "{install}/online_name.txt",
+    "{install}/online_stats.jsonl",
+    "{install}/online_blocked.txt",
+    "{install}/online_avatar.jpg"
+  ],
+  "folders": { "logs": [{ "path": "{install}/logs" }] },
+  "actions": [{ "id": "logs", "label": "Open Logs Folder", "open": "logs" }],
+  "handles_discord_presence": true,
+  "config": [{ "id": "main", "format": "toml", "file": [{ "path": "{install}/mk9.toml" }] }],
+  "settings": [
+    {
+      "id": "quality",
+      "label": "Quality",
+      "help": "The first start picks one for your PC. Every option is in the game's own menu (F2).",
+      "choices": [
+        {
+          "label": "Very low (480p)",
+          "set": {
+            "renut_resolution": "\"480p\"", "renut_shadow_resolution": "\"1x\"", "renut_ambient_occlusion": "\"Half\"",
+            "renut_anisotropic_filtering": "\"Game\"", "renut_post_process_precision": "\"Game\"",
+            "mk9_draw_mode": "\"auto\"", "mk9_dynamic_resolution": "false"
+          }
+        },
+        {
+          "label": "Low (480p, every frame)",
+          "set": {
+            "renut_resolution": "\"480p\"", "renut_shadow_resolution": "\"1x\"", "renut_ambient_occlusion": "\"Half\"",
+            "renut_anisotropic_filtering": "\"Game\"", "renut_post_process_precision": "\"Game\"",
+            "mk9_draw_mode": "\"all\"", "mk9_dynamic_resolution": "false"
+          }
+        },
+        {
+          "label": "Console (720p)",
+          "set": {
+            "renut_resolution": "\"720p\"", "renut_shadow_resolution": "\"Resolution\"", "renut_ambient_occlusion": "\"Half\"",
+            "renut_anisotropic_filtering": "\"Game\"", "renut_post_process_precision": "\"Game\"",
+            "mk9_draw_mode": "\"all\"", "mk9_dynamic_resolution": "false"
+          }
+        },
+        {
+          "label": "High (1080p)",
+          "set": {
+            "renut_resolution": "\"1080p\"", "renut_shadow_resolution": "\"2x\"", "renut_ambient_occlusion": "\"Full\"",
+            "renut_anisotropic_filtering": "\"8x\"", "renut_post_process_precision": "\"High\"",
+            "mk9_draw_mode": "\"all\"", "mk9_dynamic_resolution": "true"
+          }
+        },
+        {
+          "label": "Ultra (1440p)",
+          "set": {
+            "renut_resolution": "\"1440p\"", "renut_shadow_resolution": "\"4x\"", "renut_ambient_occlusion": "\"Full\"",
+            "renut_anisotropic_filtering": "\"16x\"", "renut_post_process_precision": "\"High\"",
+            "mk9_draw_mode": "\"all\"", "mk9_dynamic_resolution": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "renut_resolution": "\"720p\"", "renut_shadow_resolution": "\"Resolution\"", "renut_ambient_occlusion": "\"Half\"",
+        "renut_anisotropic_filtering": "\"Game\"", "renut_post_process_precision": "\"Game\"",
+        "mk9_draw_mode": "\"all\"", "mk9_dynamic_resolution": "false"
+      }
+    },
+    {
+      "id": "window",
+      "label": "Window",
+      "help": "F11 switches between the two at any time.",
+      "choices": [
+        { "label": "Fullscreen", "set": { "fullscreen": "true" } },
+        { "label": "Windowed", "set": { "fullscreen": "false" } }
+      ],
+      "defaults": { "fullscreen": "true" }
+    },
+    {
+      "id": "vsync",
+      "label": "Vertical Sync",
+      "help": "On: no tearing. Off: a little less input lag on screens faster than 60 Hz.",
+      "choices": [
+        { "label": "On", "set": { "renut_vsync": "true" } },
+        { "label": "Off", "set": { "renut_vsync": "false" } }
+      ],
+      "defaults": { "renut_vsync": "true" }
+    },
+    {
+      "id": "prompts",
+      "label": "Button Prompts",
+      "help": "The buttons the game shows in its menus and move lists. Automatic follows what you play with.",
+      "choices": [
+        { "label": "Automatic", "set": { "mk9_button_icons": "\"auto\"" } },
+        { "label": "Xbox", "set": { "mk9_button_icons": "\"xbox\"" } },
+        { "label": "PlayStation", "set": { "mk9_button_icons": "\"playstation\"" } },
+        { "label": "Switch", "set": { "mk9_button_icons": "\"switch\"" } },
+        { "label": "Keyboard", "set": { "mk9_button_icons": "\"keyboard\"" } }
+      ],
+      "defaults": { "mk9_button_icons": "\"auto\"" }
+    }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11" } },
+    "linux": { "glibc": "2.38", "graphics": { "vulkan": "1.2" } },
+    "minimum": {
+      "os": "Windows 10 or 11 (64-bit), or a recent 64-bit Linux: Ubuntu 24.04, Linux Mint 22, Fedora 39, Debian 13, SteamOS 3.6 or newer.",
+      "gpu": "DirectX 12 (Shader Model 6) or Vulkan 1.2: NVIDIA GTX 600, AMD Radeon HD 7000, Intel 6th generation graphics or newer. On Windows, older ones run on DirectX 11.",
+      "ram": "4 GB",
+      "storage": "8 GB"
+    }
+  }
+}

@@ -135,5 +135,7 @@ in one fight do not share them.
 
 The fighter's script names some of the costume's own pieces by its letter (found by diffing the scripts' strings):
 Scorpion's and Reptile's masks (`SC_C_Cowl_Sk` -> `SC_E_Cowl_Sk`, `RE_E_Cowl_Sk`) and their FX groups (`fx_scorpion_e`,
-`FX_Reptile_E`): renamed, and the Vita's masks converted (`build_mk3.PIECES`). Smoke E keeps the MK2 look's smoke
+`FX_Reptile_E`): renamed, and the Vita's masks converted (`build_mk3.PIECES`). Every piece a script names has to be in
+the package: `check_pieces.py` looks for the ones that are not (v1's Reptile asked for his mask by the old name, and the
+game froze when he won: it corrects the package it makes, `kCorrections` in `mk9_vita_costumes.cpp`). Smoke E keeps the MK2 look's smoke
 splines (`FX_Smoke_D`: the Vita's are cooked natively, another format).

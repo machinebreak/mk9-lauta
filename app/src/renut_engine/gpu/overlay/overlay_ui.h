@@ -63,6 +63,10 @@ void Stop();
 // latest overlay frame over it.
 void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height);
 
+// mk9-lauta (2026-12-22): whether the overlay's latest frame is not the one the last present drew (any thread): the
+// game stopped (an online fight waiting for the other player) and a window opened, a countdown going down.
+bool HasNews();
+
 // mk9-lauta: a controller for the overlay's ImGui (gamepad navigation). The
 // reader runs on the UI thread at each build; false: no controller.
 struct Pad {
@@ -72,6 +76,8 @@ struct Pad {
 };
 using PadReader = bool (*)(Pad *out);
 void SetPadReader(PadReader reader);
+// mk9-lauta (2026-12-24): a text field of the overlay has the keyboard (any thread).
+bool Typing();
 
 // mk9-lauta: the window's close (its X, Alt+F4) goes through 'filter' (UI
 // thread): true lets it close; false keeps the window (the caller asks the

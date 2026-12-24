@@ -27,6 +27,7 @@
 #include "mk9_hardware.h"
 #include "online/i18n.h"
 #include "mk9_overlay_input.h"
+#include "mk9_background.h"
 #include "mk9_platform.h"
 #include "mk9_crash_log.h"
 #if MK9_PC
@@ -34,11 +35,14 @@
 #endif
 #include "mk9_snapshot.h"
 #include "mk9_hang_watch.h"
+#include "mk9_last_exit.h"
+#include "mk9_log_cleanup.h"
 #include "mk9_file_check.h"
 #include "mk9_movie.h"
 #include "mk9_kratos.h"
 #include "mk9_old_nro.h"
 #include "mk9_plugins.h"
+#include "ui/mk_art.h"
 #include "profiler/sa2_cpu_profile_pc.h"
 #include "thorhax_intro.h"  // app/thorhax_intro (from usf4-nx)
 
@@ -72,7 +76,8 @@ class Mk9App : public rex::ReXApp {
     return {};
 #endif
   }
-  // Without a mk9.toml next to the NRO, the player's default one is written there (app/mk9_switch.toml).
+  // Without a mk9.toml next to the program, the player's default one is written there (app/mk9.toml; the NRO's,
+  // app/mk9_switch.toml).
   std::string_view DefaultConfigFile() const override {
 #if defined(MK9_BUILTIN_CONFIG)
     return kMk9PlayerConfig;
@@ -245,6 +250,8 @@ class Mk9App : public rex::ReXApp {
     // mk9-lauta: F1 and F2 with a controller, the game's input held while one is open, the window's close asked
     // first (mk9_overlay_input.h)
     mk9::overlay_input::Install(static_cast<rex::input::InputSystem*>(runtime()->input_system()));
+    // mk9-lauta (2026-12-23): what the game does out of a phone's screen (mk9_background.h)
+    app_context().CallInUIThreadDeferred([] { mk9::background::Install(); });
 #endif
 #if defined(MK9_LAUTA_VERSION)
     // mk9-lauta: the window's title names the port and its version (the SDK's names the build)
@@ -256,6 +263,8 @@ class Mk9App : public rex::ReXApp {
     // thread stacks when no frame comes: Switch logs/rex/rex_crash.log (mk9_hang_dump_s), Windows logs/pilas_*.txt
     // (mk9_hang_stacks_s)
     mk9::hang_watch::Start();
+    mk9::last_exit::Start();  // mk9-lauta (2026-12-22): why it closed the last time (Android)
+    mk9::log_cleanup::Start();  // mk9-lauta (2026-12-23): the logs folder keeps the last starts'
     // mk9-nx online (2026-11-07): the PC sampling profiler and stack dumper (sa2_cpu_profile_from_s, sa2_stack_dump_s)
     // were built but never started.
     nfsmw::perfil_pc::Arrancar();
@@ -313,6 +322,8 @@ class Mk9App : public rex::ReXApp {
     // mk9-lauta (2026-11-21): the PS Vita costumes, made from these game files and mounted over them
     // (mk9_vita_costumes.h)
     mk9::vita_costumes::Install(runtime()->file_system(), game_data_root());
+    // mk9-lauta (2026-12-22): the menu's art, read from these files while the logos play (ui/mk_art.h)
+    mk9::ui::Start(game_data_root());
     const char* path = std::getenv("MK9_DUMP_IMAGE");
     if (!path) {
       return;

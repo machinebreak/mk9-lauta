@@ -27,7 +27,7 @@ const char* FallbackAfterVulkan();
 void FramesDone();
 // The device was lost (backend.cpp ReportDeviceLost, the first time).
 void DeviceLost();
-// Once the overlay runs (the pad read's hook): the notice of an API swapped at this start, for a few seconds.
-void Install();
+// What the player is told of an API swapped at this start (ui/notices.h); "" none was.
+std::string SwappedText();
 
 }  // namespace mk9::renderer_start

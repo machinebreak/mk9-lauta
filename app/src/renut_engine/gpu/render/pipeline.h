@@ -3,7 +3,8 @@
  * @brief   The pipeline layout of the recompiled guest shaders and the
  *          pipeline cache.
  *
- * Binding contract (shader_common.h, RENUT_RECOMP):
+ * Binding contract (shader_common.h, RENUT_RECOMP; on Vulkan the sets are renumbered into four when the shaders are
+ * made: render/draw_sets.h):
  *   set 0/1/2  bindless Texture2D / Texture3D / TextureCube (one shared table)
  *   set 3      bindless samplers
  *   set 4      the texture table again, as Texture2DArray (stacked textures)
@@ -21,7 +22,9 @@
 #include <plume_render_interface.h>
 
 #include "renut_engine/gpu/d3d/d3d.h"
+#include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/video.h"
+#include "renut_engine/gpu/render/draw_sets.h"
 
 struct ShaderCacheEntry;
 
@@ -39,11 +42,15 @@ struct DrawPushConstants {
   uint64_t shared_constants;
 };
 
-// banjo-nx: sets 5-7 of the draw layout on Vulkan, one dynamic uniform buffer each (render/upload_ring.h): the
+// banjo-nx: sets 5-7 of the draw layout on deko3d, one dynamic uniform buffer each (render/upload_ring.h): the
 // vertex shader's float constants, the pixel shader's, SharedConstants.
 constexpr uint32_t kVertexConstantsSet = 5;
 constexpr uint32_t kPixelConstantsSet = 6;
 constexpr uint32_t kSharedConstantsSet = 7;
+// mk9-lauta (2026-12-22): where they are on this back end: sets 1-3 on Vulkan (render/draw_sets.h).
+inline uint32_t ConstantsSet(uint32_t set) {
+  return IsVulkan() ? set - kVertexConstantsSet + kDrawConstantsSet : set;
+}
 
 bool BuildDrawLayout(VideoState &s);
 
@@ -127,6 +134,13 @@ void SyncPipelineListLocked();
 // what the levels played this session use is built. Start once the draw
 // layout and host shaders exist; Stop at shutdown.
 void StartPipelinePrebuild();
+// mk9-lauta (2026-12-23): makes of a draw's key the one of the same draw in an open pass with one target more, which it
+// leaves alone (draw.cpp, JoinPass: GPUs that draw by tiles). False, and the key as it was, when it is none of the draws
+// that may join one: those the pipelines of are built ahead with the list's (20 of its 5,345).
+bool PassTwin(PipelineKey &key);
+// mk9-lauta (2026-12-23): whether no two pipelines may be made at once (mk9_pipeline_workers): asked once the device
+// exists, before the first one.
+bool OnePipelineAtATime();
 void StopPipelinePrebuild();
 
 // The game made a shader object of this cache entry (any thread, any time).
@@ -135,15 +149,18 @@ void PipelineShaderLoaded(const ShaderCacheEntry *entry);
 // mk9-lauta (2026-11-16): waits up to limit_ms for the listed pipelines whose shaders the game has made and that are
 // not built yet (queued, or a worker's now): a fight's start waits for them (mk9_prebuild_wait_s), so the first time a
 // stage or a fighter is played the loading screen takes those seconds instead of the fight stuttering. at_start: how
-// many there were. Returns how many are left (0: none). Any thread but the render thread.
-size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start);
+// many there were. Returns how many are left (0: none). Any thread but the render thread. each (mk9-lauta
+// 2026-12-23): called while it waits, ten times a second, with how many are left.
+size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start, void (*each)(size_t left) = nullptr);
 
 // For the memory report: pipelines the draws use, pipelines built ahead from
-// the list that no draw has asked for yet (all of them stay built), and listed
+// the list that no draw has asked for yet (all of them stay built), the ones
+// built and left to the driver's cache (mk9_prebuild_keep), and listed
 // pipelines whose shaders the game has not made.
 struct PipelineCounts {
   size_t built = 0;
   size_t prebuilt_unused = 0;
+  size_t let_go = 0;
   size_t waiting = 0;
   size_t listed = 0;
 };

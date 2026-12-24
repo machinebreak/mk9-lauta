@@ -58,6 +58,8 @@ class WebSocket {
   // The next whole message (text or binary; fragments joined; the server's pings answered): false once the link
   // closed, failed or was aborted.
   bool Receive(std::string* message, size_t max_bytes = 256 * 1024);
+  // Why the last Receive was false (for the thread that receives).
+  const std::string& Why() const { return why_; }
   // Ends it: a Receive waiting returns false at once.
   void Abort();
 
@@ -74,6 +76,7 @@ class WebSocket {
   std::mutex send_;         // one frame at a time, whole (the receiving thread answers pings too)
   std::atomic<bool> aborted_{false};
   std::vector<uint8_t> rx_;  // received bytes not read yet
+  std::string why_ = "a frame that is not one";
 };
 
 }  // namespace mk9::net

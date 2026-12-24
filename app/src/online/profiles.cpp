@@ -12,6 +12,7 @@
 #include <rex/logging.h>
 
 #include "online/avatars.h"
+#include "online/fight_state.h"
 #include "online/flags.h"
 #include "online/lobby.h"
 #include "online/session.h"
@@ -131,7 +132,7 @@ Card ReadCard(const json& d) {
   if (const auto it = d.find("ch"); it != d.end() && it->is_array()) {
     for (const json& e : *it) {
       if (!e.is_array() || c.characters.size() >= 3) continue;
-      const std::string name = StrAt(e, 0, 32);
+      const std::string name = fight_state::DisplayName(StrAt(e, 0, 32));
       if (!name.empty()) c.characters.emplace_back(name, int(std::clamp<int64_t>(IntAt(e, 1), 0, 1000000)));
     }
   }
@@ -142,8 +143,8 @@ Card ReadCard(const json& d) {
       m.at = IntAt(e, 0);
       m.rival = StrAt(e, 1, 24);
       m.rival_country = StrAt(e, 2, 2);
-      m.mine = StrAt(e, 3, 32);
-      m.theirs = StrAt(e, 4, 32);
+      m.mine = fight_state::DisplayName(StrAt(e, 3, 32));
+      m.theirs = fight_state::DisplayName(StrAt(e, 4, 32));
       m.result = int(std::clamp<int64_t>(IntAt(e, 5), -1, 1));
       c.recent.push_back(std::move(m));
     }
@@ -169,6 +170,7 @@ void SendPicture(const json& d) {
   const std::string back = Str(d, "back", 8), hash = Str(d, "h", 16), from = Str(d, "from", 24);
   if (!RoomCode(back) || hash.empty() || hash != avatars::MineHash()) return;
   if (!from.empty() && session::IsBlocked(from)) return;
+  if (lobby::Fragile()) return;  // a link that keeps falling: the picture is the biggest thing said, and it can wait
   if (!Due(g_pictured, back, kPictureGap) || !Allow(g_pictures, kPicturesAMinute)) return;
   const std::string data = avatars::MineData();
   if (data.empty()) return;
@@ -186,7 +188,7 @@ void TakeCard(const json& d) {
   k.have = true;
   k.status = Status::kHave;
   k.got = Clock::now();
-  if (!k.card.avatar.empty() && avatars::ShowOthers() && !session::IsBlocked(k.card.name) &&
+  if (!k.card.avatar.empty() && avatars::ShowOthers() && !session::IsBlocked(k.card.name) && !lobby::Fragile() &&
       avatars::Wanted(k.card.avatar)) {
     lobby::SigToGuest(RoomOf(k.card.name), "pf",
                       {{"pf", "av?"}, {"h", k.card.avatar}, {"back", RoomOf(MyName())}, {"from", MyName()}});

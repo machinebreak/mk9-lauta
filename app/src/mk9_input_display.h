@@ -1,4 +1,4 @@
-// mk9-lauta (2026-11-11, PLAN-0.4 H2): the inputs on screen in a fight (mk9_input_display, F2 > Controles): a player's
+// mk9-lauta (2026-11-11, PLAN-0.4 H2): the inputs on screen in a fight (mk9_input_display, F2 > Interfaz): a player's
 // directions and buttons as the game got them, the newest on top, with how many frames each one was held: to practise
 // combos (MK9's Practice has no such display). Read from the gamepad blocks the game reads each frame (the capture
 // interface, online/mk9_capture.cpp: each user's XINPUT_STATE, once final), drawn by the overlay. Nothing

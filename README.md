@@ -31,7 +31,7 @@
 
 <br>
 
-<img src="docs/assets/pelea-online.jpg" alt="Una pelea online: Scorpion contra Sub-Zero, con el nombre y la bandera de cada jugador debajo de las barras de vida" width="100%">
+<img src="docs/assets/pelea-online.jpg" alt="Una pelea online: Scorpion contra Sub-Zero, con el nombre, la bandera y el récord de cada jugador debajo de las barras de vida y la conexión en un renglón abajo" width="100%">
 
 </div>
 
@@ -49,14 +49,15 @@ rollback, salas para jugar con amigos, gráficos que se ajustan a tu PC y contro
 ## Lo que tiene
 
 **Online con rollback.** Tus golpes salen al instante y, si la conexión pega un salto, el juego se corrige solo sin
-frenarse. Partida rápida, salas públicas o privadas con código, chat, banderas, un perfil con tus estadísticas y tu
-foto, y la opción de mirar en vivo las partidas de los demás.
+frenarse. Partida rápida, salas públicas o privadas con código, chat (también en plena pelea, con la tecla T o con
+frases desde el mando), banderas, un perfil con tus estadísticas y tu foto, y la opción de mirar en vivo las partidas
+de los demás.
 
 **El juego completo.** El modo Historia (doblado al español), Torneo y Torneo por equipos, Versus de a dos en la misma
 PC, la Torre de desafíos, Práctica, la Kripta y todos los luchadores de la Komplete Edition. Kratos, el invitado de la
 versión de PlayStation 3, se descarga solo la primera vez que abrís el juego, y también están los trajes extra de la
 versión de PS Vita (los retro de MK2 y de MK3 de los ninjas, Mileena y Skarlet, y los alternativos de Kenshi y de
-Skarlet), cada uno con su Babality. Si querés, la selección de personaje los muestra en 3D (**F2 > Controles**): con el
+Skarlet), cada uno con su Babality. Si querés, la selección de personaje los muestra en 3D (**F2 > Juego**): con el
 traje que elijas, en guardia, y al elegirlo cada uno se burla de su rival mirándolo, con una de sus frases del modo
 Historia (en el idioma del juego) o con su presentación de antes de la pelea. En Práctica, cada golpe muestra su frame
 data (arranque y ventaja al golpear o al bloquear), y podés grabar al rival con tu mando para que después repita lo que
@@ -69,15 +70,16 @@ baja" a "Ultra"), y la resolución dinámica la baja un poco cuando hace falta p
 funciona con gráficos integrados.
 
 **Teclado y mandos.** Viene configurado para pelear con el teclado y reconoce mandos de Xbox, PlayStation y Switch Pro,
-con vibración y sus propios botones en pantalla. Todo se puede reasignar.
+con vibración y sus propios botones en pantalla. Todo se puede reasignar, y los especiales al soltar el botón (el
+"release check" del juego original) se pueden apagar.
 
 **Se actualiza solo.** Cuando sale una versión nueva, el juego te avisa al abrirse y se actualiza sin tocar tus
 partidas guardadas ni tus opciones. Con un archivo `portable.txt` al lado de mk9.exe, las partidas y los logros quedan
 en la carpeta del juego (modo portable, como en Xenia).
 
 <p align="center">
-  <img src="docs/assets/menu.jpg" alt="Menú principal con el logo de MK9 by Lauta y los botones de las redes" width="49%">
-  <img src="docs/assets/bienvenida.jpg" alt="Pantalla de bienvenida de la primera vez" width="49%">
+  <img src="docs/assets/interfaz.jpg" alt="El menú de F1 en una sala: las tarjetas de los dos jugadores, el botón Estoy listo y el chat" width="49%">
+  <img src="docs/assets/perfil.jpg" alt="La página de tu perfil: tu tarjeta, tus partidas, tus luchadores más usados y las últimas peleas" width="49%">
 </p>
 
 ## Cómo instalarlo
@@ -131,8 +133,8 @@ En Steam Deck: en el modo escritorio, **Steam > Agregar un juego que no es de St
 ## Android (beta de prueba)
 
 También hay una **beta para celulares Android**: el mismo juego, con controles táctiles, mandos Bluetooth y el mismo
-online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: todavía no se probó en
-celulares reales.
+online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: en algunos todavía no abre o
+se cierra.
 
 1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.3)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
@@ -209,7 +211,7 @@ juego se arman en unos segundos a partir de tus propios archivos del juego (qued
 los archivos del juego no se tocan). Nueve de ellos (los de MK3 de los ninjas y los alternativos) usan modelos y
 texturas que sólo tiene la versión de PS Vita: vienen en un paquete aparte de unos 15 MB
 ([mk9-lauta-vita-costumes](https://github.com/machinebreak/mk9-lauta-vita-costumes)) que el juego descarga solo antes
-de empezar, con una ventana como la de Kratos. Se apagan en **F2 > Controles** (vale al volver a abrir el juego;
+de empezar, con una ventana como la de Kratos. Se apagan en **F2 > Juego** (vale al volver a abrir el juego;
 apagados, esa carpeta se puede borrar). Para pelear online, los dos tienen que tenerlos igual: la sala avisa si no.
 
 </details>
@@ -284,7 +286,7 @@ actualizaciones.
 - **[Ko-fi](https://ko-fi.com/lautatwt)**: desde cualquier país.
 
 Las donaciones son voluntarias y no desbloquean nada: el juego es y va a seguir siendo gratis para todos. En el juego
-está todo esto en **F2 > Apóyame** (o con el botón **Apoyar** del menú principal).
+está todo esto en **Apoyar**, abajo a la izquierda del menú de F1 y F2 (o con el botón **Apoyar** del menú principal).
 
 **¡Gracias, Irrit8!** Su donación trajo la grabación del rival en Práctica, que ahora tiene todo el mundo.
 

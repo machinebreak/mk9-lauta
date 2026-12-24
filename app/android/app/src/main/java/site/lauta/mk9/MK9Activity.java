@@ -1,9 +1,13 @@
 package site.lauta.mk9;
 
+import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -12,10 +16,14 @@ import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.provider.DocumentsContract;
 import android.util.Log;
+import android.view.DisplayCutout;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 /**
  * MK9 by Lauta: SDL's activity with the port's native libraries (docs/android/plan.md). The game itself is
@@ -26,6 +34,7 @@ import org.libsdl.app.SDLActivity;
 public class MK9Activity extends SDLActivity {
     static final String TAG = "mk9";
     static final String EXTRA_ARGS = "site.lauta.mk9.ARGS";
+    private static final int REQUEST_NOTIFICATIONS = 9009;  // (SDL's own count from 1)
 
     private String[] arguments;
     private String[] pendingRestart;
@@ -69,6 +78,28 @@ public class MK9Activity extends SDLActivity {
         return true;
     }
 
+    /**
+     * The picker of the disc's image opens at the phone's Download folder. Its own start, "Recent", shows nothing of a
+     * file that came by cable or that a browser did not tell Android about. (A picture's picker stays there.)
+     */
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode) {
+        if (Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction())) {
+            String[] types = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
+            String type = types != null && types.length > 0 ? types[0] : intent.getType();
+            if (type == null || !type.startsWith("image/")) {
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", "primary:" + Environment.DIRECTORY_DOWNLOADS));
+            }
+        }
+        super.startActivityForResult(intent, requestCode);
+    }
+
+    /** The start again is still to come: the game is not in front (called by the game, any thread). */
+    public synchronized boolean restartWaits() {
+        return pendingRestart != null;
+    }
+
     private void restartIfResumed() {
         String[] args;
         synchronized (this) {
@@ -85,6 +116,7 @@ public class MK9Activity extends SDLActivity {
         restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         restart.putExtra(RestartActivity.EXTRA_NEXT, next);
         restart.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
+        LastExit.restarting(this);
         try {
             startActivity(restart);
             Log.i(TAG, "the game starts again (" + args.length + " arguments)");
@@ -199,6 +231,81 @@ public class MK9Activity extends SDLActivity {
         }
     }
 
+    /** mk9-lauta (2026-12-22): how the game ended since the last start that asked (LastExit): a thread of the game's own. */
+    public String lastExits() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? LastExit.read(this) : "";
+    }
+
+    /**
+     * mk9-lauta (2026-12-23): what the camera takes of the screen, which the menu and the touch controls keep clear of
+     * (mk9_platform.cpp Cutouts): the left, top, right and bottom of each part, in pixels of the screen as it is turned
+     * now. A thread of the game's own.
+     */
+    public int[] cutouts() {
+        try {
+            DisplayCutout cutout = getWindowManager().getDefaultDisplay().getCutout();
+            if (cutout != null) {
+                java.util.List<Rect> rects = cutout.getBoundingRects();
+                int[] out = new int[rects.size() * 4];
+                for (int i = 0; i < rects.size(); i++) {
+                    Rect r = rects.get(i);
+                    out[i * 4] = r.left;
+                    out[i * 4 + 1] = r.top;
+                    out[i * 4 + 2] = r.right;
+                    out[i * 4 + 3] = r.bottom;
+                }
+                return out;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no cutouts", e);
+        }
+        return new int[0];
+    }
+
+    /**
+     * mk9-lauta (2026-12-23): the game out of the screen (mk9_background.cpp, any thread): what goes on is said in a
+     * notification and Android lets it run, for these minutes at most (AwayService).
+     */
+    public boolean keepRunning(String channel, String title, String text, String minutes) {
+        AwayService.keep(this, channel, title, text, Integer.parseInt(minutes));
+        return true;
+    }
+
+    public boolean stopRunning() {
+        AwayService.stop();
+        return true;
+    }
+
+    /** The room's news for a player out of the screen. */
+    public boolean tell(String channel, String title, String text) {
+        try {
+            AwayService.tell(this, channel, title, text);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no notification", e);
+            return false;
+        }
+    }
+
+    /**
+     * The player made or went into a room: from Android 13 on the system asks whether the game may show notifications.
+     * Once: a player who says no is not asked again.
+     */
+    public boolean askToNotify() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            return true;
+        }
+        SharedPreferences asked = getSharedPreferences("asked", MODE_PRIVATE);
+        if (asked.getBoolean("notifications", false)) {
+            return false;
+        }
+        asked.edit().putBoolean("notifications", true).apply();
+        runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS },
+                REQUEST_NOTIFICATIONS));
+        return true;
+    }
+
     /** A page in the browser (the project's, the issues). */
     public boolean openUrl(String url) {
         try {
@@ -208,6 +315,15 @@ public class MK9Activity extends SDLActivity {
             Log.e(TAG, "no browser for " + url, e);
             return false;
         }
+    }
+
+    /** The game's surface, without the outline Android draws around the focused view once a key or a controller's button
+        is pressed (here, a line around the whole screen). */
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        SDLSurface surface = super.createSDLSurface(context);
+        surface.setDefaultFocusHighlightEnabled(false);
+        return surface;
     }
 
     @Override
@@ -228,6 +344,7 @@ public class MK9Activity extends SDLActivity {
         synchronized (this) {
             resumed = true;
         }
+        AwayService.forgetNews(this);
         restartIfResumed();
     }
 

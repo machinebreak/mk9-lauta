@@ -29,6 +29,7 @@
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/log.h"
+#include "renut_engine/gpu/render/draw_sets.h"  // mk9-lauta (2026-12-22)
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #if defined(PLUME_DEKO3D)
 #include "renut_engine/gpu/banjo_renut_deko3d.h"  // banjo-nx (2026-10-17): the deko3d back end's GLSL package
@@ -130,6 +131,17 @@ const uint8_t *Decompress(DecompressedCache &cache, const uint8_t *compressed,
   return cache.bytes.empty() ? nullptr : cache.bytes.data();
 }
 
+// ShaderInputLocations, by entry.
+std::atomic<uint32_t> *InputLocations() {
+  static const auto locations = [] {
+    auto out = std::make_unique<std::atomic<uint32_t>[]>(g_shaderCacheEntryCount);
+    for (size_t i = 0; i < g_shaderCacheEntryCount; ++i)
+      out[i].store(~0u, std::memory_order_relaxed);
+    return out;
+  }();
+  return locations.get();
+}
+
 std::mutex g_capture_mutex;
 std::unordered_set<uint64_t> g_captured;  // CaptureMissingShader
 
@@ -195,7 +207,7 @@ void ShaderBoolSpecMask(const ShaderCacheEntry &entry, uint32_t mask[8]) {
 }
 
 std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *device,
-                                                        const ShaderCacheEntry &entry) {
+                                                        const ShaderCacheEntry &entry, uint32_t outputs) {
   if (!device)
     return nullptr;
 
@@ -211,12 +223,22 @@ std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *dev
     if (!cache || entry.spirvSize == 0)
       return nullptr;
     const uint8_t *smol = cache + entry.spirvOffset;
-    std::vector<uint8_t> spirv(smolv::GetDecodedBufferSize(smol, entry.spirvSize));
-    if (spirv.empty() || !smolv::Decode(smol, entry.spirvSize, spirv.data(), spirv.size())) {
+    std::vector<uint32_t> spirv(smolv::GetDecodedBufferSize(smol, entry.spirvSize) / 4);
+    if (spirv.empty() || !smolv::Decode(smol, entry.spirvSize, spirv.data(), spirv.size() * 4)) {
       RGPU_ERROR("SPIR-V decode failed for shader {:016X}", entry.hash);
       return nullptr;
     }
-    return device->createShader(spirv.data(), spirv.size(), "main",
+    // mk9-lauta (2026-12-22): for this device (render/draw_sets.h): the cache is every device's.
+    std::string why;
+    uint32_t inputs = 0;
+    SpirvTarget target = draw_sets::GuestShaderTarget();
+    target.outputs = outputs;
+    if (!AdaptSpirv(spirv, target, &why, &inputs)) {
+      RGPU_ERROR("Shader {:016X} cannot be adapted to this device: {}", entry.hash, why);
+      return nullptr;
+    }
+    InputLocations()[&entry - g_shaderCacheEntries].store(inputs, std::memory_order_release);
+    return device->createShader(spirv.data(), spirv.size() * 4, "main",
                                 plume::RenderShaderFormat::SPIRV);
   }
 
@@ -238,6 +260,10 @@ std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *dev
 #else
   return nullptr;
 #endif
+}
+
+uint32_t ShaderInputLocations(const ShaderCacheEntry &entry) {
+  return InputLocations()[&entry - g_shaderCacheEntries].load(std::memory_order_acquire);
 }
 
 uint64_t ShaderCacheHostBytes() {

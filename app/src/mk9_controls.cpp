@@ -2,6 +2,8 @@
 
 #include "mk9_controls.h"
 
+#include "mk9_button_icons.h"
+#include "mk9_input_test.h"
 #include "mk9_platform.h"
 #include "online/i18n.h"
 
@@ -230,18 +232,13 @@ class KeyCapture final : public rex::ui::WindowInputListener {
  public:
   void OnKeyDown(rex::ui::KeyEvent& e) override {
     if (!g_capturing.load(std::memory_order_relaxed)) return;
+    if (e.prev_state()) return;  // the repeats of the key that chose the row, still held
     using rex::ui::VirtualKey;
     switch (e.virtual_key()) {
       case VirtualKey::kF1:
       case VirtualKey::kF2:
       case VirtualKey::kF11:
-      case VirtualKey::kShift:
-      case VirtualKey::kLShift:
-      case VirtualKey::kRShift:
-      case VirtualKey::kControl:
-      case VirtualKey::kLControl:
-      case VirtualKey::kRControl:
-      case VirtualKey::kMenu:
+      case VirtualKey::kMenu:  // (Alt+Tab, Alt+F4; Shift and Ctrl can be a player's key since 2026-12-23)
       case VirtualKey::kLMenu:
       case VirtualKey::kRMenu:
       case VirtualKey::kLWin:
@@ -277,6 +274,28 @@ void StartKeyTest(rex::ui::Window* window) {
   const char* spec = std::getenv("MK9_TEST_KEYS");
   auto* sdl_window = dynamic_cast<rex::ui::WindowSDL*>(window);
   if (!spec || !*spec || !sdl_window) return;
+  // mk9-lauta (2026-12-23): or a timeline of presses and releases (mk9_input_test.h)
+  if (auto items = mk9::input_test::Timeline("MK9_TEST_KEYS"); !items.empty()) {
+    mk9::input_test::Run(std::move(items), [sdl_window, first = true](const mk9::input_test::Item& item) mutable {
+      sdl_window->app_context().CallInUIThreadSynchronous([&] {
+        if (first) {
+          SDL_Event focus{};
+          focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+          sdl_window->HandleWindowEvent(focus);
+          first = false;
+        }
+        for (const auto& [name, down] : item.changes) {
+          SDL_Event e{};
+          e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+          e.key.scancode = SDL_GetScancodeFromName(name.c_str());
+          e.key.key = SDL_GetKeyFromScancode(e.key.scancode, SDL_KMOD_NONE, false);
+          e.key.down = down;
+          sdl_window->HandleKeyEvent(e);
+        }
+      });
+    });
+    return;
+  }
   std::thread([text = std::string(spec), sdl_window] {
     const auto start = std::chrono::steady_clock::now();
     auto deliver = [sdl_window](std::vector<SDL_Event> events) {
@@ -344,6 +363,7 @@ void AttachWindow(rex::ui::Window* window) {
   static KeyCapture capture;
   if (window) window->AddInputListener(&capture, 1000);
   StartKeyTest(window);
+  mk9::input_test::StartPad();
 }
 
 void CaptureNextKey(bool on) {
@@ -367,6 +387,37 @@ std::vector<Device> Devices() {
 
 int KeyboardPlayer() { return int(KeyboardUser()) + 1; }
 int SecondKeyboardPlayer() { return int(SecondKeyboardUser()) + 1; }
+
+void FollowPause(const uint8_t* base) {
+  using mk9::button_icons::Source;
+  // the game's object: +96 the controller that opened the pause menu, 0 with it closed (mk9_background.cpp)
+  constexpr uint32_t kGame = 0x833848D4, kFirstController = 0x83426F70, kControllerSize = 1540;
+  const auto load = [&](uint32_t at) {
+    const uint8_t* p = base + at;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  int player = 1;
+  if (base) {
+    const uint32_t game = load(kGame), paused = game ? load(game + 96) : 0;
+    if (paused >= kFirstController && paused < kFirstController + kMaxGuestUsers * kControllerSize) {
+      player = int((paused - kFirstController) / kControllerSize) + 1;
+    }
+  }
+  static int followed = 1;
+  if (player == followed) return;
+  followed = player;
+  Source source = Source::kUsual;
+  if (player != 1) {
+    bool pad = false;
+    for (const Device& d : Devices()) {
+      if (d.player != player) continue;
+      if (!d.keyboard) pad = true;
+      else source = d.second ? Source::kSecondKeyboard : Source::kKeyboard;
+    }
+    if (pad) source = Source::kUsual;
+  }
+  mk9::button_icons::SetSource(source);
+}
 
 const std::vector<Action>& SecondPlayerActions() {
   static const std::vector<Action> actions = {

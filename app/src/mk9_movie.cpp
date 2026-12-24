@@ -64,7 +64,7 @@ REXCVAR_DEFINE_BOOL(mk9_movie_ffmpeg, true, "MK9",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(mk9_skip_cutscenes, true, "MK9",
                     "The cutscenes (Movies\\*.wmv: Story Mode's) skipped with START or A, the first time too (F2 > "
-                    "Pantalla e idioma); never in an online session");
+                    "Sistema); never in an online session");
 REXCVAR_DEFINE_BOOL(mk9_movie_hq, true, "MK9",
                     "Cutscenes: a movie's picture from Movies\\<name>.bik when that file is there (the PC version's "
                     "videos, e.g. the HQ videos mods' PS3 masters): Bink 1, scaled to the game's 1280x720");

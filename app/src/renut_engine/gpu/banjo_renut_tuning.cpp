@@ -21,6 +21,9 @@
 #include <thread>
 
 #include <rex/platform.h>
+#if defined(__ANDROID__)
+#include <sys/resource.h>  // setpriority (mk9-lauta)
+#endif
 
 #if REX_PLATFORM_SWITCH
 #include <pthread.h>
@@ -1391,6 +1394,11 @@ void OnBackgroundThreadStart(const char *what) {
               priority_ok ? "" : " (NOT accepted)",
               core < 0 ? std::string("not pinned")
                        : fmt::format("pinned to core {}{}", core, core_ok ? "" : " (NOT accepted)"));
+#elif defined(__ANDROID__)
+  // mk9-lauta (2026-12-23): behind the game's threads (Android's own background level): what is made ahead waits, never
+  // the frame being played
+  if (setpriority(PRIO_PROCESS, 0, 10) != 0)
+    REXLOG_WARN("[renut] {}: its priority could not be lowered", what);
 #else
   (void)what;
 #endif
@@ -1399,6 +1407,8 @@ void OnBackgroundThreadStart(const char *what) {
 void OnPrebuildWorkerStart() {
   OnBackgroundThreadStart("pipeline prebuild worker");
 }
+
+bool DriverPipelineCacheOn() { return PipelineCacheOn(); }
 
 uint32_t PrebuildWorkers(uint32_t renut_count) {
 #if REX_PLATFORM_SWITCH

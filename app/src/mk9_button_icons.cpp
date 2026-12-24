@@ -16,8 +16,11 @@
 
 #include "mk9_platform.h"
 #if MK9_PC
-#include <SDL3/SDL_gamepad.h>
-#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_gamepad.h>  // (the names of the kinds of controller only: see FirstGamepadType)
+
+namespace rex::input::sdl {
+int FirstGamepadType(std::string* name);  // sdk/src/input/sdl/sdl_input_driver.cpp
+}
 #endif
 
 REXCVAR_DEFINE_STRING(mk9_button_icons, "switch", "MK9",
@@ -25,8 +28,7 @@ REXCVAR_DEFINE_STRING(mk9_button_icons, "switch", "MK9",
                       "position with input_xbox_layout: Xbox A shows as B, B as A, X as Y, Y as X, LB/RB as L/R, LT/RT "
                       "as ZL/ZR, START as +, BACK as -), \"xbox\" keeps the game's own icons; mk9-lauta (PC): "
                       "\"playstation\" (cross, circle, square, triangle, L1/R1/L2/R2), \"keyboard\" (the keys of "
-                      "F2 > Controles) and \"auto\" (player one's controller's kind, the keyboard without one). The "
-                      "menus take it when they are loaded: at the next start");
+                      "F2 > Controles) and \"auto\" (player one's controller's kind, the keyboard without one)");
 
 namespace mk9::button_icons {
 namespace {
@@ -116,10 +118,12 @@ constexpr Glyph kLetters[] = {
     {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}}, {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
     {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}}, {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
     {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}}, {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
-    // N with a tilde (the key right of L on a Spanish keyboard), and the arrows
+    // N with a tilde (the key right of L on a Spanish keyboard), the arrows and the numeric pad's signs
     {'\x01', {0x0E, 0x00, 0x11, 0x19, 0x15, 0x13, 0x11}}, {'^', {0x04, 0x0E, 0x15, 0x04, 0x04, 0x04, 0x04}},
     {'v', {0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04}}, {'<', {0x00, 0x04, 0x08, 0x1F, 0x08, 0x04, 0x00}},
-    {'>', {0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00}},
+    {'>', {0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00}}, {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+    {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}}, {'*', {0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00}},
+    {'/', {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10}},
 };
 
 // The atlas as RGBA
@@ -396,19 +400,22 @@ void PlayStationSmall(Canvas &c, const Area &a, bool start, float cx, float cy, 
   }
 }
 
+std::atomic<Source> g_source{Source::kUsual};
+
 // The keyboard: the first key bound to that button (F2 > Controles), as a short label.
 std::string KeyLabel(const char *xbox) {
-  const char *cvar = !std::strcmp(xbox, "A")    ? "keybind_a"
-                     : !std::strcmp(xbox, "B")  ? "keybind_b"
-                     : !std::strcmp(xbox, "X")  ? "keybind_x"
-                     : !std::strcmp(xbox, "Y")  ? "keybind_y"
-                     : !std::strcmp(xbox, "L")  ? "keybind_left_shoulder"
-                     : !std::strcmp(xbox, "R")  ? "keybind_right_shoulder"
-                     : !std::strcmp(xbox, "ZL") ? "keybind_left_trigger"
-                     : !std::strcmp(xbox, "ZR") ? "keybind_right_trigger"
-                     : !std::strcmp(xbox, "+")  ? "keybind_start"
-                                                : "keybind_back";
-  std::string key = rex::cvar::GetFlagByName(cvar);
+  const char *button = !std::strcmp(xbox, "A")    ? "a"
+                       : !std::strcmp(xbox, "B")  ? "b"
+                       : !std::strcmp(xbox, "X")  ? "x"
+                       : !std::strcmp(xbox, "Y")  ? "y"
+                       : !std::strcmp(xbox, "L")  ? "left_shoulder"
+                       : !std::strcmp(xbox, "R")  ? "right_shoulder"
+                       : !std::strcmp(xbox, "ZL") ? "left_trigger"
+                       : !std::strcmp(xbox, "ZR") ? "right_trigger"
+                       : !std::strcmp(xbox, "+")  ? "start"
+                                                  : "back";
+  const bool second = g_source.load(std::memory_order_relaxed) == Source::kSecondKeyboard;
+  std::string key = rex::cvar::GetFlagByName(std::string(second ? "keybind2_" : "keybind_") + button);
   key = key.substr(0, key.find(','));
   if (key.empty()) return "";
   if (key.size() == 1) return std::string(1, char(std::toupper(static_cast<unsigned char>(key[0]))));
@@ -419,8 +426,13 @@ std::string KeyLabel(const char *xbox) {
       {"Semicolon", "\x01"}, {"Return", "ENT"}, {"Enter", "ENT"}, {"Escape", "ESC"}, {"Space", "ESP"},
       {"Backspace", "<"},    {"Tab", "TAB"},   {"Up", "^"},      {"Down", "v"},     {"Left", "<"},
       {"Right", ">"},        {"LShift", "SHF"}, {"RShift", "SHF"}, {"LCtrl", "CTL"}, {"RCtrl", "CTL"},
-      {"LAlt", "ALT"},       {"RAlt", "ALT"},
+      {"LAlt", "ALT"},       {"RAlt", "ALT"},  {"Shift", "SHF"},  {"Control", "CTL"},
+      // (the numeric pad, the second player's from the start: their first three letters were all NUM)
+      {"NumpadPlus", "N+"},  {"NumpadMinus", "N-"}, {"NumpadStar", "N*"}, {"NumpadSlash", "N/"}, {"NumpadEnter", "ENT"},
   };
+  if (key.size() == 7 && key.starts_with("Numpad") && std::isdigit(static_cast<unsigned char>(key[6]))) {
+    return std::string("N") + key[6];
+  }
   for (const Name &n : kNames) {
     if (key == n.name) return n.label;
   }
@@ -471,7 +483,8 @@ void DrawCell(Canvas &c, const Atlas &atlas, const Cell &cell, bool by_position,
 // the keyboard without one. 1.4.1 and before decided it once, at the first atlas, which could come before the driver
 // had registered the controllers: the keyboard's keys for good, a controller in hand. Now with no controller yet it
 // asks again at each atlas for the game's first minute (the menus' atlases then take the controller's), and keeps
-// the first answer that has one.
+// the first answer that has one. mk9-lauta (2026-12-23): the runtime's SDL is asked, not this program's: on Windows
+// they are two, and with this one "auto" had never seen a controller there (the keyboard's keys, always).
 Style ChosenStyle() {
   const std::string value = REXCVAR_GET(mk9_button_icons);
   if (value == "xbox") return Style::kXbox;
@@ -485,23 +498,17 @@ Style ChosenStyle() {
   static std::mutex mutex;
   static auto asked = std::chrono::steady_clock::time_point{};
   static Style style = Style::kKeyboard;
-  static SDL_JoystickID said_id = 0;
+  static std::string said_name;
   static bool said = false;
   std::lock_guard<std::mutex> lock(mutex);
   const auto now = std::chrono::steady_clock::now();
   if (said && now - asked < std::chrono::seconds(1)) return style;
   asked = now;
-  SDL_Gamepad *pad = SDL_GetGamepadFromPlayerIndex(0);
-  SDL_JoystickID id = pad ? SDL_GetGamepadID(pad) : 0;
-  if (!id) {
-    int count = 0;
-    SDL_JoystickID *pads = SDL_GetGamepads(&count);
-    if (pads && count > 0) id = pads[0];
-    if (pads) SDL_free(pads);
-  }
+  std::string name;
+  const int type = rex::input::sdl::FirstGamepadType(&name);
   Style found = Style::kKeyboard;
-  if (id) {
-    switch (SDL_GetGamepadTypeForID(id)) {
+  if (type >= 0) {
+    switch (SDL_GamepadType(type)) {
       case SDL_GAMEPAD_TYPE_PS3:
       case SDL_GAMEPAD_TYPE_PS4:
       case SDL_GAMEPAD_TYPE_PS5: found = Style::kPlayStation; break;
@@ -512,14 +519,12 @@ Style ChosenStyle() {
       default: found = Style::kXbox; break;
     }
   }
-  if (!said || found != style || id != said_id) {
-    const char *name = id ? SDL_GetGamepadNameForID(id) : nullptr;
+  if (!said || found != style || name != said_name) {
     static const char *const kNames[] = {"Xbox", "Switch", "PlayStation", "keyboard"};
-    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)],
-                id ? (name ? name : "a controller") : "no controller");
+    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)], type >= 0 ? name : "no controller");
   }
   said = true;
-  said_id = id;
+  said_name = name;
   style = found;
   return style;
 #else
@@ -527,16 +532,49 @@ Style ChosenStyle() {
 #endif
 }
 
-bool SwitchIconsOn() { return ChosenStyle() != Style::kXbox; }
+// (issue #21) The pause menu opened by a player on the keyboard shows that player's keys, unless the pictures are fixed.
+Style StyleNow() {
+  if (g_source.load(std::memory_order_relaxed) != Source::kUsual && REXCVAR_GET(mk9_button_icons) == "auto") {
+    return Style::kKeyboard;
+  }
+  return ChosenStyle();
+}
 
 }  // namespace
+
+void SetSource(Source source) { g_source.store(source, std::memory_order_relaxed); }
+
+uint32_t Generation() {
+  static uint32_t generation = 1;
+  static std::string painted;
+  static Source source = Source::kUsual;
+  static auto asked = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  const Source current = g_source.load(std::memory_order_relaxed);
+  if (current == source && now - asked < std::chrono::seconds(1)) return generation;
+  source = current;
+  asked = now;
+  const Style style = StyleNow();
+  std::string shows(1, char('0' + int(style)));
+  if (style == Style::kKeyboard) {
+    for (const char *button : {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+", "-"}) shows += KeyLabel(button) + ' ';
+  }
+  if (shows != painted) {
+    if (!painted.empty()) {
+      ++generation;
+      REXLOG_INFO("[icons] the button pictures are painted again: {}", shows);
+    }
+    painted = shows;
+  }
+  return generation;
+}
 
 uint64_t Hash(const uint8_t *data, uint32_t width, uint32_t height, uint32_t row_pitch) {
   return RowHash(data, (height + 3) / 4, (width + 3) / 4 * 16, row_pitch);
 }
 
 bool Candidate(uint32_t width, uint32_t height) {
-  return width == height && (width == 128 || width == 256) && SwitchIconsOn();
+  return width == height && (width == 128 || width == 256);
 }
 
 bool Paint(uint8_t *data, uint32_t width, uint32_t height, uint32_t row_pitch) {
@@ -551,6 +589,8 @@ bool Paint(uint8_t *data, uint32_t width, uint32_t height, uint32_t row_pitch) {
   // none.)
   static const bool by_position = rex::cvar::GetFlagByName("input_xbox_layout") != "false";
   if (atlas->size != width) return false;
+  const Style style = StyleNow();
+  if (style == Style::kXbox) return true;  // the game's own
   static Canvas c;  // the render thread's uploads only
   c.size = atlas->size;
   const uint32_t blocks = atlas->size / 4;
@@ -560,7 +600,7 @@ bool Paint(uint8_t *data, uint32_t width, uint32_t height, uint32_t row_pitch) {
   std::memset(touched, 0, sizeof(touched));
   for (int i = 0; i < atlas->count; ++i) {
     const Cell &cell = atlas->cells[i];
-    DrawCell(c, *atlas, cell, by_position, ChosenStyle());
+    DrawCell(c, *atlas, cell, by_position, style);
     const Area a = CellArea(*atlas, cell);
     for (uint32_t by = uint32_t(a.y0) / 4; by <= std::min(blocks - 1, uint32_t(a.y1 - 1) / 4); ++by)
       for (uint32_t bx = uint32_t(a.x0) / 4; bx <= std::min(blocks - 1, uint32_t(a.x1 - 1) / 4); ++bx)

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -27,6 +28,7 @@
 #endif
 
 #include "renut_engine/gpu/log.h"
+#include "renut_engine/gpu/render/draw_sets.h"  // mk9-lauta (2026-12-22)
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (package 28b)
 
 REXCVAR_DEFINE_STRING(renut_gpu_backend, "d3d12", "Nuts&Bolts/Graphics",
@@ -381,21 +383,14 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
     return false;
   }
 #if defined(__ANDROID__)
-  // mk9-lauta (2026-12-16): Android takes a Vulkan 1.1 driver as it is when it has what the renderer uses as extensions
-  // (buffer device addresses, above; descriptor indexing, here): the game's 19,094 shaders are SPIR-V 1.0 (the
-  // shader cache, every module's header; the 173 that read by address declare SPV_KHR_physical_storage_buffer), valid
-  // on Vulkan 1.1 (spirv-val --target-env vulkan1.1). Phones of 2019-2021 ship such drivers (an Adreno 618's 1.1.128).
-  // (on 1.2 and later descriptor indexing is core: plume's capability, which looks for the extension's name, can be
-  // false there with the renderer working, as on the emulator's Vulkan 1.3)
+  // mk9-lauta (2026-12-16): Android takes a Vulkan 1.1 driver as it is when it has buffer device addresses as an
+  // extension (above): the game's 19,094 shaders are SPIR-V 1.0 (the shader cache, every module's header; the 173 that
+  // read by address declare SPV_KHR_physical_storage_buffer), valid on Vulkan 1.1 (spirv-val --target-env vulkan1.1).
+  // Phones of 2019-2021 ship such drivers (an Adreno 618's 1.1.128). (2026-12-22: descriptor indexing too was asked for
+  // here: without it each draw binds its own textures, render/draw_sets.h)
   if (!vulkan12) {
-    if (!device->getCapabilities().descriptorIndexing) {
-      if (why)
-        *why = "Vulkan " + std::to_string(major) + "." + std::to_string(minor) +
-               " without descriptor indexing (VK_EXT_descriptor_indexing)";
-      return false;
-    }
-    RGPU_INFO("Vulkan {}.{}: used as it is (its buffer device addresses and descriptor indexing are extensions)", major,
-              minor);
+    RGPU_INFO("Vulkan {}.{}: used as it is (its buffer device addresses are an extension; descriptor indexing: {})", major,
+              minor, device->getCapabilities().descriptorIndexing ? "yes" : "no");
     return true;
   }
 #endif
@@ -406,6 +401,21 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
     return false;
   }
   return true;
+}
+
+bool FiltersUnorm16(plume::RenderDevice *device) {
+  if (!device || !IsVulkan())
+    return true;
+  VkFormatProperties properties = {};
+  vkGetPhysicalDeviceFormatProperties(static_cast<plume::VulkanDevice *>(device)->physicalDevice,
+                                      VK_FORMAT_R16G16B16A16_UNORM, &properties);
+  return (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+}
+
+bool GeometryReads(plume::RenderDevice *device, uint32_t components) {
+  return !device || !IsVulkan() ||
+         static_cast<plume::VulkanDevice *>(device)->physicalDeviceProperties.limits.maxGeometryInputComponents >=
+             components;
 }
 
 plume::RenderBufferFlags AddressableBufferFlags() {
@@ -613,7 +623,7 @@ bool GraphicsPipelineCreated(const plume::RenderPipeline *pipeline) {
 
 std::unique_ptr<plume::RenderShader> CreateHostShader(plume::RenderDevice *device,
                                                       const HostShaderBlob &blob,
-                                                      const char *name) {
+                                                      const char *name, bool utility) {
   const bool vulkan = IsVulkan();
   const void *data = vulkan ? static_cast<const void *>(blob.spirv) : blob.dxil;
   size_t size = vulkan ? blob.spirv_size : blob.dxil_size;
@@ -628,6 +638,18 @@ std::unique_ptr<plume::RenderShader> CreateHostShader(plume::RenderDevice *devic
   if (!device || !data || size == 0) {
     RGPU_ERROR("Host shader '{}' has no {} blob", name, BackendName(ActiveBackend()));
     return nullptr;
+  }
+  std::vector<uint32_t> adapted;
+  if (vulkan && draw_sets::AdaptsHostShaders()) {
+    adapted.resize(size / 4);
+    std::memcpy(adapted.data(), data, adapted.size() * 4);
+    std::string why;
+    if (!AdaptSpirv(adapted, draw_sets::HostShaderTarget(utility), &why)) {
+      RGPU_ERROR("Host shader '{}' cannot be adapted to this device: {}", name, why);
+      return nullptr;
+    }
+    data = adapted.data();
+    size = adapted.size() * 4;
   }
   auto shader = device->createShader(data, size, "main", HostShaderFormat());
   if (!shader)

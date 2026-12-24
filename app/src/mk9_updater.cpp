@@ -22,7 +22,6 @@
 #include <unistd.h>
 
 #include "miniz.h"
-#include "mk9_platform.h"
 #include "mk9_sha256.h"
 #include "online/curl_http.h"
 #include "uECC.h"
@@ -47,15 +46,13 @@ extern char** environ;
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
-#include "imgui.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "mk9_platform.h"
 #include "online/i18n.h"
 #include "online/netplay.h"
-#include "options_ui.h"
-#include "renut_engine/gpu/overlay/overlay_ui.h"
 
 #if defined(_WIN32)
 // (Windows only: lld, the Android NDK's linker, honours these on ELF too and fails without the libraries)
@@ -127,9 +124,8 @@ struct State {
   std::string zip_url, sig_url, zip_name;
   uint64_t zip_size = 0;
   bool busy = false;         // the worker runs
-  bool dismissed = false;    // "Más tarde": no banner until the next start
+  bool dismissed = false;    // "Más tarde": no notice until the next start
   bool auto_install = false; // mk9_update_test_auto
-  bool show_notes = false;
 };
 State g;
 
@@ -737,87 +733,6 @@ void CleanUp() {
   }
 }
 
-// The banner over the game: a newer release, its download, its restart.
-class Banner : public renut::gpu::overlay::Dialog {
- public:
-  void Draw() override {
-    Status s;
-    bool dismissed, signed_zip;
-    {
-      std::lock_guard lock(g.mutex);
-      s = g.status;
-      dismissed = g.dismissed;
-      signed_zip = !g.zip_url.empty() && !g.sig_url.empty();
-    }
-    const bool show = !dismissed && !mk9::netplay::Active() &&
-                      (s.phase == Phase::kAvailable || s.phase == Phase::kDownloading || s.phase == Phase::kReady ||
-                       (s.phase == Phase::kFailed && attempted_));
-    if (!show) return;
-    const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 12), ImGuiCond_Always, ImVec2(0.5f, 0));
-    // mk9-lauta (2026-12-16): the sizes follow the windows' scale (a phone's 760 pixels cut the lines short)
-    const float scale = options_ui::UiScale();
-    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(360.0f * scale, io.DisplaySize.x - 24), 0),
-                                        ImVec2(std::min(760.0f * scale, io.DisplaySize.x - 24), 600.0f * scale));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoFocusOnAppearing;
-    if (!ImGui::Begin("##update", nullptr, flags)) {
-      ImGui::End();
-      return;
-    }
-    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1), "mk9-lauta v%s", s.latest.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled(mk9::i18n::T("(tenés la v%s)"), s.current.c_str());  // an Android beta's own ("-android.N")
-    ImGui::PushTextWrapPos(std::min(740.0f * scale, io.DisplaySize.x - 48));
-    ImGui::TextUnformatted(s.message.c_str());
-    if (s.phase == Phase::kDownloading) {
-      ImGui::ProgressBar(float(s.progress), ImVec2(-1, 0));
-    }
-    if (s.phase == Phase::kAvailable && signed_zip) {
-      if (ImGui::Button(mk9::i18n::T("Actualizar ahora"))) {
-        attempted_ = true;
-        Download();
-      }
-      ImGui::SameLine();
-    }
-    if (s.phase == Phase::kReady) {
-      ImGui::TextDisabled("%s", mk9::i18n::T("Tus partidas, opciones y archivos del juego no se tocan."));
-#if defined(__ANDROID__)
-      if (ImGui::Button(mk9::i18n::T("Instalar ahora"))) InstallAndRestart();  // Android's installer, then the new one
-#else
-      if (ImGui::Button(mk9::i18n::T("Reiniciar ahora"))) InstallAndRestart();
-#endif
-      ImGui::SameLine();
-    }
-    ImGui::PopTextWrapPos();
-    if (s.phase == Phase::kFailed && !s.page.empty()) {
-      if (ImGui::Button(mk9::i18n::T("Bajarla de GitHub"))) Open(s.page);
-      ImGui::SameLine();
-    }
-    if (s.phase != Phase::kDownloading) {
-      if (ImGui::Button(mk9::i18n::T("Más tarde"))) {
-        std::lock_guard lock(g.mutex);
-        g.dismissed = true;
-      }
-      ImGui::SameLine();
-    }
-    if (!s.notes.empty() && ImGui::Button(mk9::i18n::T(notes_ ? "Ocultar novedades" : "Novedades"))) notes_ = !notes_;
-    if (notes_ && !s.notes.empty()) {
-      ImGui::BeginChild("##notes", ImVec2(std::min(720.0f, io.DisplaySize.x - 48), 260), true);
-      ImGui::PushTextWrapPos(0);
-      ImGui::TextUnformatted(s.notes.c_str());
-      ImGui::PopTextWrapPos();
-      ImGui::EndChild();
-    }
-    ImGui::End();
-  }
-
- private:
-  bool attempted_ = false;
-  bool notes_ = false;
-};
-
 }  // namespace
 
 void Install() {
@@ -832,8 +747,10 @@ void Install() {
 #endif
     }
     CleanUp();
-    static Banner banner;
-    renut::gpu::overlay::AddDialog(&banner);
+    if (mk9::platform::ByLauncher()) {
+      REXLOG_INFO("[update] started by RecompLauncher, which installs the new versions: nothing to check here");
+      return;
+    }
     if (REXCVAR_GET(mk9_update_check) && !mk9::netplay::Active()) {
       RunWorker([] {
         Check();
@@ -850,7 +767,15 @@ void Install() {
 
 Status GetStatus() {
   std::lock_guard lock(g.mutex);
-  return g.status;
+  Status s = g.status;
+  s.installable = !g.zip_url.empty() && !g.sig_url.empty();
+  s.dismissed = g.dismissed;
+  return s;
+}
+
+void Dismiss() {
+  std::lock_guard lock(g.mutex);
+  g.dismissed = true;
 }
 
 void CheckNow() { RunWorker(&Check); }

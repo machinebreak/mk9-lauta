@@ -65,23 +65,30 @@
 #include "online/guest_memory.h"
 #include "online/host_stack.h"
 #include "online/loading.h"
+#include "online/nan_trace.h"
 #include "online/netplay.h"
 #include "first_run_ui.h"
 #include "mk9_brand.h"
 #include "mk9_frame_data.h"
 #include "mk9_practice_record.h"
+#include "mk9_cheats.h"
 #include "mk9_script_input.h"
 #include "mk9_profile_prompt.h"
 #include "mk9_input_display.h"
+#include "mk9_input_test.h"
 #include "online/online_ui.h"
 #include "options_ui.h"
+#include "ui/hub.h"
+#include "ui/notices.h"
 #include "online/quiesce.h"
 #include "online/seed.h"
 #include "online/snapshot.h"
 #include "online/virtual_time.h"
 #include "mk9_frame_budget.h"
+#include "mk9_background.h"
+#include "mk9_controls.h"
+#include "mk9_frame_hint.h"
 #include "mk9_overlay_input.h"
-#include "mk9_renderer_start.h"
 #include "mk9_updater.h"
 
 #define XXH_INLINE_ALL
@@ -93,7 +100,7 @@ REXCVAR_DEFINE_STRING(mk9_input_replay, "", "MK9 Online",
                       "Replay a mk9_input_record file: its blocks replace the controllers' frame by frame");
 REXCVAR_DEFINE_BOOL(mk9_skip_logos, false, "MK9",
                     "The boot's logo movies (WB, NetherRealm: 16 s) skipped: START tapped for player 1 while one plays "
-                    "(F2 > Pantalla e idioma; a game started again from a session always skips them)");
+                    "(F2 > Sistema; a game started again from a session always skips them)");
 REXCVAR_DEFINE_STRING(mk9_check_log, "", "MK9 Online",
                       "Write the game's own per-frame sync checks (sub_82A1C5C0: tag and value) to this file, one line "
                       "per frame");
@@ -701,6 +708,7 @@ void RoundStart(uint8_t* base) {
   const uint32_t mode = GameMode(base);
   const bool both = fight_state::Health(base, 0) >= 0.0f && fight_state::Health(base, 1) >= 0.0f;
   const uint64_t since = g_stage_start_frame ? g_frame - g_stage_start_frame : 0;
+  if (since && fight_state::State(base) == fight_state::kStatePlay) fight_state::SetRoundStarted(true);
   REXLOG_INFO("[capture] the AI starts at frame {}, {} after the stage's (game mode {}, state {}, fighters: '{}' and "
               "'{}')",
               g_frame, since, mode, fight_state::State(base), fight_state::CharacterName(base, 0),
@@ -712,6 +720,7 @@ void RoundStart(uint8_t* base) {
 
 void StageStarts(uint8_t* base) {
   g_stage_start_frame = g_frame;
+  fight_state::SetRoundStarted(false);
   REXLOG_INFO("[capture] a fight starts at frame {} (game mode {})", g_frame, GameMode(base));
 }
 
@@ -722,11 +731,16 @@ void StageStarts(uint8_t* base) {
 // first frame the shared seed (seed.h; mk9_seed outside a session), and the pending loads finished (loading.h).
 extern "C" REX_FUNC(__imp__sub_829D5230);
 REX_HOOK_RAW(sub_829D5230) {
+  mk9::background::OnFrame(ctx, base);  // out of a phone's screen the game waits here (mk9_background.h)
   const auto boundary_start = std::chrono::steady_clock::now();
+  mk9::frame_hint::ThisThread(mk9::frame_hint::Stage::kGame);
   mk9::virtual_time::BoundaryStart(base);  // the frame before's logic is over (its clock reads, virtual_time.h)
   mk9::fight_state::DumpFighters(base);    // tests: the fighters' state after it (mk9_fighter_dump)
+  if (!mk9::netplay::SessionGame()) mk9::fight_state::Watch(base);  // Practice's panels hide while it is paused
+  mk9::controls::FollowPause(mk9::netplay::SessionGame() ? nullptr : base);  // whose keys the button pictures show
   mk9::frame_data::OnFrame(base);          // Practice: each attack's frames measured from it (mk9_frame_data.h)
   mk9::practice_record::OnFrame(base);     // Practice: the opponent's recording (mk9_practice_record.h)
+  mk9::cheats::OnFrame(ctx, base);         // offline: the menu's cheats (mk9_cheats.h)
   mk9::select_preview::OnFrame(ctx, base);  // the character select's fighters in 3D (mk9_select_preview.h)
   mk9::script_input::OnFrame(base);        // tests: the scripted gamepad's "@fight" anchor (mk9_script_input.h)
   mk9::profile::OnFrame(base);             // once at the main menu: the profile's saves loaded (mk9_profile_prompt.h)
@@ -734,17 +748,19 @@ REX_HOOK_RAW(sub_829D5230) {
   mk9::brand::Install();         // once: the main menu's corner (mk9_brand.h), under the windows
   mk9::touch::Install();         // once: the on-screen touch controls (mk9_touch.h), under the windows
   mk9::first_run_ui::Install();  // once: the first start's steps (before the online window, which waits for them)
-  mk9::online_ui::Install();   // once: the online screens (F1)
+  mk9::online_ui::Install();   // once: the online screens (F1) and what a session draws over the game
   mk9::options_ui::Install();  // and the options (F2)
+  mk9::ui::hub::Install();     // and the menu both are pages of
   mk9::input_display::Install();  // and the inputs on screen (mk9_input_display)
   mk9::frame_data::Install();     // and Practice's frame data (mk9_frame_data)
   mk9::practice_record::Install();  // and its recording of the opponent (mk9_practice_record)
-  mk9::updater::Install();     // and the updater's banner (a newer release on GitHub)
-  mk9::renderer_start::Install();  // and the notice of a graphics API swapped at this start
+  mk9::updater::Install();     // and the updater (a newer release on GitHub)
+  mk9::ui::notices::Install();  // and its notice, with that of a graphics API swapped at this start
   mk9::online::FrameBegin(base);
   mk9::quiesce::Observe(base, mk9::online::CurrentFrame());
   mk9::snapshot::OnFrame(ctx, base, mk9::online::CurrentFrame());
   mk9::netplay::OnFrame(ctx, base, mk9::online::CurrentFrame());
+  mk9::nan_trace::OnFrame(ctx, base);  // tests: where the frame makes a NaN (nan_trace.h)
   uint32_t seed = 0;
   if (mk9::netplay::TakeSessionSeed(&seed) ||
       (!mk9::netplay::Active() && mk9::seed::FixedSeedFor(mk9::online::CurrentFrame(), &seed))) {
@@ -755,7 +771,12 @@ REX_HOOK_RAW(sub_829D5230) {
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - boundary_start).count());
   mk9::virtual_time::FrameStart(base);  // the frame's clock reads count from here (after the boundary's own)
   mk9::fight_state::TestDesync(base, mk9::netplay::LocalPlayer());  // tests (mk9_net_test_desync_frame)
+  // mk9-lauta (2026-12-23): this frame takes what the player did since the last one, in order (a session's inputs do it
+  // as they are made: netplay.cpp ReadLocalPad)
+  mk9::input_test::BeforePads();
+  if (!mk9::netplay::Active()) mk9::script_input::NewFrame();
   __imp__sub_829D5230(ctx, base);
+  mk9::input_test::AfterPads(base);
 }
 
 // The game's random number generator (seed.h): an integer (sub_826D91C0) or a float made integer (sub_826D91E8), each
@@ -1006,6 +1027,8 @@ REX_HOOK_RAW(sub_82A23D50) {
 extern "C" REX_FUNC(__imp__sub_82A1C5C0);
 REX_HOOK_RAW(sub_82A1C5C0) {
   mk9::netplay::OnCheck(ctx.r3.u32, ctx.r4.u32);
+  const uint8_t checked[4] = {uint8_t(ctx.r4.u32 >> 24), uint8_t(ctx.r4.u32 >> 16), uint8_t(ctx.r4.u32 >> 8), uint8_t(ctx.r4.u32)};
+  mk9::nan_trace::OnCompared(0, 9, ctx.r3.u32, checked, 4);
   mk9::snapshot::OnCheck(ctx.r3.u32, ctx.r4.u32);
   mk9::online::CaptureCheck(ctx.r3.u32, ctx.r4.u32);
   __imp__sub_82A1C5C0(ctx, base);

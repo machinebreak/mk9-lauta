@@ -40,6 +40,14 @@ bool Active();
 // mk9-lauta (2026-12-11): the game thread waits for another machine now (its inputs, a barrier, the handshake): a
 // stall that is the network's or the other game's, not this game's (the hang watch, mk9_hang_watch.h). Any thread.
 bool WaitingForPeer();
+// mk9-lauta (2026-12-23): a fight's start waits for the graphics its stage and its fighters need (mk9_prebuild_wait_s),
+// with the picture still: how many of them there were and are left, for how long it has been and how long it may be at
+// most. total 0: no wait. Any thread (the line that says so, ui/notices.cpp).
+struct Preparing {
+  uint32_t total = 0, left = 0;
+  float seconds = 0, limit = 0;
+};
+Preparing PreparingFight();
 // mk9-lauta (2026-11-10): this game is a session's (a player's or a spectator's), from its first frame to its last,
 // whether the session has started, runs or ended.
 bool SessionGame();

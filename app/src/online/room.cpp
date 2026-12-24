@@ -17,6 +17,7 @@
 #include "mk9_kratos.h"
 #include "mk9_vita_costumes.h"
 #include "online/avatars.h"
+#include "mk9_background.h"
 #include "online/feed.h"
 #include "online/flags.h"
 #include "online/i18n.h"
@@ -33,7 +34,7 @@ REXCVAR_DEFINE_STRING(mk9_online_test, "", "MK9 Online",
                       "'joink' joins the first one in the list");
 REXCVAR_DEFINE_INT32(mk9_online_test_players, 1, "MK9 Online",
                      "Tests: with mk9_online_test, the people at this PC the room says before it is ready (2: the "
-                     "\"Somos dos en esta PC\" box)");
+                     "\"Somos dos acá\" box)");
 REXCVAR_DEFINE_INT32(mk9_online_test_start, 4, "MK9 Online",
                      "Tests: the host of a room of four (mk9_online_test=host4) starts the fight once this many "
                      "machines are in it, all of them ready")
@@ -55,7 +56,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr auto kHiEvery = std::chrono::seconds(1);
 constexpr auto kPingEvery = std::chrono::seconds(3);
-constexpr auto kGone = std::chrono::seconds(12);
+constexpr auto kGone = std::chrono::seconds(20);  // (12 until 1.4.8: a lobby's link that falls takes ~10 to be back)
 constexpr auto kJoinFor = std::chrono::seconds(10);
 constexpr size_t kMaxLines = 100;
 constexpr int kMaxMachines = 4;
@@ -160,6 +161,7 @@ bool PictureDue(const std::string& who) {
 
 // The picture of a hash this game has (its own, or the rival's for a spectator), as the relay's message; null if none.
 json PictureMessage(const std::string& hash) {
+  if (lobby::Fragile()) return nullptr;  // (mk9-lauta, 2026-12-23: the biggest thing a room says, and it can wait)
   const std::string data = avatars::Read(hash);
   if (data.empty()) return nullptr;
   return {{"room", "av"}, {"h", hash}, {"d", avatars::Base64(data)}};
@@ -265,7 +267,10 @@ void SyncOther() {
     g.s.other_ready = o->ready;
     g.s.other_mods = o->mods;
   }
-  if (Four()) g.s.content_differs = differs;
+  if (Four()) {
+    g.s.content_differs = differs;
+    if (!differs) g.s.content_why.clear();
+  }
   Touch();
 }
 
@@ -278,6 +283,7 @@ void TakeMods(const json& d, const std::string& who) {
     if (mods == g.s.other_mods && differs == g.s.content_differs) return;
     g.s.other_mods = mods;
     g.s.content_differs = differs;
+    g.s.content_why.clear();
   }
   Touch();
   if (!differs) return;
@@ -291,11 +297,11 @@ void TakeMods(const json& d, const std::string& who) {
                                   "derecha del menú). Cuando termine, reiniciá el juego.",
                                   other);
   } else if (CostumesIn(Mods()).empty()) {
-    line = Tf("{} tiene los trajes de PS Vita y vos no (F2 > Controles, y reiniciá el juego): para pelear online "
+    line = Tf("{} tiene los trajes de PS Vita y vos no (Opciones > Juego, y reiniciá el juego): para pelear online "
               "tienen que tener lo mismo.",
               other);
   } else if (CostumesIn(mods).empty()) {
-    line = Tf("{} no tiene los trajes de PS Vita (una versión anterior de mk9-lauta, o los apagó en F2): para pelear "
+    line = Tf("{} no tiene los trajes de PS Vita (una versión anterior de mk9-lauta, o los apagó en las opciones): para pelear "
               "online tienen que tener lo mismo.",
               other);
   } else if (HasVitaPack(mods) != HasVitaPack(Mods())) {
@@ -309,11 +315,11 @@ void TakeMods(const json& d, const std::string& who) {
                     other);
   } else {
     line = Tf("{} tiene otra versión de los trajes de PS Vita: para pelear online tienen que tener la misma versión "
-              "de mk9-lauta (F2 > Acerca de).",
+              "de mk9-lauta (menú > Acerca de).",
               other);
   }
   AddLine("", line, true);
-  g.s.status = line;
+  g.s.status = g.s.content_why = line;
   REXLOG_WARN("[room] {}'s game has content \"{}\", this one \"{}\": the fight cannot start", other, mods, Mods());
 }
 
@@ -438,6 +444,9 @@ void OtherGoneLocked(const char* why) {
     g.s.other_country.clear();
     g.s.other_avatar.clear();
     g.s.my_ready = g.s.other_ready = false;
+    g.s.other_mods.clear();  // the next rival's are told again, with their name
+    g.s.content_differs = false;
+    g.s.content_why.clear();
     g.guest_id.clear();
     g.s.members = {MeNow()};
     g.s.status = T("Esperando un rival");
@@ -908,6 +917,7 @@ void OnMessageLocked(const json& d) {
 }  // namespace
 
 void CreateRoom(bool open, int capacity, bool koth) {
+  background::EnteredRoom();  // mk9-lauta (2026-12-23): a phone's notifications (mk9_background.h)
   std::lock_guard<std::mutex> lock(g.mutex);
   if (koth) {
     HostLocked(open, 4,
@@ -931,10 +941,12 @@ void JoinRoom(const std::string& code, int want) {
     Touch();
     return;
   }
+  background::EnteredRoom();
   JoinLocked(c, want);
 }
 
 void QuickMatch() {
+  background::EnteredRoom();
   std::lock_guard<std::mutex> lock(g.mutex);
   Reset();
   g.s.phase = Phase::kSearching;
@@ -1167,6 +1179,12 @@ void Pump() {
   {
     std::lock_guard<std::mutex> lock(g.mutex);
     const auto now = Clock::now();
+    // mk9-lauta (2026-12-23): a new link to the lobby: the others hear from this one at once
+    static uint32_t links = 0;
+    if (const uint32_t made = lobby::Links(); made != links) {
+      links = made;
+      g.said = g.hi_at = {};
+    }
     if (g.s.phase == Phase::kJoining) {
       if (now - g.hi_at > kHiEvery) {
         g.hi_at = now;
@@ -1268,11 +1286,11 @@ std::string WatchModsWhy(const std::string& match_mods) {
   }
   if (CostumesIn(match).empty()) {
     return T("La partida se juega sin los trajes de PS Vita y vos los tenés: para mirarla hay que tener lo mismo que "
-             "los jugadores (F2 > Controles, y reiniciá el juego).");
+             "los jugadores (Opciones > Juego, y reiniciá el juego).");
   }
   if (CostumesIn(Mods()).empty()) {
     return T("La partida se juega con los trajes de PS Vita y vos no los tenés: para mirarla hay que tener lo mismo "
-             "que los jugadores (F2 > Controles, y reiniciá el juego).");
+             "que los jugadores (Opciones > Juego, y reiniciá el juego).");
   }
   if (HasVitaPack(match) && !HasVitaPack(Mods())) {
     return T("La partida se juega con los trajes de PS Vita que se descargan aparte y vos todavía no los tenés: cerrá "
@@ -1283,7 +1301,7 @@ std::string WatchModsWhy(const std::string& match_mods) {
              "tiene): para mirarla hay que tener lo mismo que los jugadores.");
   }
   return T("La partida se juega con otra versión de los trajes de PS Vita: para mirarla hay que tener la misma "
-           "versión de mk9-lauta (F2 > Acerca de).");
+           "versión de mk9-lauta (menú > Acerca de).");
 }
 
 std::string ContentMods() { return Mods(); }

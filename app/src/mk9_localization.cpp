@@ -51,23 +51,37 @@ struct Texts {
   const char* message;    // what choosing it says
 };
 
-// UTF-8 here; the game's files are Windows-1252.
+// UTF-8 here; the game's files are Windows-1252. mk9-lauta (2026-12-22): the entry opens the menu itself (below), so its
+// description says what is there; a phone has no F1.
+#if defined(__ANDROID__)
+#define MK9_F1(with, without) without
+#else
+#define MK9_F1(with, without) with
+#endif
 const Texts kTexts[] = {
-    {"spa", "ONLINE (F1)", "Apretá F1 para jugar online: salas, partida rápida y chat.",
+    {"spa", MK9_F1("ONLINE (F1)", "ONLINE"),
+     MK9_F1("Salas, partida rápida, chat y tu perfil. También se abre con F1.", "Salas, partida rápida, chat y tu perfil."),
      "El online de esta versión se abre con F1: salas, partida rápida y chat global."},
-    {"int", "ONLINE (F1)", "Press F1 to play online: rooms, quick match and chat.",
+    {"int", MK9_F1("ONLINE (F1)", "ONLINE"),
+     MK9_F1("Rooms, quick match, chat and your profile. F1 opens it too.", "Rooms, quick match, chat and your profile."),
      "This version's online opens with F1: rooms, quick match and global chat."},
-    {"eng", "ONLINE (F1)", "Press F1 to play online: rooms, quick match and chat.",
+    {"eng", MK9_F1("ONLINE (F1)", "ONLINE"),
+     MK9_F1("Rooms, quick match, chat and your profile. F1 opens it too.", "Rooms, quick match, chat and your profile."),
      "This version's online opens with F1: rooms, quick match and global chat."},
-    {"por", "ONLINE (F1)", "Aperte F1 para jogar online: salas, partida rápida e chat.",
+    {"por", MK9_F1("ONLINE (F1)", "ONLINE"),
+     MK9_F1("Salas, partida rápida, chat e seu perfil. Também abre com F1.", "Salas, partida rápida, chat e seu perfil."),
      "O online desta versão abre com F1: salas, partida rápida e chat global."},
-    {"fra", "EN LIGNE (F1)", "Appuyez sur F1 pour jouer en ligne : salons, partie rapide et chat.",
+    {"fra", MK9_F1("EN LIGNE (F1)", "EN LIGNE"),
+     MK9_F1("Salons, partie rapide, chat et votre profil. S'ouvre aussi avec F1.", "Salons, partie rapide, chat et votre profil."),
      "Le jeu en ligne de cette version s'ouvre avec F1 : salons, partie rapide et chat."},
-    {"ger", "ONLINE (F1)", "Drücke F1, um online zu spielen: Räume, schnelles Spiel und Chat.",
+    {"ger", MK9_F1("ONLINE (F1)", "ONLINE"),
+     MK9_F1("Räume, schnelles Spiel, Chat und dein Profil. Öffnet sich auch mit F1.", "Räume, schnelles Spiel, Chat und dein Profil."),
      "Das Online-Spiel dieser Version öffnet sich mit F1: Räume, schnelles Spiel und Chat."},
-    {"ita", "ONLINE (F1)", "Premi F1 per giocare online: stanze, partita rapida e chat.",
+    {"ita", MK9_F1("ONLINE (F1)", "ONLINE"),
+     MK9_F1("Stanze, partita rapida, chat e il tuo profilo. Si apre anche con F1.", "Stanze, partita rapida, chat e il tuo profilo."),
      "L'online di questa versione si apre con F1: stanze, partita rapida e chat."},
 };
+#undef MK9_F1
 
 #if defined(_WIN32)
 std::string Cp1252(std::string_view utf8) {
@@ -257,17 +271,20 @@ void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::pat
 }  // namespace mk9::localization
 
 // mk9-lauta (2026-11-18, issue #13): choosing that entry (ONLINE (F1)) starts the game's XBLSignInPlayerOneJob (vtable
-// 0x82044B30): its message (the text above, "MKOnline" / "RequireSignIn_Message_Xbox"), then the system's sign-in to
-// Xbox LIVE (StepSignInPlayerOne) and StepWaitForSignInPlayerOneCompletion (sub_8250AD80), which asks for player one's
-// sign-in to LIVE (XamUserGetSigninInfo, sub_824F7538) and runs again every frame until there is one: never on PC. The
-// main menu's script waited on the job (its line 798, native 82478dc8: the job's +72 still 2) and took no input until
-// the game was closed. With the entry pointing to F1, that step takes at once its own way out (the one it takes when the
-// player leaves the system's sign-in: the job's +16 with 0), the menu goes on, and the online screens open.
-extern "C" REX_FUNC(__imp__sub_8250AD80);
-REX_HOOK_RAW(sub_8250AD80) {  // XBLSignInPlayerOneJob::StepWaitForSignInPlayerOneCompletion(this)
+// 0x82044B30): StepInit (sub_825125E8), StepShowPrompt (sub_82510220: its message, the text above, "MKOnline" /
+// "RequireSignIn_Message_Xbox"), then the system's sign-in to Xbox LIVE (sub_8250E968) and the wait for it
+// (sub_8250AD80), which asks for player one's sign-in to LIVE (XamUserGetSigninInfo, sub_824F7538) and runs again every
+// frame until there is one: never on PC. The main menu's script waited on the job (its line 798, native 82478dc8: the
+// job's +72 still 2) and took no input until the game was closed.
+//
+// mk9-lauta (2026-12-22): it ends in its second step, before the message (until now the wait left at once, after an "OK"
+// to press): the step's own way out (its job's +16, here with 0, as when the player leaves the system's sign-in), the
+// game's menu goes on and the menu of F1 opens over it.
+extern "C" REX_FUNC(__imp__sub_82510220);
+REX_HOOK_RAW(sub_82510220) {  // XBLSignInPlayerOneJob::StepShowPrompt(this)
   static const bool pc_texts = REXCVAR_GET(mk9_pc_texts);
   if (!pc_texts) {
-    __imp__sub_8250AD80(ctx, base);
+    __imp__sub_82510220(ctx, base);
     return;
   }
   auto load32 = [base](uint32_t a) {
@@ -276,7 +293,7 @@ REX_HOOK_RAW(sub_8250AD80) {  // XBLSignInPlayerOneJob::StepWaitForSignInPlayerO
   };
   const uint32_t job = ctx.r3.u32;
   const uint32_t step_result = load32(load32(job) + 16);  // the job's +16 (sub_824CB948 for this one)
-  REXLOG_INFO("[menu] the game's Xbox LIVE sign-in (ONLINE (F1) chosen): left at once, the online screens open");
+  REXLOG_INFO("[menu] the game's Xbox LIVE sign-in (ONLINE (F1) chosen): left before its message, the menu opens");
   ctx.r3.u64 = job;
   ctx.r4.u64 = 0;
   rex::runtime::ResolveIndirectFunction(step_result)(ctx, base);

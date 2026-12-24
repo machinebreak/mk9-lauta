@@ -20,6 +20,7 @@
 #include <CLI/CLI.hpp>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/platform/env.h>
 
@@ -595,7 +596,8 @@ std::vector<std::string> Init(int argc, char** argv) {
       app.add_option_function<std::string>(
           "--" + entry.name,
           [&entry](const std::string& val) { ApplyFromSource(entry, val, Source::kCommandLine); },
-          entry.description);
+          entry.description)
+          ->take_last();  // mk9-lauta (2026-12-23): given twice, the last one; it was an error that left all of them out
     }
   }
 
@@ -649,7 +651,7 @@ void LoadConfig(const std::filesystem::path& config_path) {
   }
 
   try {
-    auto config = toml::parse_file(config_path.string());
+    auto config = toml::parse_file(rex::path_to_utf8(config_path));
     ApplyTomlTable(config, "");
     REXLOG_DEBUG("Loaded config from {}", config_path.string());
   } catch (const toml::parse_error& err) {

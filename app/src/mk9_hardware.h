@@ -27,6 +27,9 @@ struct Info {
   // names itself (Detect(true) only: "radv, Mesa 24.2.8"); driver above is Vulkan's driverVersion there
   uint32_t vulkan_api = 0;
   std::string vulkan_driver;
+  // mk9-lauta (2026-12-23): Android: the renderer cannot draw with this GPU, whatever the settings (what its VulkanCanDraw
+  // asks for, renut_engine/gpu/backend/backend.h): the installer says it before 7 GB are copied (mk9_installer.cpp)
+  bool cannot_draw = false;
 };
 Info Detect(bool d3d12 = false);
 
@@ -35,5 +38,10 @@ std::string ChoosePreset(const Info& info);
 
 // Once at start, before the renderer (Mk9App::OnPostInitLogging).
 void ApplyDefaults();
+
+#if defined(__ANDROID__)
+// Which phone, for the testers' logs: its maker, model, chip and Android.
+void LogPhone();
+#endif
 
 }  // namespace mk9::hardware

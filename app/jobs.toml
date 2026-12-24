@@ -9,3 +9,14 @@ address = 0x82819CBC
 name = "Mk9JobHelperRetry"
 registers = ["r29", "r30"]
 jump_address_on_true = 0x82819C70
+
+# mk9-lauta (2026-12-23, issue #45): 0x8290B298 (in sub_8290B228, a component's bone matrix: the loop that climbs from the
+# bone to the first ancestor whose matrix is made already). A component whose mesh was not found has none made, not even
+# the root's, and the root is its own parent: the loop never ended and the game froze (src/mk9_cleanup_guard.cpp).
+# r10: the bone it is at, whose matrix is not made; r31: the component's pose. true, at the root: the matrix as it is
+# (loc_8290B378), and the game goes on without that piece.
+[[midasm_hook]]
+address = 0x8290B298
+name = "Mk9BoneWithoutMesh"
+registers = ["r10", "r31"]
+jump_address_on_true = 0x8290B378

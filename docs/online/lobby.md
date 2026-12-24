@@ -11,7 +11,8 @@ pelea, el borde en reposo, el sonido afuera) está en `netplay-design.md`.
 | Camino propio | `ice_link.h` (libjuice 1.7.4) | ICE entre las dos PCs: directo, por los NAT, o por el TURN del lobby; el apretón de manos va por el relay de la sala |
 | Sala | `room.h` | Una sala de dos: crear (pública o privada), unirse (lista, código o partida rápida), chat de la sala, listos, arranque |
 | Sesión | `session.h` | Al arrancar la sala, cada juego se vuelve a abrir ya unido, con un perfil nuevo |
-| Pantallas online | `online_ui.h` (F1) | Nombre, lobby, salas, chats; en la sesión, la insignia del rival y el fin de la sesión |
+| Pantallas online | `online_ui.h` (F1) | Las páginas del menú: jugar, sala, chat, perfil, replays; el fin de la sesión |
+| Sobre la pelea | `online_hud.h` | Los nombres, la conexión, los mensajes, el renglón para escribir y las frases del mando |
 | Opciones | `../../app/src/options_ui.h` (F2) | Presets gráficos y opciones en castellano; el retraso de entrada de las peleas |
 | Perfil del P2 | `../../app/src/mk9_profile_prompt.cpp` | El jugador sin perfil de Xbox sigue sin guardar, sin la pregunta del juego |
 
@@ -33,11 +34,25 @@ a una copia local (`python lobby_server.py 8791 --host 127.0.0.1`), y `run_game.
 `--mk9_lobby_url=off`. Un valor vacío en la línea de comandos **no** apaga el lobby (queda el de fábrica): para
 apagarlo, `off`. Publicar o tocar el servidor del VPS necesita el permiso del dueño.
 
+### La conexión que se corta (1.5.0, 2026-12-23)
+
+Un jugador conectado directo a su proveedor, sin router, veía "Sin conexión con el lobby: reintentando" cada 20 o 30 s, y
+a la segunda vez su sala desaparecía de la lista. El cliente hablaba cada 25 s y hay redes que olvidan antes una conexión
+callada; la que moría sin avisar recién se notaba cuando el sistema se rendía, y la nueva decía el nombre pero no la sala.
+
+- A los 10 s de silencio (4 en una sala) el cliente pregunta (`ping`). Si no le contestan, se conecta de nuevo enseguida.
+- La sala propia se anuncia otra vez en cada conexión, y también si falta en la lista que manda el servidor. Si el
+  servidor todavía tiene la conexión vieja (la suelta a los 90 s de silencio), la lista muestra la sala una sola vez.
+- Un corte de menos de 6 s no se muestra. En una sala se espera al otro 20 s (antes 12).
+- Con la conexión cortándose seguido (`lobby::Fragile()`) la foto propia no se manda por ahí.
+- El log dice por qué se cayó y cuánto duró cada conexión (`[lobby]`).
+- Se prueba con `tools/online/lobby_cut.py`: un intermediario entre el juego y el lobby local que calla las conexiones.
+
 ## La sala
 
 Mensajes por el relay (`sig`, campo `room`): `hi {name, id}` (el invitado, cada segundo hasta que lo reciben;
 10 s sin respuesta: la sala no responde), `welcome {name}` o `full`, `chat {text}`, `ready {on}`, `start` (el host),
-`bye`, `ping` cada 3 s (12 s sin noticias: el otro se fue; en la sesión no cuenta, manda el camino propio). Códigos
+`bye`, `ping` cada 3 s (20 s sin noticias: el otro se fue; en la sesión no cuenta, manda el camino propio). Códigos
 de 6 caracteres sin I, O, 0 ni 1. Partida rápida: el lobby da la sala que más espera, o abre una nueva.
 
 Cuando los dos están listos, el host manda `start`: el invitado se vuelve a abrir a los 300 ms y el host a los
@@ -62,7 +77,7 @@ cuatro máquinas. Sin cambios en el servidor: el relay ya deja que cualquiera le
   abrir con `--mk9_net_peers` y su `--mk9_net_id` (una sesión de dos máquinas sigue siendo la de siempre). Ya en la
   sesión, el host vuelve a recibir a esos invitados en la sala por su id (el chat sigue) y les pasa la partida a los
   espectadores (`watching` con los nombres de todos).
-- Si un invitado se va o deja de responder 12 s, sale de la lista y los demás dejan de estar listos; en la sesión, se
+- Si un invitado se va o deja de responder 20 s (12 hasta la 1.4.8), sale de la lista y los demás dejan de estar listos; en la sesión, se
   termina para todos.
 
 Prueba: `tools/online/room4_test.ps1` (cuatro juegos por un lobby local: `mk9_online_test=host4` y `quick4`,
@@ -123,16 +138,15 @@ a los 10 s (o con su botón): `session::Back` abre el juego de nuevo sin la sesi
 
 ## Las pantallas (F1)
 
-Sin nombre guardado, la ventana se abre sola: el nombre es obligatorio para jugar online (`online_name.txt` junto al
-ejecutable; `mk9_online_name` lo pisa). Pestañas: **Salas** (partida rápida, crear sala pública o privada, unirse con
-código, lista de salas abiertas con "Entrar"), **Sala** (código y "Copiar código", host y rival, listo, salir, chat de
-la sala), **Chat global** (hora, nombre, insignia de staff, errores del servidor: lento, links, silenciado). En la
-sesión: arriba a la derecha "vs Rival - N ms" (y "Esperando a Rival... N s" si el juego espera sus entradas), la
-pestaña Sala con el ping y "Terminar la sesión y volver al lobby"; con la ventana cerrada, un aviso arriba con cada
-mensaje nuevo de la sala.
+Son páginas del menú del overlay (`ui/hub.h`; README.md, "La interfaz con el estilo del juego"). Sin nombre guardado se
+abre solo: el nombre es obligatorio para jugar online (`online_name.txt` junto al ejecutable; `mk9_online_name` lo pisa).
+**Jugar online** (partida rápida, 2 contra 2, Rey de la colina, crear sala, entrar con un código, salas abiertas), **Sala**
+(código y "Copiar", los dos frente a frente, listo, salir, chat de la sala), **Chat** (el global: hora, nombre, insignia de
+staff, errores del servidor: lento, links, silenciado), **Perfil** y **Replays**. En la sesión, `online_hud.h` dibuja la
+conexión abajo al centro (y "Esperando a Rival... N s" si el juego espera sus entradas), los nombres debajo de las barras
+y los mensajes a la izquierda; F1 abre un panel a la derecha con el ping, el chat y "Terminar la sesión".
 
-El overlay se queda con el teclado mientras un campo de texto lo tiene (no llega al juego) y dibuja con Segoe UI
-(acentos y eñes).
+El overlay se queda con el teclado mientras un campo de texto lo tiene (no llega al juego; los mandos siguen).
 
 ## Pruebas
 

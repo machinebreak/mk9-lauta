@@ -409,10 +409,11 @@ public:
   // A command ends; it goes out once the chunk has enough (the worker starts early in a list).
   void Done() { Publish(false); }
 
-  void begin() override { Emit(kBegin, 0); Done(); }
-  void end() override { Emit(kEnd, 0); Done(); }
+  void begin() override { ++passBreaks; Emit(kBegin, 0); Done(); }
+  void end() override { ++passBreaks; Emit(kEnd, 0); Done(); }
   void barriers(plume::RenderBarrierStages stages, const plume::RenderBufferBarrier *bb, uint32_t bn,
                 const plume::RenderTextureBarrier *tb, uint32_t tn) override {
+    ++passBreaks;
     uint8_t *p = Emit(kBarriers, Size<Barriers>() + Size<plume::RenderBufferBarrier>(bn) +
                                      Size<plume::RenderTextureBarrier>(tn));
     p = Put(p, Barriers{stages, bn, tn});
@@ -491,7 +492,7 @@ public:
     PutArray(Put(p, CountHead{count}), r, count);
     Done();
   }
-  void setFramebuffer(const plume::RenderFramebuffer *fb) override { PutPtr(kSetFramebuffer, fb); }
+  void setFramebuffer(const plume::RenderFramebuffer *fb) override { ++passBreaks; PutPtr(kSetFramebuffer, fb); }
   void setDepthBias(float a, float b, float c) override {
     Put(Emit(kSetDepthBias, Size<DepthBias>()), DepthBias{a, b, c});
     Done();
@@ -513,11 +514,13 @@ public:
     Done();
   }
   void copyBufferRegion(plume::RenderBufferReference dst, plume::RenderBufferReference src, uint64_t size) override {
+    ++passBreaks;
     Put(Emit(kCopyBufferRegion, Size<CopyBufferRegion>()), CopyBufferRegion{dst, src, size});
     Done();
   }
   void copyTextureRegion(const plume::RenderTextureCopyLocation &dst, const plume::RenderTextureCopyLocation &src,
                          uint32_t x, uint32_t y, uint32_t z, const plume::RenderBox *box) override {
+    ++passBreaks;
     uint8_t *p = Emit(kCopyTextureRegion, Size<CopyTextureRegionHead>() + (box ? Size<plume::RenderBox>() : 0));
     p = Put(p, CopyTextureRegionHead{dst, src, x, y, z, box ? 1u : 0u});
     if (box)
@@ -525,19 +528,23 @@ public:
     Done();
   }
   void copyBuffer(const plume::RenderBuffer *dst, const plume::RenderBuffer *src) override {
+    ++passBreaks;
     Put(Emit(kCopyBuffer, Size<TwoPtr>()), TwoPtr{dst, src});
     Done();
   }
   void copyTexture(const plume::RenderTexture *dst, const plume::RenderTexture *src) override {
+    ++passBreaks;
     Put(Emit(kCopyTexture, Size<TwoPtr>()), TwoPtr{dst, src});
     Done();
   }
   void resolveTexture(const plume::RenderTexture *dst, const plume::RenderTexture *src) override {
+    ++passBreaks;
     Put(Emit(kResolveTexture, Size<TwoPtr>()), TwoPtr{dst, src});
     Done();
   }
   void resolveTextureRegion(const plume::RenderTexture *dst, uint32_t x, uint32_t y, const plume::RenderTexture *src,
                             const plume::RenderRect *rect, plume::RenderResolveMode mode) override {
+    ++passBreaks;
     uint8_t *p = Emit(kResolveTextureRegion, Size<ResolveRegionHead>() + (rect ? Size<plume::RenderRect>() : 0));
     p = Put(p, ResolveRegionHead{dst, x, y, src, rect ? 1u : 0u, mode});
     if (rect)

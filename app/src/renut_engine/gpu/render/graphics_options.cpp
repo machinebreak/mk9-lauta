@@ -10,6 +10,7 @@
 #include <rex/types.h>
 
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/guest/widescreen.h"
 #include "renut_engine/gpu/render/format.h"
 
@@ -112,7 +113,13 @@ void LatchGraphicsOptionsLocked() {
   }
   const int anisotropy = std::atoi(REXCVAR_GET(renut_anisotropic_filtering).c_str());
   g_latched.min_anisotropy = anisotropy >= 2 ? uint32_t(anisotropy) : 1;
-  g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game";
+  // mk9-lauta (2026-12-22): the glows and blurs are filtered: 8 bits where the GPU does not filter the 16-bit targets
+  static bool asked = false, filters = true;
+  if (!asked && State().device) {
+    asked = true;
+    filters = FiltersUnorm16(State().device.get());
+  }
+  g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game" && filters;
 }
 
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
