@@ -133,10 +133,10 @@ En Steam Deck: en el modo escritorio, **Steam > Agregar un juego que no es de St
 ## Android (beta de prueba)
 
 También hay una **beta para celulares Android**: el mismo juego, con controles táctiles, mandos Bluetooth y el mismo
-online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: la probamos en una PC que se
-hace pasar por 17 celulares, y en los de verdad con lo que nos cuentan los que la usan.
+online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: en algunos todavía no abre o
+se cierra.
 
-1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.5.0-android.4)
+1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.3)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
 2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
 
