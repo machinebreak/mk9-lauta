@@ -31,7 +31,7 @@
 
 <br>
 
-<img src="docs/assets/pelea-online.jpg" alt="Una pelea online: Scorpion contra Sub-Zero, con el nombre y la bandera de cada jugador debajo de las barras de vida" width="100%">
+<img src="docs/assets/pelea-online.jpg" alt="Una pelea online: Scorpion contra Sub-Zero, con el nombre, la bandera y el récord de cada jugador debajo de las barras de vida y la conexión en un renglón abajo" width="100%">
 
 </div>
 
@@ -70,15 +70,16 @@ baja" a "Ultra"), y la resolución dinámica la baja un poco cuando hace falta p
 funciona con gráficos integrados.
 
 **Teclado y mandos.** Viene configurado para pelear con el teclado y reconoce mandos de Xbox, PlayStation y Switch Pro,
-con vibración y sus propios botones en pantalla. Todo se puede reasignar.
+con vibración y sus propios botones en pantalla. Todo se puede reasignar, y los especiales al soltar el botón (el
+"release check" del juego original) se pueden apagar.
 
 **Se actualiza solo.** Cuando sale una versión nueva, el juego te avisa al abrirse y se actualiza sin tocar tus
 partidas guardadas ni tus opciones. Con un archivo `portable.txt` al lado de mk9.exe, las partidas y los logros quedan
 en la carpeta del juego (modo portable, como en Xenia).
 
 <p align="center">
-  <img src="docs/assets/menu.jpg" alt="Menú principal con el logo de MK9 by Lauta y los botones de las redes" width="49%">
-  <img src="docs/assets/bienvenida.jpg" alt="Pantalla de bienvenida de la primera vez" width="49%">
+  <img src="docs/assets/interfaz.jpg" alt="El menú de F1 en una sala: las tarjetas de los dos jugadores, el botón Estoy listo y el chat" width="49%">
+  <img src="docs/assets/perfil.jpg" alt="La página de tu perfil: tu tarjeta, tus partidas, tus luchadores más usados y las últimas peleas" width="49%">
 </p>
 
 ## Cómo instalarlo
@@ -132,10 +133,10 @@ En Steam Deck: en el modo escritorio, **Steam > Agregar un juego que no es de St
 ## Android (beta de prueba)
 
 También hay una **beta para celulares Android**: el mismo juego, con controles táctiles, mandos Bluetooth y el mismo
-online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: todavía no se probó en
-celulares reales.
+online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: la probamos en una PC que se
+hace pasar por 17 celulares, y en los de verdad con lo que nos cuentan los que la usan.
 
-1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.3)
+1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.5.0-android.4)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
 2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
 

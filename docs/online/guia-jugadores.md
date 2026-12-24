@@ -120,6 +120,8 @@ Interfaz**, los nombres, las fotos y el récord en la pelea.
   un panel a la derecha con el chat entero, sin tapar la pelea.
 - Con un ping muy alto los menús responden con retraso (esperan los botones del otro): el cartel lo dice ("Conexión
   lenta"), no es que el juego se trabó.
+- Si se corta tu conexión con el lobby, el juego se vuelve a conectar solo y tu sala sigue en la lista: no hace falta
+  crearla de nuevo.
 - Si el otro deja de responder, a los 10 s aparece un aviso en el medio de la pantalla con la cuenta regresiva: si no
   vuelve en 20 s, la sesión termina y volvés al lobby.
 - Las peleas de MODO VERSUS (las tres) y las de DESAFÍO DE SUERTE de 1 JUGADOR usan **rollback**: si la conexión
@@ -208,9 +210,17 @@ El teclado ya viene listo para pelear:
 | Pausa / Start | Enter o Esc | Start |
 
 El X-Ray es Cubrirse + Cambio de guardia (L + Ñ). Cada tecla se cambia en **F2 > Controles**: elegila y apretá la
-nueva (también las del teclado numérico: Num 0 a 9, +, -, * y /). Para jugar un Versus en la misma PC con el teclado
-y un mando, poné "El teclado maneja al: Jugador 2". En el online manejás a tu luchador con el teclado y con
-cualquier mando conectado.
+nueva (también las del teclado numérico: Num 0 a 9, +, -, * y /, y Shift y Ctrl). Para jugar un Versus en la misma PC
+con el teclado y un mando, poné "El teclado maneja al: Jugador 2". En el online manejás a tu luchador con el teclado y
+con cualquier mando conectado.
+
+**Dos direcciones contrarias a la vez** (**F2 > Controles**, desde la 1.5.0): gana la última que apretaste, así que atrás,
+adelante sale aunque todavía no hayas soltado atrás. Si preferís que se anulen, como antes, se elige ahí.
+
+**Movimientos especiales también al soltar el botón** (**F2 > Controles**, desde la 1.5.0): el juego original prueba el
+especial dos veces, al apretar el botón y al soltarlo, y por eso a veces sale uno que no querías. Si lo apagás, sólo
+cuenta apretar. Online cada uno juega con lo suyo, si los dos tienen la 1.5.0 o una más nueva; contra una versión
+anterior queda como en el juego original.
 
 **Dos jugadores en el mismo teclado** (**F2 > Controles**): el segundo juega con las flechas y el teclado numérico
 (Num 7 y 8 los puños, Num 4 y 5 las patadas, Num 9 agarre, Num 6 cubrirse, Num + cambio de guardia, Num - relevo, Num 0
@@ -412,7 +422,8 @@ carpeta, reemplazando los archivos, y desde ahí se actualiza sola.
 
 En **F2 > Acerca de > Abrir la carpeta de logs** está todo lo que pasó: mandá el último `mk9_*.log` (y el
 `crash_*.dmp` de la misma hora si el juego se cerró de golpe, o el `hang_*.dmp` si se quedó congelado) en "Reportar
-un problema". Si en una partida online
+un problema". La carpeta guarda los logs de las últimas 20 veces que abriste el juego y borra los anteriores (con
+`mk9_logs_keep = 0` en `mk9.toml` se guardan todos). Si en una partida online
 los dos vieron cosas distintas, cada uno tiene su `session_<fecha>_p1.mk9net` o `_p2.mk9net` de esa sesión: con los
 dos archivos se ve en qué cuadro se separaron los juegos.
 

@@ -125,6 +125,8 @@ Con un escenario ya ayuda; con varios, mejor.
   el instalador decía siempre que no había espacio. Desde la beta 4 lo borra solo.
 - **Toques cortos**: cuando el juego se trababa un momento, un toque rápido podía no llegarle. Desde la beta 4 cada toque
   cuenta hasta que el juego lo lee.
+- **Online**: las barras de vida y los retratos parpadeaban cuando la conexión andaba mal, y con algunas conexiones el
+  lobby se cortaba cada 20 o 30 segundos y la sala desaparecía de la lista. Arreglados en la beta 4.
 - **Cámara, tabletas y plegables**: desde la beta 4, si la cámara tapa un botón o el menú, se corren lo justo. En una
   tableta o un plegable abierto los botones ya no crecen con la pantalla: van en las esquinas, al tamaño de un celular.
   Está visto en el emulador con pantallas de 720, 1080 y 1440 líneas, una tableta y un plegable.

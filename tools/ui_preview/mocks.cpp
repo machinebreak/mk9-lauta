@@ -95,7 +95,7 @@ mk9::profiles::Card CardOf(const char* name, const char* country, const char* fa
   mk9::profiles::Card c;
   c.name = name;
   c.country = country;
-  c.version = "1.4.8";
+  c.version = MK9_LAUTA_VERSION;
   c.avatar = std::string("face:") + face;
   c.won = won;
   c.lost = lost;
@@ -156,7 +156,7 @@ void Usual() {
   w.profiles["SubZeroMX"] = CardOf("SubZeroMX", "MX", "Sub-Zero", 61, 22, {{"Sub-Zero", 52}, {"Smoke", 18}, {"Cyrax", 9}, {"Jade", 4}});
   w.profiles["Kharon"] = CardOf("Kharon", "UY", "Reptile", 18, 20, {{"Reptile", 30}, {"Ermac", 8}});
   w.profiles["Tremor"] = CardOf("Tremor", "CL", "Kano", 104, 71, {{"Kano", 120}, {"Kabal", 41}, {"Sonya", 14}});
-  w.updater.current = "1.4.8";
+  w.updater.current = MK9_LAUTA_VERSION;
   w.updater.phase = mk9::updater::Phase::kUpToDate;
   w.updater.message = "Tenés la última versión.";
 }

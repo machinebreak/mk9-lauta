@@ -13,8 +13,9 @@ $sources = @('tools\ui_preview\preview.cpp', 'tools\ui_preview\mocks.cpp', 'tool
            @(Get-ChildItem app\src\ui\*.cpp | ForEach-Object { 'app\src\ui\' + $_.Name }) +
            @(Get-Content tools\ui_preview\sources.txt | Where-Object { $_ -and $_ -notmatch '^#' }) +
            @('imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp' | ForEach-Object { "app\thirdparty\imgui\$_" })
+$version = ([regex]::Match((Get-Content -Raw app\CMakeLists.txt), 'set\(MK9_LAUTA_VERSION "([^"]+)"\)')).Groups[1].Value
 $flags = @('-std=gnu++23', '-O1', '-g', '-Xclang', '-gcodeview', '-D_DLL', '-D_MT', '-Xclang', '--dependent-lib=msvcrt',
-           '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN', '-DMK9_UI_PREVIEW=1', '-DMK9_LAUTA_VERSION=\"1.4.8\"', '-DMK9_ANDROID_BUILD=99',
+           '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN', '-DMK9_UI_PREVIEW=1', "-DMK9_LAUTA_VERSION=\`"$version\`"", '-DMK9_ANDROID_BUILD=99',
            '-DSPDLOG_COMPILED_LIB', '-DSPDLOG_FMT_EXTERNAL', '-DSA2_RENUT_RENDERER=1',
            '-Iapp\thirdparty\imgui', '-Iapp', '-Iapp\src', '-Iapp\generated\default', '-Iapp\thirdparty\plume', '-Isdk\include',
            '-Iout\pc\rexglue-sdk\include', '-Isdk\thirdparty\fmt\include', '-Isdk\thirdparty\spdlog\include',
