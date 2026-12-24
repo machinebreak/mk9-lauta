@@ -321,6 +321,21 @@ REX_HOOK_RAW(sub_8258A1E0) {
   __imp__sub_8258A1E0(ctx, base);
 }
 
+// mk9-lauta (2026-12-23, issue #45): a bone asked of a component without a mesh (jobs.toml: sub_8290B228's climb to the
+// first ancestor whose matrix is made). With a mesh the root's always is; without one the climb stayed at the root for
+// ever, and the game with it: Reptile in his MK3 costume, who takes off a mask that was not found (its name was wrong,
+// mk9_vita_costumes.cpp), froze the game each time he won.
+bool Mk9BoneWithoutMesh(PPCRegister& r10, PPCRegister& r31) {
+  if (r10.u32 != 0) return false;
+  static std::atomic<uint64_t> times{0};
+  const uint64_t n = times.fetch_add(1, std::memory_order_relaxed);
+  if ((n & (n - 1)) == 0) {  // 1, 2, 4, 8, ...: rare in the log
+    REXLOG_WARN("[bones] a bone of a component without a mesh (its pose at {:08X}; {} so far): the game goes on without "
+                "that piece", r31.u32, n + 1);
+  }
+  return true;
+}
+
 REX_HOOK_RAW(sub_826009F0) {
   static const bool watch = REXCVAR_GET(mk9_batch_watch);
   if (watch) {

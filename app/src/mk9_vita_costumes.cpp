@@ -343,6 +343,41 @@ bool Made(const fs::path& file, const Patch& patch) {
   return ReadAll(Mark(file), mark) && mark == Hex(patch.sha, 32);
 }
 
+// mk9-lauta (2026-12-23): a slip in a published patch, corrected in the package it made. The pack stays the same: its
+// packages' SHA-256 are the set's signature, which the rooms compare, and with others this version could not play online
+// with the 1.4.8.
+struct Correction {
+  std::string_view file;
+  uint64_t offset;
+  std::string_view was, is;  // of the same length
+};
+constexpr Correction kCorrections[] = {
+    // Reptile MK3 (issue #45): his script asks for the mask he takes off when he wins by the MK1 costume's name, and the
+    // package has it by its own: a piece without a mesh, and the game froze looking for its bones (jobs.toml).
+    {"CHAR_Reptile_E.xxx", 0x7A00B3, "RE_C_Cowl_Sk", "RE_E_Cowl_Sk"},
+};
+
+void Correct(const fs::path& file) {
+  const std::string name = rex::path_to_utf8(file.filename());
+  for (const Correction& c : kCorrections) {
+    if (name != c.file) continue;
+    std::string now(c.was.size(), '\0');
+    {
+      std::ifstream in(file, std::ios::binary);
+      if (!in.seekg(std::streamoff(c.offset)) || !in.read(now.data(), std::streamsize(now.size())) || now != c.was) continue;
+    }
+    std::fstream out(file, std::ios::binary | std::ios::in | std::ios::out);
+    out.seekp(std::streamoff(c.offset));
+    out.write(c.is.data(), std::streamsize(c.is.size()));
+    out.flush();
+    if (out) {
+      REXLOG_INFO("[costumes] {} corrected: {} -> {}", name, c.was, c.is);
+    } else {
+      REXLOG_WARN("[costumes] {} could not be corrected ({} -> {})", name, c.was, c.is);
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Coalesced.ini: a 4-byte header, then (big-endian length, name) (length, body) per INI file. The costumes' lines go
 // to the game's Xe-MK9Game.ini.
@@ -791,6 +826,7 @@ void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::pat
         }
         ++made;
       }
+      Correct(folder / rex::to_path(p.target));
       mine.emplace_back(p.target.substr(p.target.rfind('/') + 1), p.size);
     }
     if (!ok) continue;

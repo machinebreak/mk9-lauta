@@ -42,7 +42,8 @@ PIECES = {
     'reptile_e': dict(names={'RE_C_Cowl_Sk': 'RE_E_Cowl_Sk', 'FX_Reptile_C': 'FX_Reptile_E',
                              'RE_C_Cowl_MIC': 'RE_E_Cowl_MIC', 'RE_C_Cowl_Sk_Physics': 'RE_E_Cowl_Sk_Physics'},
                       meshes=['{c}.RE_E_Cowl_Sk'], mics=['fx_reptile_e.Materials.RE_E_Cowl_MIC'],
-                      script={'fx_reptile_c': 'fx_reptile_e'}),
+                      # (the published v1 lacks the mesh's: the game corrects it, kCorrections in mk9_vita_costumes.cpp)
+                      script={'fx_reptile_c': 'fx_reptile_e', 'RE_C_Cowl_Sk': 'RE_E_Cowl_Sk'}),
 }
 
 # the Xbox 360 look's damage textures take the Vita's names
