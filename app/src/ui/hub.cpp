@@ -177,7 +177,7 @@ class Hub : public renut::gpu::overlay::Dialog {
       }
       if (fresh_) {
         in_column_ = false;
-        if (PadInUse()) ImGui::SetNavCursorVisible(true);  // A chooses at once
+        if (PadInUse() || overlay_input::FromKeys()) ImGui::SetNavCursorVisible(true);  // A chooses at once
       }
       g_narrow = NarrowScreen(io.DisplaySize);
       slide_ = std::min(1.0f, slide_ + std::min(io.DeltaTime, 0.05f) / 0.16f);
@@ -419,6 +419,7 @@ class Hub : public renut::gpu::overlay::Dialog {
       else online_ui::DrawPage(page_);
     }
     ImGui::EndChild();
+    if (FocusWaits()) follow_ = true;  // a page with nothing to choose: the focus on its item in the column
     FocusNext(false);
     ImGui::PopID();
     ImGui::PopStyleVar(2);

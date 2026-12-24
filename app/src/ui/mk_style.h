@@ -123,6 +123,7 @@ bool NavInUse();
 // The focus goes to the next control drawn: a page just entered. Held: not to these (a list before the page's own
 // control).
 void FocusNext(bool on = true);
+bool FocusWaits();  // asked, and no control has taken it yet
 void HoldFocus(bool on);
 // The arrows or the d-pad asked for something at the left of the focus and this frame drew nothing there (at the
 // window's end, before ImGui::End).

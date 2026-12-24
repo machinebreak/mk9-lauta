@@ -400,6 +400,7 @@ void TakeFocus() {
 
 bool NavInUse() { return GImGui->NavCursorVisible; }
 void FocusNext(bool on) { g_focus_next = on; }
+bool FocusWaits() { return g_focus_next; }
 void HoldFocus(bool on) { g_focus_held = on; }
 
 bool NothingAtLeft() {

@@ -64,6 +64,23 @@ const std::bitset<256>& WindowsKeys() {
   return keys;
 }
 
+// mk9-lauta (2026-12-24, issue #22): the left stick in an open window as the cross, one direction at a time: ImGui moves
+// its selection with the cross alone (with the stick it scrolls), and the directions of the player's keys are a stick's.
+// One that was already tilted as the window opened (a fighter walking) counts once it has been let go.
+uint16_t StickAsCross(int x, int y, bool open) {
+  static uint16_t held = 0;
+  static bool was_open = false, waits = false;
+  constexpr int kLet = 12000, kPast = 18000;
+  const int across = std::abs(x), along = std::abs(y), most = std::max(across, along);
+  if (open && !was_open) waits = true;
+  was_open = open;
+  if (most < kLet) waits = false;
+  if (!open || waits || most < (held ? kLet : kPast)) return held = 0;
+  // (near a diagonal the direction it had stays)
+  const bool vertical = held & 0x0003 ? along * 3 >= across * 2 : held & 0x000C ? along * 2 > across * 3 : along >= across;
+  return held = vertical ? (y > 0 ? 0x0001 : 0x0002) : (x < 0 ? 0x0004 : 0x0008);
+}
+
 // The input system's active callback: the drivers answer with the player's input only while it says yes.
 bool GameMayRead() {
   if (t_bypass) return true;
@@ -201,6 +218,9 @@ void OnFrame() {
       have = true;
     }
   }
+  const bool window = AnyOpen();
+  if (const uint16_t way = StickAsCross(have ? int(pad.thumb_lx) : 0, have ? int(pad.thumb_ly) : 0, window)) buttons |= way;
+  if (window) state.gamepad.thumb_lx = state.gamepad.thumb_ly = 0;
   g_pad.store(uint64_t(buttons) | uint64_t(uint8_t(pad.left_trigger)) << 16 |
                   uint64_t(uint8_t(pad.right_trigger)) << 24 | uint64_t(uint16_t(int16_t(pad.thumb_lx))) << 32 |
                   uint64_t(uint16_t(int16_t(pad.thumb_ly))) << 48,
