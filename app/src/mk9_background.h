@@ -13,6 +13,7 @@
 // On a PC nothing of this happens (mk9_test_away tests the wait there).
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 
