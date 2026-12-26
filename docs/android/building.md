@@ -75,8 +75,10 @@ the options and a room have to be gone through like that, with taps (`adb shell 
 at 0xE0000000 needs: on those phones no memory is given out at that view (`rex::memory::detail::PhysicalFourKilobyteView`).
 Before 2026-12-26 the game started there, its music played and its picture stayed black.
 
-`-Api N` boots another Android (29 to 37.2). Android 10's cannot run the game's renderer (the emulator's graphics driver
-of 2019): the app, the installer, the picker and "MK9 logs" can be checked there.
+`-Api N` boots another Android (29 to 37.2). Android 10's and 11's cannot run the game's renderer (the emulator's graphics
+drivers of 2019 and 2020: the GPU's test closed one and froze the other): the app, the installer, the picker and "MK9
+logs" can be checked there, with the x86_64 APK. The arm64 one ends at once on Android 11's: its ARM translator does not
+know an instruction that every phone has (`fcvtzs s5, s5`).
 
 Android 17 ends an app that takes more memory than its share of the phone's (every app, whatever it was built for): with
 4 GB, 3 GB of its own memory in front and 2 GB behind another app. The game takes well under 1 GB there. A smaller share can

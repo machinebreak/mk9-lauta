@@ -85,6 +85,8 @@ def shot(folder, name):
 def run(kind, shots):
     print(f"== {kind}")
     shell(f"am force-stop {PACKAGE}")
+    for picker in ("com.google.android.documentsui", "com.android.documentsui"):
+        shell(f"am force-stop {picker}")  # (one that a failed test left open)
     shell(f"rm -f {FILES}/logs/mk9_install.log")
     shell("settings put global always_finish_activities " + ("1" if kind == "activities" else "0"))
     shell(f"am start -n {PACKAGE}/.MK9Activity")
@@ -121,6 +123,10 @@ def run(kind, shots):
         print("  BAD: the image is not in the picker")
         return False
     shell(f"input tap {place[0]} {place[1]}")
+    if not wait(lambda: "documentsui" not in top().lower() and "Picker" not in top(), 4):
+        for pressed in ("1", "0"):  # Android 11's picker takes a finger only, and "input tap" does not say it is one
+            adb("emu", "event", "mouse", str(place[0]), str(place[1]), "0", pressed)
+            time.sleep(0.1)
     said = wait(lambda: [l for l in shell(f"cat {FILES}/logs/mk9_install.log").splitlines() if "the image:" in l], 25)
     time.sleep(3)
     shot(shots, kind + "_3")

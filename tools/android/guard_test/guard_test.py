@@ -49,7 +49,7 @@ def shell(command):
 
 def set_option(name, value):
     text = shell(f"cat {FILES}/mk9.toml")
-    lines = [line for line in text.splitlines() if not line.startswith(name)]
+    lines = [line for line in text.splitlines() if line.strip() and not line.startswith(name)]
     if value is not None:
         lines.insert(0, f'{name} = "{value}"')
     body = "\n".join(lines) + "\n"
