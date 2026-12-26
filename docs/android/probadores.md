@@ -1,92 +1,111 @@
-# MK9 by Lauta para Android: guía de la beta
+# MK9 by Lauta para Android: guía
 
-La versión para celulares de MK9 Online by Lauta, todavía en **beta de prueba**. Sirve para encontrar qué celulares la
-corren bien, cuáles no y por qué. Cada reporte con logs ayuda a que la versión final ande en más celulares.
+MK9 Online by Lauta en el celular: el mismo juego que en la PC, con botones en la pantalla, mandos y el mismo online.
 
 ## Qué hace falta
 
-- **Un celular con Android 10 o más nuevo y procesador de 64 bits** (arm64): casi todos los de 2019 en adelante.
-- **Vulkan con direcciones de búfer** (VK_KHR_buffer_device_address) en el driver de la GPU: alcanza con Vulkan 1.1 si
-  tiene esa extensión. La mayoría de los Exynos (Mali y Xclipse), MediaTek Dimensity y Helio G (Mali-G57, G68, G77,
-  G610, G710 y más nuevos) la tienen con el sistema actualizado. En los **Snapdragon** (Adreno 600 y 700) cuyo driver
-  no alcanza, el juego usa solo **Turnip**, el driver libre de Mesa que viene dentro del APK. Si el celular no puede de
-  ninguna forma, el juego lo dice al abrir y deja el detalle en los logs.
-- **Tu copia de Mortal Kombat Komplete Edition de Xbox 360** como imagen `.iso` (la misma que usás en la PC).
-- **Espacio libre**: unos 8 GB para el juego, más lo que ocupa la ISO mientras se instala (unos 7,5 GB). Después de
-  instalar podés borrar la ISO.
+- **Android 10 o más nuevo, de 64 bits.** Casi todos los celulares de 2019 en adelante.
+- **Una GPU con Vulkan 1.1.** La tienen casi todos desde 2018. No hace falta que lo averigües: el instalador mira la
+  GPU, la memoria y el espacio de tu celular y te dice si puede **antes** de copiar nada.
+- **4 GB de memoria RAM o más.** Con 3 GB el juego usa todo lo más liviano y va justo.
+- **Tu copia de Mortal Kombat Komplete Edition de Xbox 360**, la europea, como imagen `.iso` (la misma que usás en la
+  PC).
+- **Espacio libre**: unos 8 GB para el juego, más los 7,5 GB de la ISO mientras se instala. Después podés borrarla.
 
 ## Instalar
 
-1. Bajá el `.apk` de la página de la versión en GitHub (la beta para Android) y abrilo. Android pide permiso para
-   instalar apps del navegador o del administrador de archivos: aceptalo para esa app.
-2. Copiá la ISO al celular (por cable, desde la PC, a la carpeta Descargas por ejemplo).
-3. Abrí **MK9 by Lauta**. La primera vez aparece el instalador: tocá **Elegir la ISO...** y buscala. Se revisa que sea
-   la versión correcta y se copian ~7 GB a la carpeta del juego (tarda unos minutos; no cierres la app).
-4. Listo: el juego arranca. Las próximas veces abre directo.
+1. Bajá el `.apk` de la página de la versión en GitHub y abrilo. Android pide permiso para instalar apps del navegador
+   o del administrador de archivos: aceptalo para esa app.
+2. Copiá la ISO al celular (por cable, desde la PC, a la carpeta Descargas por ejemplo). Tiene que ser el archivo
+   `.iso`: si lo bajaste comprimido (`.zip`, `.rar`, `.7z`), descomprimilo antes. Si está en Drive o en otra nube,
+   bajalo primero.
+3. Abrí **MK9 by Lauta** y tocá **Elegir la ISO...**. Se revisa que sea la versión europea y se copian unos 7 GB. Tarda
+   unos minutos y mientras tanto podés usar otra app: una notificación dice cuánto va. Si se corta, abrilo de nuevo y
+   elegí la ISO otra vez.
+4. La primera vez el juego baja solo a Kratos y los trajes de PS Vita (unos 110 MB: mejor con Wi-Fi) y arma los trajes
+   con tus archivos, un minuto o menos, con una barra que dice cuánto falta. Después arranca, y las próximas veces abre
+   directo.
 
-Si ya tenés el juego instalado y sale una beta nueva, **F2 > Acerca de > Buscar ahora** la encuentra y la instala sin
-perder nada (Android pide confirmar).
+Si ya lo tenés instalado, **Acerca de > Buscar ahora**, en el menú, encuentra la versión nueva y la instala sin perder
+nada (Android pide confirmar).
+
+## Si se cierra o se ve todo negro
+
+1. **Dejá que lo intente de nuevo.** El juego anota hasta dónde llegó. Si lo que falló fue el driver gráfico del
+   celular, se vuelve a abrir solo y esa vez dibuja de otra forma: tiene tres o cuatro, según la GPU, y se queda con la
+   primera que anda. Si lo que faltó fue memoria, la próxima vez usa menos: cerrá las otras apps.
+2. **Elegila a mano** si la imagen sale rota o parpadea: en el menú, Opciones > Gráficos > **Forma de dibujar**.
+3. **Probá la GPU.** Tocá el ícono **MK9 logs** (aparece junto al del juego) y después **Probar la GPU**. No hace falta
+   tener el juego instalado: dibuja unos minutos todo lo que usa el juego, lo compara con lo que dibuja una PC y al
+   final te dice cómo salió, con un botón para mandarlo. Es lo que más ayuda a arreglar un celular donde no anda.
+4. **Reparalo** si siempre se cierra en el mismo lugar (un escenario, un personaje, un video): **MK9 logs** > **Reparar
+   el juego**. Mira todos los archivos por dentro, uno o dos minutos, y si alguno está dañado te pide la ISO y copia sólo
+   ése. Tus partidas y tus opciones quedan como están. Si al arrancar falta algún archivo, el juego lo ofrece solo.
+
+## La calidad
+
+El juego elige la calidad según tu GPU y la va ajustando mientras jugás: si no llega a 60 cuadros por segundo baja la
+resolución sola, hasta 360p, y si tampoco alcanza dibuja uno de cada dos cuadros. Lo que cede es la imagen, no la
+velocidad de la pelea.
+Se cambia en el menú, Opciones > Gráficos: de **Muy baja** (hasta 480p) a **Ultra** (hasta 1440p).
+
+La primera vez que jugás en cada escenario el celular prepara sus gráficos durante la carga; puede salir "Preparando los
+gráficos" antes de la pelea.
 
 ## Controles
 
 - **Táctiles**: palanca a la izquierda; a la derecha 1-2-3-4 (golpe y patada, adelante y atrás), bloqueo, agarre,
-  postura, X-Ray y pareja (tag). Arriba a la derecha la pausa y arriba a la izquierda el menú de opciones.
+  postura, X-Ray y pareja (tag). Arriba a la derecha la pausa y arriba a la izquierda el menú (si estás en una sala,
+  abre en su página).
+- **Las letras**: los menús del juego y las listas de golpes piden los botones de un mando (A, B, X, Y, START). Cada botón
+  de la pantalla tiene su letra debajo: el 3 es la A (elegir), el 4 es la B (volver) y la pausa es START.
 - **Mandos**: cualquier mando Bluetooth o USB (Xbox, PlayStation, 8BitDo y similares). Al tocar el mando, los botones
   de la pantalla se esconden; al tocar la pantalla, vuelven.
-- **Acomodar los botones**: F2 > Controles > **Mover los botones**. Arrastrá cada botón a donde te quede cómodo;
-  tocá uno y cambiá su tamaño con la barra de arriba. **Listo** guarda; **Restablecer** vuelve a la posición de fábrica.
-  En la misma pestaña están el tamaño y la opacidad de todos juntos, la vibración y los nombres debajo de los botones.
-- Los menús de opciones (F1 online y F2 opciones en la PC) se usan con el dedo.
+- **Acomodar los botones**: en el menú, Opciones > Controles > **Mover los botones**. Arrastrá cada botón a donde te
+  quede cómodo; tocá uno y cambiá su tamaño con la barra de arriba. **Guardar** termina; **Restablecer** vuelve a la
+  posición de fábrica. En la misma pestaña están el tamaño y la opacidad de todos juntos, la vibración y los nombres
+  debajo de los botones.
+- El menú (el online, el chat, tu perfil y las opciones) se usa con el dedo; el botón Atrás de Android lo cierra.
+- **Escribir en la pelea**: en una sala, el botón del globito (arriba) abre un renglón con frases ya hechas y el
+  teclado del celular, sin salir de la pelea.
 
 ## Online
 
 El online es **el mismo que el de la PC**: las mismas salas, el mismo lobby y crossplay con Windows y Linux. Conviene
 jugar con Wi-Fi; con datos móviles anda, pero el rollback se nota más.
 
+Si salís un momento a otra app, la sala te espera hasta 15 minutos y una notificación te avisa quién entró. Una pelea
+online no se puede pausar: sigue en silencio hasta que vuelvas.
+
 ## Cómo reportar
 
-1. Tocá el ícono **MK9 logs** (aparece junto al del juego) o **F2 > Acerca de > Mandar los logs**.
-2. Elegí Discord (o WhatsApp, o el mail) y mandalos al canal de la beta.
+1. Tocá el ícono **MK9 logs** o, en el menú, **Acerca de > Mandar los logs**.
+2. Elegí Discord (o WhatsApp, o el mail) y mandalos.
 3. Escribí en el mensaje:
    - **el modelo del celular** (por ejemplo, Samsung Galaxy A54 o Redmi Note 12);
    - **qué pasó** (no abre, pantalla negra, se cerró en tal momento, gráficos rotos, lento);
-   - **cómo anda**: los FPS en el menú y en una pelea (F2 > Pantalla e idioma > Mostrar los FPS), y si se calienta.
+   - **cómo anda**: los FPS en el menú y en una pelea (Opciones > Interfaz > Cuadros por segundo), y si se calienta.
 
-Los logs no tienen datos personales: dicen qué hizo el juego, el modelo de la GPU y su driver.
+Si **no pudiste instalarlo**, mandá los logs igual: el instalador anota qué celular es, qué archivo se eligió y qué
+falló. Si el juego **se cerró solo**, los logs ya dicen por qué: un error, la memoria o porque no respondía.
+
+Los logs dicen qué hizo el juego, el modelo del celular, la GPU y su driver. De las salas anotan el código, los apodos y
+el principio de la dirección de internet de cada uno, nunca entera.
 
 ## Prueba de 20 minutos (rendimiento y calor)
 
-Sirve para saber si un celular aguanta: el juego tiene que ir siempre a 60 cuadros por segundo (la lógica), la imagen
-a 60 en gama media y alta (30 o más en gama baja) y sin que el calor lo frene.
-
 1. Cargá el celular o dejalo con batería de sobra, y cerrá las otras apps.
 2. Entrá a **Práctica** y elegí dos luchadores y un escenario: ahí el escenario no cambia y no hay que pasar de pelea.
-   Si en las opciones del rival hay una forma de que pelee solo, activala; si no, peleá vos un rato largo.
-3. Seguí **20 minutos** en ese escenario sin salir.
-4. Mandá los logs (ícono **MK9 logs**) con el modelo del celular y el escenario.
+3. Jugá **20 minutos** en ese escenario sin salir.
+4. Mandá los logs con el modelo del celular y el escenario.
 
 Cada minuto, los logs anotan una línea `[perf]` con la velocidad del juego y de la imagen (el promedio y el segundo
-más lento), qué parte de los cuadros se dibujó, el estado térmico de Android (0 normal, 1 leve, 2 moderado, 3 severo:
-desde ahí Android baja la velocidad del celular) y la temperatura de la batería. Con un escenario ya ayuda; con varios,
-mejor.
+más lento), cuánto trabajaron el procesador y la GPU en cada cuadro, el estado térmico de Android (0 normal, 1 leve,
+2 moderado, 3 severo: desde ahí Android baja la velocidad del celular) y la temperatura de la batería.
 
-## Lo que se sabe hasta ahora
+## Dónde no puede andar
 
-- Probado en el emulador de Android (gráficos de PC): instala, juega Arcade y Práctica con el dedo, entra a salas
-  online contra la PC con rollback.
-- **No probado todavía en celulares reales**: para eso es esta beta.
-- **Mali y PowerVR**: no leen las texturas comprimidas del juego; esta beta las descomprime en el procesador (usa más
-  memoria). Si un Mali muestra algo mal, los logs dicen qué.
-- **Snapdragon y Turnip**: si el driver de fábrica del Adreno no alcanza (Vulkan 1.1 viejo, o sin enteros de 64 bits
-  en los shaders, como casi todos los Adreno 600), el juego arranca con Turnip. Se puede elegir a mano en F2 >
-  Gráficos > Driver de la GPU (Automático, El del celular o Turnip; se aplica al reiniciar). Si Turnip no llega a
-  arrancar dos veces seguidas, el juego vuelve al driver del sistema.
-- **Calidad automática**: la primera vez se elige según la GPU. Los de gama alta (Snapdragon 865 / 888 / 8 Gen 1 y más
-  nuevos, Dimensity 9000, Exynos 2200 y más nuevos) arrancan en Consola (720p); los de gama media en Baja (480p); los
-  demás en Muy baja: 480p y, si no llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a 60). Se cambia en
-  F2 > Gráficos.
-- **Reportes de la beta 1**: un Snapdragon 732G (Adreno 618, Vulkan 1.1.128) se cerraba después de bajar los trajes de
-  Vita: el juego pedía Vulkan 1.2 y se cerraba sin avisar. Desde la beta 2 usa Turnip y, si un celular no puede, lo
-  dice en pantalla. Un Helio G95 (Mali-G76) no abría: hacen falta sus logs para saber por qué.
-- El rendimiento en gama baja y media está por medirse: los FPS de cada reporte son los que van a decidir las calidades
-  automáticas de la versión final.
+- **Celulares de 32 bits** o con Android 9 o más viejo.
+- **GPU sin Vulkan 1.1**: el instalador lo dice.
+- En los más flojos (procesador de ocho núcleos A53, como los Helio P22, P35 y G25) puede abrir y verse bien, pero ir
+  lento: el juego entero corre en uno o dos núcleos.

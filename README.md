@@ -130,23 +130,24 @@ En Steam Deck: en el modo escritorio, **Steam > Agregar un juego que no es de St
 > Es una beta. Si algo no anda (los gráficos, el mando, el sonido), contalo en el [Discord](https://discord.gg/7hbqkDmKHA) con el
 > último `mk9_*.log` de la carpeta `logs`.
 
-## Android (beta de prueba)
+## Android
 
-También hay una **beta para celulares Android**: el mismo juego, con controles táctiles, mandos Bluetooth y el mismo
-online (crossplay con Windows y Linux). Es una beta para saber en qué celulares anda bien: en algunos todavía no abre o
-se cierra.
+También está para **celulares Android**: el mismo juego, con controles táctiles, mandos Bluetooth y el mismo online
+(crossplay con Windows y Linux). Mira qué puede la GPU de tu celular y dibuja según eso; si el driver gráfico falla, vuelve
+a abrirse solo y prueba de otra forma. Es la candidata a primera versión estable: contanos cómo anda en tu celular.
 
-1. **Descargá** el `.apk` de la [beta de Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.4.8-android.3)
+1. **Descargá** el `.apk` de la [versión para Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.5.1-android.4)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
 2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
 
 | | Lo que necesitás |
 |---|---|
 | **Sistema** | Android 10 o más nuevo, de 64 bits |
-| **Gráficos** | Vulkan con direcciones de búfer (la mayoría de los Snapdragon, Exynos, Dimensity y Helio G desde 2019, con el sistema actualizado); en los Snapdragon con driver viejo el juego usa Turnip, el driver libre de Mesa |
+| **Gráficos** | Vulkan 1.1: casi todos los celulares desde 2018 (el instalador te lo dice antes de copiar nada) |
+| **Memoria** | 4 GB o más; con 3 GB va justo |
 | **Espacio** | Unos 8 GB, más la ISO mientras se instala |
 
-Cómo reportar y qué se sabe: [guía de la beta](docs/android/probadores.md).
+Cómo instalarlo, qué hacer si no abre y cómo reportar: [guía de Android](docs/android/probadores.md).
 
 ## Jugar online
 
