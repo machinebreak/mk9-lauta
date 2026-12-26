@@ -305,9 +305,9 @@ add_subdirectory(src/audio)
 add_subdirectory(src/graphics)
 add_subdirectory(src/system)
 add_subdirectory(src/kernel)
-if(NOT REXGLUE_PLATFORM_SWITCH AND NOT ANDROID)
+if(NOT REXGLUE_PLATFORM_SWITCH AND NOT ANDROID AND NOT MK9_SANITIZE)
     # Host tools. Code generation runs on the PC; a Switch or Android build
-    # compiles its output.
+    # compiles its output (and a sanitizer build, app/CMakeLists.txt, takes it as it is).
     add_subdirectory(src/codegen)
     add_subdirectory(src/rexglue)
 endif()

@@ -27,6 +27,19 @@ set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" CACHE PATH "Path to the ReXG
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
     message(FATAL_ERROR "app/generated/rexglue.cmake is missing: run tools/codegen.sh first")
 endif()
+
+# mk9-lauta (2026-12-26): tests only (tools/linux/build_sanitizer.sh): "address" (memory used out of its place or after
+# it was freed) or "thread" (two threads on the same data with no order between them, which an ARM phone's processor
+# shows and a PC's hides) in the engine, the renderer, the menus and the online. The game's translated code stays as it
+# is: it takes an hour to compile, and its memory is not malloc's.
+set(MK9_SANITIZE "" CACHE STRING "Tests: address or thread, that sanitizer in everything but the translated code")
+set(MK9_SANITIZE_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=${MK9_SANITIZE}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize-recover=${MK9_SANITIZE}>"  # goes on after an error: every one of a run
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>")
+if(MK9_SANITIZE)
+    add_compile_options(${MK9_SANITIZE_OPTIONS})
+    add_link_options(-fsanitize=${MK9_SANITIZE})
+endif()
 include(generated/rexglue.cmake)
 
 # The build re-runs the generator by itself whenever an input in codegen.d changes (manifest, toml, xex, the generator
@@ -238,6 +251,11 @@ set_source_files_properties(src/cpu/sa2_enhancements.cpp PROPERTIES
 
 # Link the SDK. Stage 3 draws with ReXGlue's Xenos GPU emulation; the native renderer replaces it in stage 4.
 rexglue_setup_target(mk9 GPU_PLUGINS xenos)
+if(MK9_SANITIZE AND TARGET mk9_recomp)
+    get_target_property(_mk9_recomp_options mk9_recomp COMPILE_OPTIONS)
+    list(REMOVE_ITEM _mk9_recomp_options ${MK9_SANITIZE_OPTIONS})
+    set_target_properties(mk9_recomp PROPERTIES COMPILE_OPTIONS "${_mk9_recomp_options}")
+endif()
 
 # mk9-nx (2026-10-24): the SDK's FFmpeg (its WMV3 decoder) for the cutscenes: src/mk9_movie.cpp.
 target_link_libraries(mk9 PRIVATE libavcodec)

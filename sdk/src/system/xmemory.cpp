@@ -261,7 +261,13 @@ bool Memory::Initialize() {
   // Attempt to create our views. This may fail at the first address
   // we pick, so try a few times.
   mapping_base_ = 0;
-  for (size_t n = 32; n < 64; n++) {
+  size_t first = 32;
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+  first = 45;  // mk9-lauta (2026-12-26): MAP_FIXED under it would replace the sanitizer's own shadow memory
+#endif
+#endif
+  for (size_t n = first; n < 64; n++) {
     auto mapping_base = reinterpret_cast<uint8_t*>(1ull << n);
     if (!MapViews(mapping_base)) {
       mapping_base_ = mapping_base;

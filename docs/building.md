@@ -155,6 +155,27 @@ What the Linux build does in its own way (the Windows code is unchanged; each pl
 The older notes of the inherited Linux test path: `tools/linux/boot_test.sh` runs the game on Xvfb (muted, for a fixed
 time, snapshots), `tools/linux/compare_hashes.py` compares two runs' state hashes.
 
+### Memory and threads: the sanitizers
+
+Two errors that a normal run hides and a player's machine shows: memory used out of its place or after it was freed, and
+two threads on the same data with no order between them (an ARM phone's processor reorders what a PC's does not, so
+those close the Android version and never the PC's). Clang's AddressSanitizer and ThreadSanitizer find them in the Linux
+build, everywhere but in the game's translated code:
+
+```bash
+# once the Linux build is done; from Windows, as root (it builds behind private mounts); ~10 minutes the first time
+wsl.exe -u root -e bash tools/linux/build_sanitizer.sh <user> thread     # or: address -> out/linux_tsan, out/linux_asan
+# a run of the game, with a script's presses (8 to 17 fps for threads: scripts by the clock, long ones for a fight)
+tools/linux/sanitizer_run.sh thread -t 480 -s "120 300 470" -- --mk9_input_script_file=<script>
+# a room of a local lobby, both sides with it (LOBBY: the lobby's server, tools/online's)
+LOBBY=<lobby_server.py> tools/linux/sanitizer_room.sh thread 1000 <host script> <guest script>
+# what it found, each pair of places once and with names; the pairs known to do no harm are only counted
+python -X utf8 tools/linux/sanitizer_report.py out/linux_tsan/reports/<time> [--full 3] [--only text] [--all]
+```
+
+`tools/android/tls_test/run.sh` does the same with the Android build's own HTTPS (curl over Mbed TLS), which no other
+version uses.
+
 ## macOS (Apple silicon)
 
 A native arm64 build (2026-12): the same game code and the Linux build's POSIX paths (`#if defined(__APPLE__)` beside

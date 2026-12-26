@@ -49,7 +49,7 @@ cd "$run"
 export REX_MK9_LOBBY_URL="${REX_MK9_LOBBY_URL:-off}" REX_MK9_DISCORD_PRESENCE=false REX_AUDIO_MUTE=true
 snap_args=()
 [ -n "$shots" ] && snap_args=(--mk9_snapshot_s="$(echo $shots | tr ' ' ',')")
-DISPLAY=":$disp" LD_LIBRARY_PATH="$root/sdk/out/linux-amd64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$exe" --audio_mute=true --window_start_minimized=false --log_file="$log" "${snap_args[@]}" "$@" > "$run/stdout.log" 2>&1 &
+DISPLAY=":$disp" LD_LIBRARY_PATH="${SDK_LIBS:-$root/sdk/out/linux-amd64}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$exe" --audio_mute=true --window_start_minimized=false --log_file="$log" "${snap_args[@]}" "$@" > "$run/stdout.log" 2>&1 &
 game=$!
 start=$(date +%s)
 status=0
