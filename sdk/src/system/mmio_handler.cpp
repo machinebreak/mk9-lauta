@@ -438,8 +438,12 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
     // Do this under the lock so we don't introduce another race condition.
     auto lock = global_critical_region_.Acquire();
     memory::PageAccess cur_access;
+#if (REX_PLATFORM_LINUX && !REX_PLATFORM_SWITCH) || REX_PLATFORM_MAC
+    memory::QueryAccess(fault_host_address, cur_access);
+#else
     size_t page_length = memory::page_size();
     memory::QueryProtect(fault_host_address, page_length, cur_access);
+#endif
     if (cur_access != memory::PageAccess::kNoAccess &&
         (!is_write || cur_access != memory::PageAccess::kReadOnly)) {
       // Another thread has cleared this watch. Abort.

@@ -29,6 +29,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if REX_PLATFORM_LINUX
+#include <ctime>
+
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#endif  // REX_PLATFORM_LINUX
+
 #include <rex/logging.h>
 #include <rex/math.h>
 #include <rex/memory/utils.h>
@@ -189,35 +196,22 @@ static bool FindEntryForAddress(void* address, LinuxMapEntry& out_entry) {
 }
 
 // Check if [base, base+length) is fully covered by existing mappings (no gaps)
+// mk9-lauta (2026-12-26): asked of the kernel, which knows, with an msync that does nothing else (MS_ASYNC starts no
+// write since Linux 2.6.19; a range with a hole is ENOMEM). Reading /proc/self/maps at each allocation of the guest's
+// took milliseconds: an Android app has thousands of mappings, and each page the renderer watches adds two. The game's
+// first load: 3.8 s in the emulator, where Windows takes 0.35.
 static bool IsRangeFullyMapped(void* base_address, size_t length) {
   if (!base_address || length == 0)
     return false;
 
+  const uintptr_t page = page_size();
   const uintptr_t begin = reinterpret_cast<uintptr_t>(base_address);
   const uintptr_t end = begin + length;
   if (end < begin) {  // overflow check
     return false;
   }
-
-  std::ifstream maps("/proc/self/maps");
-  if (!maps.is_open())
-    return false;
-
-  uintptr_t cursor = begin;
-  std::string line;
-  while (std::getline(maps, line)) {
-    LinuxMapEntry e;
-    if (!ParseProcMapsLine(line, e))
-      continue;
-    if (e.end <= cursor)
-      continue;
-    if (e.start > cursor)
-      return false;  // gap found
-    cursor = e.end;
-    if (cursor >= end)
-      return true;
-  }
-  return cursor >= end;
+  const uintptr_t first = begin & ~(page - 1), last = (end + page - 1) & ~(page - 1);
+  return msync(reinterpret_cast<void*>(first), last - first, MS_ASYNC) == 0;
 }
 
 // Convert /proc/self/maps permission chars to PageAccess
@@ -426,6 +420,42 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
 
   return true;
 #endif
+}
+
+// mk9-lauta (2026-12-26): what the MMIO handler asks at every fault of a watched page. The kernel says it through a
+// futex: an atomic OR with 0 is a write that changes nothing, a wait of no time is a read, and either on a page that
+// does not allow it is EFAULT instead of a signal. /proc/self/maps, which said it before, is milliseconds long in an
+// Android app, was read with the global lock taken, and through allocations that a signal handler should not make.
+bool QueryAccess(void* address, PageAccess& access_out) {
+#if REX_PLATFORM_LINUX
+  uint32_t* const word = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(address) & ~uintptr_t(3));
+  const int saved = errno;
+  int error = 0;
+  uint32_t nobody = 0;
+  if (syscall(SYS_futex, &nobody, FUTEX_WAKE_OP | FUTEX_PRIVATE_FLAG, 0, nullptr, word,
+              FUTEX_OP(FUTEX_OP_OR, 0, FUTEX_OP_CMP_EQ, 0)) >= 0) {
+    access_out = PageAccess::kReadWrite;
+    errno = saved;
+    return true;
+  }
+  error = errno;
+  if (error == EFAULT) {
+    const timespec none{};
+    error = syscall(SYS_futex, word, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 0x5A17C0DE, &none, nullptr, 0) == 0 ? 0 : errno;
+    errno = saved;
+    if (error == EFAULT) {
+      access_out = PageAccess::kNoAccess;
+      return true;
+    }
+    if (error == 0 || error == EAGAIN || error == ETIMEDOUT || error == EINTR) {
+      access_out = PageAccess::kReadOnly;
+      return true;
+    }
+  }
+  errno = saved;
+#endif
+  size_t length = 0;
+  return QueryProtect(address, length, access_out);
 }
 
 FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,

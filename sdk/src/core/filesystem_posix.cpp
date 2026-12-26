@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <algorithm>
 #include <string>
+#include <unordered_set>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -358,22 +359,55 @@ inline bool NtfsOrder(const std::string& a, const std::string& b) {
   return a < b;  // names only case tells apart (Linux allows both): still one order
 }
 
+bool ReadFolder(const std::filesystem::path& path, std::vector<FolderName>* names) {
+  names->clear();
+  DIR* dir = opendir(path.c_str());
+  if (!dir) {
+    return false;
+  }
+#if REX_PLATFORM_ANDROID
+  constexpr int kReadings = 6;
+#else
+  constexpr int kReadings = 1;
+#endif
+  std::unordered_set<std::string> known;
+  for (int reading = 1; reading <= kReadings; ++reading) {
+    const size_t before = names->size();
+    while (auto* ent = readdir(dir)) {
+      if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+        continue;
+      }
+      if (kReadings == 1 || known.emplace(ent->d_name).second) {
+        names->push_back({ent->d_name, ent->d_type});
+      }
+    }
+    if (reading > 1) {
+      if (names->size() == before) {
+        break;  // nothing new: that is all there is
+      }
+      REXLOG_WARN("[io] {}: a reading of the folder left out {} of its {} names", path.string(),
+                  names->size() - before, names->size());
+    }
+    if (reading < kReadings) {
+      rewinddir(dir);
+    }
+  }
+  closedir(dir);
+  return true;
+}
+
 std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
   std::vector<FileInfo> result;
 
-  DIR* dir = opendir(path.c_str());
-  if (!dir) {
+  std::vector<FolderName> names;
+  if (!ReadFolder(path, &names)) {
     return result;
   }
 
-  while (auto ent = readdir(dir)) {
-    if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
-      continue;
-    }
-
+  for (const FolderName& entry : names) {
     FileInfo info;
 
-    info.name = ent->d_name;
+    info.name = entry.name;
     struct stat st {};
     const bool stated = stat((path / info.name).c_str(), &st) == 0;
     info.create_timestamp = convertUnixtimeToWinFiletime(st.st_ctime);
@@ -381,8 +415,8 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
     info.write_timestamp = convertUnixtimeToWinFiletime(st.st_mtime);
     info.path = path;
     // mk9-lauta (2026-11-13): a file system that does not say (DT_UNKNOWN), or a link to a folder (DT_LNK): stat says
-    const bool directory = ent->d_type == DT_DIR || ((ent->d_type == DT_UNKNOWN || ent->d_type == DT_LNK) &&
-                                                     stated && S_ISDIR(st.st_mode));
+    const bool directory = entry.type == DT_DIR || ((entry.type == DT_UNKNOWN || entry.type == DT_LNK) &&
+                                                    stated && S_ISDIR(st.st_mode));
     if (directory) {
       info.type = FileInfo::Type::kDirectory;
       info.total_size = 0;
@@ -392,7 +426,6 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
     }
     result.push_back(info);
   }
-  closedir(dir);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   std::sort(result.begin(), result.end(),
             [](const FileInfo& a, const FileInfo& b) { return NtfsOrder(a.name.native(), b.name.native()); });

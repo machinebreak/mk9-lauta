@@ -594,6 +594,7 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
   REXLOG_INFO("Title terminated; hard-exiting process.");
 #endif
   rex::FlushLogging();
+  OnProcessEnd();
 #if REX_PLATFORM_SWITCH
   // std::_Exit returns the NRO to hbloader with every guest, GPU and audio
   // thread still alive, and hbmenu then crashes on heap pages those threads'

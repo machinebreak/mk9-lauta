@@ -12,7 +12,16 @@ namespace rex {
 namespace {
 std::atomic<FileOpenedHook> g_file_opened{nullptr};
 std::atomic<GuestCrashHook> g_guest_crash{nullptr};
+std::atomic<DirtyDiscHook> g_dirty_disc{nullptr};
 }  // namespace
+
+void SetDirtyDiscHook(DirtyDiscHook hook) { g_dirty_disc.store(hook, std::memory_order_release); }
+
+void NotifyDirtyDisc() {
+  if (DirtyDiscHook hook = g_dirty_disc.load(std::memory_order_acquire)) {
+    hook();
+  }
+}
 
 void SetFileOpenedHook(FileOpenedHook hook) { g_file_opened.store(hook, std::memory_order_release); }
 

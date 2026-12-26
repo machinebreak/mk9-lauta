@@ -113,6 +113,10 @@ bool Protect(void* base_address, size_t length, PageAccess access,
 // rights. The length will start from the first byte of the first page of
 // the region.
 bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out);
+#if (REX_PLATFORM_LINUX && !REX_PLATFORM_SWITCH) || REX_PLATFORM_MAC
+// mk9-lauta (2026-12-26): what may be done now with the page an address is in, from a signal handler too.
+bool QueryAccess(void* address, PageAccess& access_out);
+#endif
 
 // Allocates a block of memory for a type with the given alignment.
 // The memory must be freed with AlignedFree.

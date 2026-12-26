@@ -122,24 +122,21 @@ bool ListLight(const std::string& path, std::vector<LightEntry>* output) {
   // Same rules as ListFiles in filesystem_posix.cpp (d_type decides, stat gives the size), only
   // without the timestamps and telling a failed opendir apart from an empty directory.
   output->clear();
-  DIR* dir = opendir(path.c_str());
-  if (!dir) {
+  std::vector<rex::filesystem::FolderName> names;
+  if (!rex::filesystem::ReadFolder(path, &names)) {
     return false;
   }
-  while (auto* ent = readdir(dir)) {
-    if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) {
-      continue;
-    }
+  for (const auto& entry : names) {
     LightEntry l;
-    l.name = ent->d_name;
-    l.is_directory = ent->d_type == DT_DIR;
+    l.name = entry.name;
+    l.is_directory = entry.type == DT_DIR;
     std::string complete = path;
     if (complete.empty() || complete.back() != '/') {
       complete.push_back('/');
     }
     complete += l.name;
     // mk9-lauta (2026-11-13): a file system that does not say (DT_UNKNOWN), or a link (DT_LNK): stat says
-    if (!l.is_directory && (ent->d_type == DT_UNKNOWN || ent->d_type == DT_LNK)) {
+    if (!l.is_directory && (entry.type == DT_UNKNOWN || entry.type == DT_LNK)) {
       struct stat st {};
       l.is_directory = stat(complete.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     }
@@ -149,7 +146,6 @@ bool ListLight(const std::string& path, std::vector<LightEntry>* output) {
     }
     output->push_back(std::move(l));
   }
-  closedir(dir);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   std::sort(output->begin(), output->end(),
             [](const LightEntry& a, const LightEntry& b) { return NtfsOrder(a.name, b.name); });

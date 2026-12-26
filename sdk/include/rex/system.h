@@ -47,5 +47,12 @@ void NotifyFileOpened(std::string_view guest_path);
 using GuestCrashHook = void (*)();
 void SetGuestCrashHook(GuestCrashHook hook);
 void NotifyGuestCrash();
+// mk9-lauta (2026-12-26): DirtyDisc: the game could not read one of its files and asks the system to say so
+// (XamShowDirtyDiscErrorUI), which on the console is the game's end; or one of them does not open, or gives less than its
+// size (devices/host_path_entry.cpp, host_path_file.cpp). From any of the game's threads. Without a hook: what there was,
+// the process' end for the first, an error's status for the others.
+using DirtyDiscHook = void (*)();
+void SetDirtyDiscHook(DirtyDiscHook hook);
+void NotifyDirtyDisc();
 
 }  // namespace rex

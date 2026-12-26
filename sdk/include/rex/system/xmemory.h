@@ -46,6 +46,13 @@ constexpr u32 PhysicalHostOffset([[maybe_unused]] u32 guest_addr) noexcept {
 #endif
 }
 
+/// mk9-lauta (2026-12-26): whether the 0xE0 view can be used at all. A Linux or Android whose pages are bigger than
+/// 4 KB (the phones with 16 KB pages) cannot map it 4 KB further on, as its physical addresses say (mmap's offset must
+/// be whole pages), and the translated code adds nothing there (above): the kernel's side would see one place and the
+/// game another. Nobody gets an address of that view then: the 4 KB allocations come from the 0xA0 one, whose heap
+/// counts 4 KB pages on those hosts (Memory::Initialize, LookupHeapByType).
+bool PhysicalFourKilobyteView() noexcept;
+
 }  // namespace rex::memory::detail
 
 namespace rex::memory {

@@ -26,6 +26,10 @@
 #include <atomic>
 #include <chrono>
 
+#if REX_PLATFORM_ANDROID
+#include <sys/resource.h>
+#endif
+
 extern "C" {
 #include "libavutil/cpu.h"
 #include "libavutil/log.h"
@@ -294,6 +298,9 @@ void ReportXma() {
 }  // namespace
 
 void XmaDecoder::WorkerThreadMain() {
+#if REX_PLATFORM_ANDROID
+  setpriority(PRIO_PROCESS, 0, -16);  // mk9-lauta (2026-12-26): as the Audio Worker's
+#endif
   while (worker_running_) {
     // Okay, let's loop through XMA contexts to find ones we need to decode!
     bool did_work = false;
@@ -503,6 +510,17 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
      * it starts immediately (it preempts the kick requester) and the game, which does not wait for
      * notifications but polls the context sleeping 50 us per iteration, finds the data already written.
      */
+#if REX_PLATFORM_ANDROID
+    // mk9-lauta (2026-12-26): the thread that asks decodes right here, for a sound card that does not wait: it goes at
+    // the sound's priority. One that already has a place of its own (those a frame goes through, at -8) keeps it; the
+    // rest have SDL's, -4, which each thread takes from the one that makes it.
+    static thread_local bool t_placed = false;
+    if (!t_placed) {
+      t_placed = true;
+      if (getpriority(PRIO_PROCESS, 0) > -8 && setpriority(PRIO_PROCESS, 0, -16) == 0)
+        REXAPU_INFO("XMA: the thread that decodes when asked goes at the sound's priority");
+    }
+#endif
     const int32_t worker_mode = REXCVAR_GET(audio_xma_in_worker);
     const auto kick_before = std::chrono::steady_clock::now();
     uint64_t kick_contexts = 0;

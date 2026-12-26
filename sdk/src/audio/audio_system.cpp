@@ -25,6 +25,10 @@
 #include <rex/thread.h>
 #include <rex/cvar.h>
 
+#if REX_PLATFORM_ANDROID
+#include <sys/resource.h>
+#endif
+
 REXCVAR_DEFINE_INT32(
     audio_maxqframes, 8, "Audio",
     "Max buffered audio frames (range 4-64). Lower reduces latency but may cause stuttering.");
@@ -114,6 +118,9 @@ X_STATUS AudioSystem::Setup(system::KernelState* kernel_state) {
 }
 
 void AudioSystem::WorkerThreadMain() {
+#if REX_PLATFORM_ANDROID
+  setpriority(PRIO_PROCESS, 0, -16);  // mk9-lauta (2026-12-26): Android's THREAD_PRIORITY_AUDIO, as SDL's own thread
+#endif
   // Initialize driver and ringbuffer.
   Initialize();
 

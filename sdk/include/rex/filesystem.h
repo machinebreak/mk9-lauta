@@ -125,6 +125,17 @@ struct FileInfo {
 };
 bool GetInfo(const std::filesystem::path& path, FileInfo* out_info);
 std::vector<FileInfo> ListFiles(const std::filesystem::path& path);
+#if !defined(_WIN32)
+// mk9-lauta (2026-12-26): a folder's names (without "." and "..") and their d_type, in readdir's order; false when it does
+// not open. On Android a process stopped while it reads a folder (the system freezes what is out of the screen) can come
+// out with a block of its names gone, some eighty, and no error: the game did not find files that were there, and ended.
+// There it is read again until a reading brings nothing new.
+struct FolderName {
+  std::string name;
+  unsigned char type;
+};
+bool ReadFolder(const std::filesystem::path& path, std::vector<FolderName>* names);
+#endif
 
 #if REX_PLATFORM_ANDROID
 void AndroidInitialize();

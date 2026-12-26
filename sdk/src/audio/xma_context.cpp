@@ -313,15 +313,8 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
     return 1;
   }
 
-  av_context_ = avcodec_alloc_context3(av_codec_);
-  if (!av_context_) {
-    REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id);
-    return 1;
-  }
-
-  // Initialize these to 0. They'll actually be set later.
-  av_context_->channels = 0;
-  av_context_->sample_rate = 0;
+  // mk9-lauta (2026-12-25): the codec's own memory (av_context_, 460 KB of zeros each) comes with the context's first
+  // sound (PrepareDecoder, which always made it again anyway): 320 of them here were 144 MB, most of them never used.
 
   av_frame_ = av_frame_alloc();
   if (!av_frame_) {
@@ -552,6 +545,7 @@ void XmaContext::Release() {
 
   set_is_allocated(false);
   ResetDecoderState();
+  avcodec_free_context(&av_context_);  // mk9-lauta (2026-12-25): what a context nobody has needs not keep
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));
 }
@@ -857,12 +851,17 @@ int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
   sample_rate = GetSampleRate(sample_rate);
 
   uint32_t channels = is_two_channel ? 2 : 1;
-  if (av_context_->sample_rate != sample_rate ||
+  if (!av_context_ || av_context_->sample_rate != sample_rate ||
       av_context_->channels != static_cast<int>(channels)) {
     REXAPU_NOISY_DEBUG("XmaContext {}: Codec reinit: rate {} -> {}, channels {} -> {}", id(),
-                       av_context_->sample_rate, sample_rate, av_context_->channels, channels);
+                       av_context_ ? av_context_->sample_rate : 0, sample_rate,
+                       av_context_ ? av_context_->channels : 0, channels);
     avcodec_free_context(&av_context_);
     av_context_ = avcodec_alloc_context3(av_codec_);
+    if (!av_context_) {
+      REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id());
+      return -1;
+    }
 
     av_context_->sample_rate = sample_rate;
     av_context_->channels = channels;

@@ -13,6 +13,7 @@
 #include <rex/logging/api.h>
 #include <rex/runtime.h>
 #include <rex/string.h>
+#include <rex/system.h>
 #include <rex/system/flags.h>
 #include <rex/system/kernel_state.h>
 
@@ -520,6 +521,7 @@ u32 XamShowDeviceSelectorUI_entry(u32 user_index, u32 content_type, u32 content_
 void XamShowDirtyDiscErrorUI_entry(u32 user_index) {
   REXKRNL_ERROR("XamShowDirtyDiscErrorUI called! user_index={}", uint32_t(user_index));
   REXKRNL_ERROR("This indicates a disc/file read error - check that all game files exist");
+  rex::NotifyDirtyDisc();  // mk9-lauta (2026-12-26): the app's answer, which does not come back
 
   const Runtime* emulator = REX_KERNEL_STATE()->emulator();
   ui::ImGuiDrawer* imgui_drawer = emulator->imgui_drawer();

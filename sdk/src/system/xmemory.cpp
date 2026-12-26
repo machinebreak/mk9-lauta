@@ -44,6 +44,16 @@ REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
 
 REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
 
+namespace rex::memory::detail {
+
+bool PhysicalFourKilobyteView() noexcept {
+  static const bool usable =
+      rex::memory::allocation_granularity() <= 0x1000 || PhysicalHostOffset(0xE0000000u) != 0;
+  return usable;
+}
+
+}  // namespace rex::memory::detail
+
 namespace rex::memory {
 
 uint32_t get_page_count(uint32_t value, uint32_t page_size, uint32_t page_size_shift) {
@@ -284,8 +294,13 @@ bool Memory::Initialize() {
   // Prepare physical heaps.
   heaps_.physical.Initialize(this, physical_membase_, memory::HeapType::kGuestPhysical, 0x00000000,
                              0x20000000, 4096);
+  const bool four_kilobyte_view = detail::PhysicalFourKilobyteView();
+  if (!four_kilobyte_view) {
+    REXSYS_INFO("Host pages of {} KB: the 4 KB physical allocations go to the 0xA0000000 view",
+                system_allocation_granularity_ / 1024);
+  }
   heaps_.vA0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xA0000000,
-                              0x20000000, 64 * 1024, &heaps_.physical);
+                              0x20000000, four_kilobyte_view ? 64 * 1024 : 4096, &heaps_.physical);
   heaps_.vC0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xC0000000,
                               0x20000000, 16 * 1024 * 1024, &heaps_.physical);
   heaps_.vE0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xE0000000,
@@ -523,7 +538,7 @@ const BaseHeap* Memory::LookupHeap(uint32_t address) const {
 
 BaseHeap* Memory::LookupHeapByType(bool physical, uint32_t page_size) {
   if (physical) {
-    if (page_size <= 4096) {
+    if (page_size <= 4096 && detail::PhysicalFourKilobyteView()) {
       return &heaps_.vE0000000;
     } else if (page_size <= 64 * 1024) {
       return &heaps_.vA0000000;
@@ -939,6 +954,10 @@ void Memory::GetHeapsPageStatsSummary(const BaseHeap* const* provided_heaps, siz
   // Heap array is fixed after init; page counts are approximate statistics.
   for (size_t i = 0; i < heaps_count; i++) {
     const BaseHeap* heap = provided_heaps[i];
+    // mk9-lauta (2026-12-26): one that serves two sizes of page (LookupHeapByType on hosts with big pages) counts once.
+    if (std::find(provided_heaps, provided_heaps + i, heap) != provided_heaps + i) {
+      continue;
+    }
     uint32_t heap_unreserved = heap->unreserved_page_count();
     uint32_t heap_reserved = heap->reserved_page_count();
 
@@ -2200,7 +2219,7 @@ void PhysicalHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType
                               VirtualHeap* parent_heap) {
   uint32_t host_address_offset;
   if (heap_base >= 0xE0000000 && rex::memory::allocation_granularity() > 0x1000) {
-    host_address_offset = 0x1000;
+    host_address_offset = detail::PhysicalHostOffset(heap_base);  // mk9-lauta (2026-12-26): as the game's code does
   } else {
     host_address_offset = 0;
   }

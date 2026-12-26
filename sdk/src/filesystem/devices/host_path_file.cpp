@@ -29,6 +29,7 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/string.h>
+#include <rex/system.h>
 
 /*
  * Size of the read-ahead window, in KB. 0 turns it off.
@@ -868,6 +869,15 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
 
   g_direct.fetch_add(1, std::memory_order_relaxed);
   const X_STATUS state = DirectRead(buffer, byte_offset, out_bytes_read);
+
+  // mk9-lauta (2026-12-26): less than the file has (a worn card, or a file cut after its size was looked at): the game
+  // goes on with whatever its memory had, and closes or stays black. What the console calls a disc it cannot read.
+  if (const size_t size = entry_->size(); entry_->is_read_only() && byte_offset < size &&
+                                          *out_bytes_read < std::min(request, size - byte_offset)) {
+    REXFS_ERROR("only {} of {} bytes read at {} of '{}', which has {}", *out_bytes_read, request, byte_offset,
+                entry_->path(), size);
+    rex::NotifyDirtyDisc();
+  }
 
   /*
    * And here what just arrived is stored. None of this happens with a shared lock held: the read

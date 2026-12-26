@@ -64,6 +64,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 
 #if REX_PLATFORM_ANDROID
 #include <dlfcn.h>
+#include <sys/resource.h>  // getpriority, setpriority (mk9-lauta)
 
 #include <rex/main_android.h>
 #include <rex/string.h>
@@ -2187,6 +2188,12 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
+#else
+  // mk9-lauta (2026-12-26): a thread starts with its maker's nice. The threads of a frame and the sound's are ahead of
+  // the rest (mk9_frame_hint.cpp, the Audio Worker's); those they make are of the rest: Android's THREAD_PRIORITY_DISPLAY,
+  // which SDL's main thread has.
+  if (getpriority(PRIO_PROCESS, 0) < -4)
+    setpriority(PRIO_PROCESS, 0, -4);
 #endif
   set_current_thread_name("");
 

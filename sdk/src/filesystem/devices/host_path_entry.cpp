@@ -20,6 +20,7 @@
 #include <rex/math.h>
 #include <rex/memory/mapped_memory.h>
 #include <rex/string.h>
+#include <rex/system.h>
 
 namespace rex::filesystem {
 
@@ -87,6 +88,12 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
         host_path_, desired_access, static_cast<HostPathDevice*>(device_)->allow_share_delete());
   }
   if (!file_handle) {
+    // mk9-lauta (2026-12-26): one of the game's own, there when its folder was listed: the game's loader waits for it for
+    // ever, with the screen black. What the console calls a disc it cannot read.
+    if (is_read_only()) {
+      REXFS_ERROR("cannot open '{}', which the folder's list has", rex::path_to_utf8(host_path_));
+      rex::NotifyDirtyDisc();
+    }
     // TODO(benvanik): pick correct response.
     return X_STATUS_NO_SUCH_FILE;
   }
