@@ -43,6 +43,12 @@ Besides:
 - The depth of 32 bits with stencil is missing on the Adreno 5xx and PowerVR GE8320, the one of 24 on the Xclipse.
   Every GPU that can run the game samples the one of 32, but only the Malis and Turnip filter it. The game reads its
   depths at their points (the log says so: `A depth the game drew is sampled at its points`).
+- **Two samples a pixel** (MSAA 2x) are missing on every Mali before the G720: they have 1 and 4, and the G57, G68, G76,
+  G610 and G615 8 too. The Adreno, Turnip and the Xclipse have 1, 2 and 4, without 8. F2's 2x asked for two whatever
+  the GPU: on a Samsung tablet (Mali-G615, issue #50) the game then closed on every start. It is most likely why: the
+  logs that came were those from before. The most the GPU has, up to what was asked, is what is drawn now
+  (`HostSamples`, `render/surfaces.cpp`), and a phone has no such option: every pass's samples would go through its
+  memory.
 - Geometry shaders read 64 components on the Malis with a 1.1 driver, Turnip and the older BXM.
 - `multiViewport`, `dualSrcBlend`, `logicOp`, `multiDrawIndirect`, `depthClamp`, `vertexPipelineStoresAndAtomics` and
   more are missing here and there.
@@ -201,6 +207,10 @@ pipeline here asks for.
   the other GPUs three: normal, careful, and careful by address. Careful: a set of textures for each draw, the passes as
   a PC's, no pipeline cache, no turned image. A pipeline that killed the driver is left out. F2 > Gráficos > "Forma de
   dibujar" chooses one by hand (`mk9_graphics_config`).
+  - An option of F2 that the phone cannot take is not the driver's fault: the options that drew for half a minute, and
+    for three, are kept, and after a failure with others those come back first, with a notice that names them. With
+    nothing drawn yet, the first start's. "Gráficos de fábrica", in "MK9 logs" and on the screen that says the game closed by
+    itself, asks for them by hand (`mk9_reset_graphics`).
   - A driver that never answers is a failure too: after 20 seconds without a frame every thread's stack goes to
     `logs/hang_<date>.txt`, and after 60 the game starts again the next way. So is a picture that stays black for 45
     seconds while the game draws. The seconds in which the game uses a core or reads its files are a phone that loads,
@@ -231,6 +241,14 @@ pipeline here asks for.
 **One Vulkan instance, once.** What the hardware is gets asked once in the process's life (`hardware::Detect`). The first
 start's screen asked for it with an instance of its own while the renderer drew, and one start in eight stopped for good:
 `vkDestroyInstance` in one thread and `vkCreateImage` in another waited for each other inside the driver.
+
+## Seen on real phones
+
+What the logs of players say of this port (not what the ports of other games found, which is above).
+
+| Phone | GPU (driver) | Android | Version | How it went |
+|---|---|---|---|---|
+| Samsung SM-X236B, a tablet with 5.4 GB | Mali-G615 MC2 (r44p1) | 17 | android.4 | Two fights, 7 min 39 s: 60 frames a second, 99 % within 17 ms. It went from 480p to 720p by itself and stayed there. The GPU took 10 to 14 ms a frame, the game's thread 8 to 9.5, the renderer's 4.5; 1.25 to 1.37 GB in memory. The first loads waited 2.4 s for 56 pipelines and 3 s for 73, some 42 ms each |
 
 ## Checking it on a phone, without the game
 

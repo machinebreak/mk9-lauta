@@ -23,6 +23,10 @@ void Install();
 const std::vector<std::pair<const char*, const char*>>* PresetValues(const std::string& name);
 // What it is, for the players (the Spanish text: i18n::T).
 const char* PresetHelp(const std::string& name);
+// mk9-lauta (2026-12-26): F2 > Gráficos: each option's key and its name (the Spanish text: i18n::T); and all of them as a
+// preset has them, or by default where it says nothing ("key=value;" for each one).
+std::vector<std::pair<std::string, std::string>> GraphicsKeys();
+std::string GraphicsOf(const std::string& preset);
 bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values);
 
 // mk9-lauta: the overlay windows' text size (mk9_ui_scale; inside an overlay frame, on the UI thread).

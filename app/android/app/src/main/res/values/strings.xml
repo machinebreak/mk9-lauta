@@ -6,14 +6,15 @@
     <string name="logs_title">Send MK9\'s logs</string>
     <string name="logs_subject">MK9 by Lauta logs (Android)</string>
     <string name="logs_none">There are no logs yet: open the game first.</string>
-    <string name="logs_question">Send what the game wrote down the last times.\n\nTest the GPU: it draws for a few minutes, without the game, and says what this phone\'s driver does wrong.\n\nRepair the game: if it always closes at the same place, one of its files may be damaged. They are all checked, and the damaged ones are copied again from your ISO. Your saves stay.</string>
+    <string name="logs_question">Send what the game wrote down the last times.\n\nTest the GPU: it draws for a few minutes, without the game, and says what this phone\'s driver does wrong.\n\nRepair the game: if it always closes at the same place, one of its files may be damaged. They are all checked, and the damaged ones are copied again from your ISO. Your saves stay.\n\nReset the graphics: back to the settings the game chose for this phone, if you changed something and it looks wrong or no longer opens.</string>
     <string name="logs_test">Test the GPU</string>
     <string name="logs_repair">Repair the game</string>
+    <string name="logs_reset">Reset the graphics</string>
     <string name="logs_result">Your GPU, tested</string>
     <string name="logs_close">Close</string>
     <string name="starts_again">This phone\'s graphics driver failed: the game starts again with other settings.</string>
     <string name="closed_title">The game closed by itself</string>
-    <string name="closed_graphics">It opens again by itself. If this phone\'s graphics driver was the cause, it draws another way this time.</string>
+    <string name="closed_graphics">It opens again by itself. If the graphics were the cause, it draws another way this time.</string>
     <string name="closed_memory">The phone ran out of memory and Android closed the game. From now on it uses less. Close your other apps before you play.</string>
     <string name="closed_often">It has closed several times in a row. Send the logs on Discord with your phone\'s model, so that it can be fixed.</string>
     <string name="closed_countdown">Opening in %d…</string>

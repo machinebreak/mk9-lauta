@@ -526,6 +526,13 @@ void ApplyDefaults() {
     values.emplace_back("mk9_phone_settings", "true");
     rex::cvar::SetFlagByName("mk9_phone_settings", "true");
   }
+  // mk9-lauta (2026-12-26, issue #50): the versions before offered it (options_ui.cpp), and on a Mali it closed the game
+  // on every start
+  if (rex::cvar::GetFlagByName("sa2_renut_msaa") != "0") {
+    REXLOG_INFO("[hardware] sa2_renut_msaa was {}: off, a phone draws without it", rex::cvar::GetFlagByName("sa2_renut_msaa"));
+    rex::cvar::SetFlagByName("sa2_renut_msaa", "0");
+    mk9::options_ui::SaveToConfig({{"sa2_renut_msaa", "0"}});
+  }
 #endif
   if (chosen) return;
   const std::string preset = ChoosePreset(info);

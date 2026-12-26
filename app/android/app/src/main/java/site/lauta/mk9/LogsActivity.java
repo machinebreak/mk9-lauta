@@ -7,6 +7,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
@@ -24,7 +28,8 @@ import java.util.Comparator;
  *
  * (2026-12-25) It offers the GPU's test too: a phone whose driver fails cannot get to the game's own menus.
  *
- * (2026-12-26) And the repair of the game's files (mk9_installer.h): a damaged one ends the game where it is needed.
+ * (2026-12-26) And the repair of the game's files (mk9_installer.h): a damaged one ends the game where it is needed. And
+ * the graphics as the first start chose them (mk9_start_guard.h): with others the game's own menus may never come.
  */
 public class LogsActivity extends Activity {
     static final String EXTRA_SHARE = "site.lauta.mk9.SHARE";  // no question: the game asked for the logs
@@ -47,14 +52,35 @@ public class LogsActivity extends Activity {
                     .show();
             return;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder question = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(R.string.logs_label)
-                .setMessage(R.string.logs_question)
-                .setPositiveButton(R.string.closed_logs, (dialog, which) -> share())
-                .setNegativeButton(R.string.logs_test, (dialog, which) -> open(StartActivity.testArguments("run")))
-                .setNeutralButton(R.string.logs_repair, (dialog, which) -> open("--mk9_repair=true"))
-                .setOnCancelListener(dialog -> finish())
-                .show();
+                .setNegativeButton(R.string.logs_close, (dialog, which) -> finish())
+                .setOnCancelListener(dialog -> finish());
+        Context styled = question.getContext();
+        LinearLayout column = new LinearLayout(styled);
+        column.setOrientation(LinearLayout.VERTICAL);
+        final int side = Math.round(20 * getResources().getDisplayMetrics().density);
+        column.setPadding(side, side / 2, side, 0);
+        column.addView(button(styled, R.string.closed_logs, this::share));
+        column.addView(button(styled, R.string.logs_test, () -> open(StartActivity.testArguments("run"))));
+        column.addView(button(styled, R.string.logs_repair, () -> open("--mk9_repair=true")));
+        column.addView(button(styled, R.string.logs_reset, () -> open(StartActivity.RESET_GRAPHICS)));
+        TextView text = new TextView(styled);
+        text.setText(R.string.logs_question);
+        text.setTextSize(14);
+        text.setPadding(0, side / 2, 0, side / 2);
+        column.addView(text);
+        ScrollView scroll = new ScrollView(styled);  // (a phone on its side has little height)
+        scroll.addView(column);
+        question.setView(scroll).show();
+    }
+
+    private Button button(Context styled, int string, Runnable pressed) {
+        Button view = new Button(styled);
+        view.setText(string);
+        view.setAllCaps(false);
+        view.setOnClickListener(v -> pressed.run());
+        return view;
     }
 
     /** The game, opened with these arguments, in the place of this window. */

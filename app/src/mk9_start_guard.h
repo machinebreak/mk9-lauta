@@ -8,6 +8,9 @@
 //   - by StartActivity, the screen below the game's: it says that the game closed by itself and opens it again;
 //   - by the next start: after a failure of the graphics it goes on with other settings of the GPU's list (another
 //     driver, a more careful way to draw), and stays on the first ones that work.
+// The options of F2 > Gráficos come before the driver (2026-12-26, issue #50: an option the phone's GPU could not do closed
+// the game on every start, and its menus, where it is taken back, never came): the page keeps the ones this phone has
+// drawn with, and a start that fails with others puts those back.
 // Nothing here on a PC (mk9_renderer_start.h has the PC's).
 
 #include <cstdint>

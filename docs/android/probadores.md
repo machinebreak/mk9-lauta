@@ -33,8 +33,10 @@ nada (Android pide confirmar).
 
 1. **Dejá que lo intente de nuevo.** El juego anota hasta dónde llegó. Si lo que falló fue el driver gráfico del
    celular, se vuelve a abrir solo y esa vez dibuja de otra forma: tiene tres o cuatro, según la GPU, y se queda con la
-   primera que anda. Si lo que faltó fue memoria, la próxima vez usa menos: cerrá las otras apps.
-2. **Elegila a mano** si la imagen sale rota o parpadea: en el menú, Opciones > Gráficos > **Forma de dibujar**.
+   primera que anda. Si lo que faltó fue memoria, la próxima vez usa menos: cerrá las otras apps. Y si acababas de
+   cambiar los gráficos, deshace ese cambio y te dice cuál era.
+2. **Elegila a mano** si la imagen sale rota o parpadea: en el menú, Opciones > Gráficos > **Forma de dibujar**. Si no
+   podés llegar al menú, tocá el ícono **MK9 logs** y después **Gráficos de fábrica**.
 3. **Probá la GPU.** Tocá el ícono **MK9 logs** (aparece junto al del juego) y después **Probar la GPU**. No hace falta
    tener el juego instalado: dibuja unos minutos todo lo que usa el juego, lo compara con lo que dibuja una PC y al
    final te dice cómo salió, con un botón para mandarlo. Es lo que más ayuda a arreglar un celular donde no anda.

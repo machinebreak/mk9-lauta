@@ -10,6 +10,7 @@ must open and refuse with its message, still on the screen. The installed game i
 and back at its end. The emulator must be rooted, with the app installed.
 """
 import argparse
+import os
 import re
 import struct
 import subprocess
@@ -137,6 +138,8 @@ def main():
     parser.add_argument("tests", nargs="*", default=[])
     parser.add_argument("--shots", help="a folder for pictures of each step")
     args = parser.parse_args()
+    if args.shots:
+        os.makedirs(args.shots, exist_ok=True)
     adb("root")
     time.sleep(1)
     adb("wait-for-device")

@@ -216,6 +216,8 @@ std::vector<std::string> OwnArguments() {
       out.push_back(rex::string::to_utf8(
           std::u16string_view(reinterpret_cast<const char16_t*>(chars), size_t(jni.env->GetStringLength(s)))));
       jni.env->ReleaseStringChars(s, chars);
+      // (asked for once: the game started again from its own menus keeps what the player has changed since)
+      if (out.back().rfind("--mk9_reset_graphics", 0) == 0) out.pop_back();
     }
     jni.env->DeleteLocalRef(s);
   }

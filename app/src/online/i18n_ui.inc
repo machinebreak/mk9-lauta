@@ -823,6 +823,9 @@
         "stays so; if not, it tries the next one.",
         "O driver gráfico do celular falhou e o jogo fechou sozinho. Agora ele desenha de outra forma: {}. Se funcionar "
         "bem, fica assim; se não, ele tenta a próxima."}},
+      {"El juego se cerró solo después de un cambio en los gráficos, que se deshizo: {}.",
+       {"The game closed by itself after a change in the graphics, which has been undone: {}.",
+        "O jogo fechou sozinho depois de uma mudança nos gráficos, que foi desfeita: {}."}},
       {"Al celular le faltó memoria y Android cerró el juego: desde ahora usa menos. También ayuda cerrar las otras "
        "aplicaciones antes de jugar.",
        {"The phone ran out of memory and Android closed the game: from now on it uses less. Closing your other apps before "

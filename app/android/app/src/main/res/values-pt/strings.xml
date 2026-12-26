@@ -3,14 +3,15 @@
     <string name="logs_title">Enviar os logs do MK9</string>
     <string name="logs_subject">Logs do MK9 by Lauta (Android)</string>
     <string name="logs_none">Ainda não há logs: abra o jogo primeiro.</string>
-    <string name="logs_question">Envie o que o jogo anotou nas últimas vezes.\n\nTestar a GPU: ela desenha por alguns minutos, sem o jogo, e diz o que o driver deste celular faz de errado.\n\nReparar o jogo: se ele sempre fecha no mesmo lugar, pode haver um arquivo danificado. Todos são verificados, e os danificados são copiados de novo da sua ISO. Seus saves ficam como estão.</string>
+    <string name="logs_question">Envie o que o jogo anotou nas últimas vezes.\n\nTestar a GPU: ela desenha por alguns minutos, sem o jogo, e diz o que o driver deste celular faz de errado.\n\nReparar o jogo: se ele sempre fecha no mesmo lugar, pode haver um arquivo danificado. Todos são verificados, e os danificados são copiados de novo da sua ISO. Seus saves ficam como estão.\n\nGráficos de fábrica: volta aos que o jogo escolheu para este celular, se você mudou algo e a imagem ficou ruim ou ele não abre.</string>
     <string name="logs_test">Testar a GPU</string>
     <string name="logs_repair">Reparar o jogo</string>
+    <string name="logs_reset">Gráficos de fábrica</string>
     <string name="logs_result">Sua GPU, testada</string>
     <string name="logs_close">Fechar</string>
     <string name="starts_again">O driver gráfico do celular falhou: o jogo abre de novo com outra configuração.</string>
     <string name="closed_title">O jogo fechou sozinho</string>
-    <string name="closed_graphics">Ele abre de novo sozinho. Se a causa foi o driver gráfico do celular, desta vez ele desenha de outra forma.</string>
+    <string name="closed_graphics">Ele abre de novo sozinho. Se a causa foram os gráficos, desta vez ele desenha de outra forma.</string>
     <string name="closed_memory">Faltou memória no celular e o Android fechou o jogo. A partir de agora ele usa menos. Feche os outros aplicativos antes de jogar.</string>
     <string name="closed_often">Ele fechou várias vezes seguidas. Envie os logs pelo Discord com o modelo do seu celular, para que possa ser corrigido.</string>
     <string name="closed_countdown">Abrindo em %d…</string>

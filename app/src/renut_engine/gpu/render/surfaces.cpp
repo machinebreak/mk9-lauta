@@ -195,6 +195,28 @@ plume::RenderSampleCounts SampleCount(u32 info_word) {
   }
 }
 
+// sa2-nx (2026-10-20, sa2_renut_msaa): the samples of the game's single-sample targets on the host. mk9-lauta
+// (2026-12-26, issue #50): what the player asked for or the most below it that this GPU has. A Mali before the G720 draws
+// with 1 or 4 and not with 2, an Adreno with 4 at most: asked for a number it has not, its driver closed the game on
+// every start.
+plume::RenderSampleCounts HostSamples() {
+  static const plume::RenderSampleCounts samples = [] {
+    const int32_t asked = REXCVAR_GET(sa2_renut_msaa);
+    uint32_t n = asked >= 8 ? 8 : asked >= 4 ? 4 : asked >= 2 ? 2 : 1;
+    if (n > 1) {
+      uint32_t there = ~0u;  // a pass has one number for all its targets
+      for (const plume::RenderFormat format : {plume::RenderFormat::R8G8B8A8_UNORM, plume::RenderFormat::R16G16B16A16_FLOAT,
+                                               plume::RenderFormat::R32_FLOAT, DepthTargetFormat()})
+        there &= uint32_t(Video::Device()->getSampleCountsSupported(format));
+      while (n > 1 && !(there & n))
+        n >>= 1;
+      RGPU_INFO("Multisampling: {}x asked for, {}x drawn (this GPU has {:02X})", asked, n, there);
+    }
+    return plume::RenderSampleCounts(n);
+  }();
+  return samples;
+}
+
 // At least 'min_width' x 'min_height' (see SetTilingExtentLocked), at 'scale'.
 bool BuildTarget(HostSurface &surface, const d3d::SurfaceDesc &desc, uint32_t min_width,
                  uint32_t min_height, RenderScale scale) {
@@ -209,17 +231,8 @@ bool BuildTarget(HostSurface &surface, const d3d::SurfaceDesc &desc, uint32_t mi
   const uint32_t host_height = surface.scale.Size(surface.height);
   surface.depth = d3d::IsDepthFormat(surface.format_word);
   surface.samples = SampleCount(surface.info_word);
-  if (surface.samples == plume::RenderSampleCount::COUNT_1) {
-    // sa2-nx (2026-10-20, sa2_renut_msaa): the game's single-sample targets multisampled on the host.
-    static const plume::RenderSampleCounts forced = [] {
-      const int32_t n = REXCVAR_GET(sa2_renut_msaa);
-      return n >= 8 ? plume::RenderSampleCounts(plume::RenderSampleCount::COUNT_8)
-             : n >= 4 ? plume::RenderSampleCounts(plume::RenderSampleCount::COUNT_4)
-             : n >= 2 ? plume::RenderSampleCounts(plume::RenderSampleCount::COUNT_2)
-                      : plume::RenderSampleCounts(plume::RenderSampleCount::COUNT_1);
-    }();
-    surface.samples = forced;
-  }
+  if (surface.samples == plume::RenderSampleCount::COUNT_1)
+    surface.samples = HostSamples();
   if (surface.depth) {
     surface.format = DepthTargetFormat(surface.format_word);  // banjo-nx (2026-10-19, banjo_deko3d_depth24)
     if (banjo::renut_gpu::Depth24On()) {

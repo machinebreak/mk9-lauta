@@ -181,9 +181,13 @@ const std::vector<Option>& GraphicsOptions() {
        {{"false", "Apagado"}, {"true", "Activado (con 4-6 GB de RAM)"}},
        "Suelta las texturas que no se usan y guarda menos copias: menos memoria a cambio de volver a armarlas cuando "
        "hacen falta. Se activa solo con 6 GB o menos.", false, true},
+#if !defined(__ANDROID__)
+      // mk9-lauta (2026-12-26, issue #50): not on a phone. Its GPU would keep every sample of each pass in the phone's
+      // memory, several times a frame: the resolution, which does more for the edges, would go down to pay for it
       {"sa2_renut_msaa", "Antialiasing (MSAA)",
        {{"0", "Apagado (el del juego)"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}},
        "Bordes más suaves; cada paso cuesta más placa de video.", true},
+#endif
   };
   return options;
 }
@@ -540,6 +544,27 @@ const std::vector<std::pair<const char*, const char*>>* PresetValues(const std::
     if (name == p.label) return &p.values;
   }
   return nullptr;
+}
+
+std::vector<std::pair<std::string, std::string>> GraphicsKeys() {
+  std::vector<std::pair<std::string, std::string>> keys;
+  for (const Option& o : GraphicsOptions()) keys.emplace_back(o.key, o.label);
+  return keys;
+}
+
+std::string GraphicsOf(const std::string& preset) {
+  const auto* values = PresetValues(preset);
+  std::string text;
+  for (const Option& o : GraphicsOptions()) {
+    std::string value = BuiltInDefault(o.key);
+    if (values) {
+      for (const auto& [key, its] : *values) {
+        if (std::string_view(key) == o.key) value = its;
+      }
+    }
+    text += std::string(o.key) + "=" + value + ";";
+  }
+  return text;
 }
 
 bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values) {

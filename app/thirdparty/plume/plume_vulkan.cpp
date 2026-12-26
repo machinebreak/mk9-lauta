@@ -6102,11 +6102,13 @@ namespace plume {
     }
 
     RenderSampleCounts VulkanDevice::getSampleCountsSupported(RenderFormat format) const {
+        // mk9-lauta (2026-12-26): those it can be sampled with too, as this renderer's targets are
+        const VkPhysicalDeviceLimits &limits = physicalDeviceProperties.limits;
         if (RenderFormatIsDepth(format)) {
-            return RenderSampleCounts(physicalDeviceProperties.limits.framebufferDepthSampleCounts);
+            return RenderSampleCounts(limits.framebufferDepthSampleCounts & limits.framebufferStencilSampleCounts & limits.sampledImageDepthSampleCounts);
         }
         else {
-            return RenderSampleCounts(physicalDeviceProperties.limits.framebufferColorSampleCounts);
+            return RenderSampleCounts(limits.framebufferColorSampleCounts & limits.sampledImageColorSampleCounts);
         }
     }
 

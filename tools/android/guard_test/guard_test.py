@@ -8,6 +8,10 @@ ways to use the GPU, opens the app as its icon does, and follows it: the game mu
 open it again, and the start that no longer fails must play. What it prints is what the log says of each start, how long
 the player looked at each thing, and the way the game ended up on. The emulator must be rooted (Google APIs images are)
 with the game installed in it.
+
+"options", "first" and "reset" (2026-12-26, issue #50) are an option of F2 that closes the game on every start: the second
+start must play with it undone, in mk9.toml too, and with the same way to use the GPU. "options": this phone had drawn with
+others, which come back; "first": it had not, and the first start's do; "reset": the player asks for them ("MK9 logs").
 """
 import argparse
 import re
@@ -28,6 +32,8 @@ TESTS = {
     "black": ("black:1", 2, 230),
     "stuck": ("stuck:1", 2, 300),
 }
+OPTION, KILLS, GOOD = "renut_shadow_resolution", "4x", "2x"  # (mk9_test_guard's "shadows")
+DREW, LENGTH = 1464, 640  # Page::drew (mk9_start_guard.cpp)
 
 
 def adb(*args, check=False):
@@ -59,7 +65,69 @@ def newest_log():
     return shell(f"ls -t {FILES}/logs/mk9_*.log 2>/dev/null | head -1").strip()
 
 
+def option(name):
+    m = re.search(rf'^{name} *= *"?([^"\r\n]*)', shell(f"cat {FILES}/mk9.toml"), re.M)
+    return m.group(1) if m else None
+
+
+def drew():
+    page = subprocess.run(["adb", "exec-out", f"cat /data/data/{PACKAGE}/files/start_guard"], capture_output=True).stdout
+    return page[DREW:DREW + LENGTH].split(b"\0")[0].decode("ascii", "replace")
+
+
+def plays(seconds):
+    """Waits until the game plays; its phase and its way, from 1."""
+    start = time.time()
+    while time.time() - start < seconds:
+        page = shell(f"od -An -v -tu4 -N 36 /data/data/{PACKAGE}/files/start_guard").split()
+        if len(page) == 9 and page[1] == "4":
+            return True, int(page[8]) + 1
+        time.sleep(0.5)
+    return False, 0
+
+
+def run_options(name):
+    print(f"== {name}: {OPTION} = {KILLS} closes the game")
+    shell(f"am force-stop {PACKAGE}")
+    shell(f"rm -f /data/data/{PACKAGE}/files/start_guard")
+    kept = option(OPTION)
+    args, good = "", GOOD
+    if name == "options":
+        set_option("mk9_test_guard", None)
+        set_option(OPTION, GOOD)
+        shell(f"am start -n {PACKAGE}/.MK9Activity")
+        start = time.time()
+        while f"{OPTION}={GOOD};" not in drew() and time.time() - start < 120:
+            time.sleep(1)
+        print(f"  {time.time() - start:5.1f} s  known to draw: {drew()}")
+        shell(f"am force-stop {PACKAGE}")
+    set_option("mk9_test_guard", "shadows")
+    set_option(OPTION, KILLS)
+    if name == "reset":
+        args = f" --esa {PACKAGE}.ARGS --mk9_reset_graphics=true"
+    before = newest_log()
+    shell(f"am start -n {PACKAGE}/.MK9Activity{args}")
+    time.sleep(6)
+    played, way = plays(90)
+    time.sleep(12)  # (what the first start left is read; another failure would show)
+    played, way = plays(30) if played else (False, 0)
+    logs = [f for f in shell(f"ls -tr {FILES}/logs/mk9_*.log").split()]
+    logs = logs[logs.index(before) + 1:] if before in logs else logs
+    for line in shell(f"grep -h '\\[guard\\]' {' '.join(logs)}").splitlines():
+        print("  " + re.sub(r"^.*?(\[guard\])", r"\1", line))
+    now = option(OPTION)
+    if name != "options":
+        good = None  # the preset's, whatever it is here
+    ok = (played and way == 1 and len(logs) == (1 if name == "reset" else 2) and now != KILLS and good in (None, now))
+    print(f"  {'ok' if ok else 'BAD'}: {len(logs)} starts, way {way}, {OPTION} is {now} in mk9.toml")
+    shell(f"am force-stop {PACKAGE}")
+    set_option(OPTION, kept)
+    return ok
+
+
 def run(name, seconds):
+    if name in ("options", "first", "reset"):
+        return run_options(name)
     guard, way, limit = TESTS[name]
     limit = seconds or limit
     print(f"== {name}: mk9_test_guard = {guard}")
@@ -118,7 +186,7 @@ def main():
     adb("root")
     time.sleep(1)
     adb("wait-for-device")
-    bad = [name for name in (args.tests or TESTS) if not run(name, args.seconds)]
+    bad = [name for name in (args.tests or [*TESTS, "options", "first", "reset"]) if not run(name, args.seconds)]
     set_option("mk9_test_guard", None)
     if not args.keep:
         shell(f"am force-stop {PACKAGE}")

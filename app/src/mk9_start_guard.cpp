@@ -33,6 +33,7 @@
 #include "mk9_gpu_driver_android.h"
 #include "mk9_platform.h"
 #include "online/i18n.h"
+#include "options_ui.h"
 
 REXCVAR_DEFINE_STRING(mk9_graphics_config, "auto", "MK9/Renderer",
                       "Android, the way the renderer uses the phone's GPU: auto (the first one; after a start that closes "
@@ -44,10 +45,15 @@ REXCVAR_DEFINE_STRING(mk9_test_guard, "", "MK9",
                       "Tests (Android): this start fails: \"device\" (making the device), "
                       "\"pictures\" (at the 30th frame), \"pipeline\" (making its 40th pipeline), \"stuck\" (no frame "
                       "comes), \"lost\" (the device, 20 s into the game), \"black\" (the picture), \"play\" (40 s into "
-                      "the game); with \":1,2\", only with those graphics settings");
+                      "the game), \"shadows\" (at the 30th frame, with F2's shadows at 4x); with \":1,2\", only with those "
+                      "graphics settings");
+REXCVAR_DEFINE_BOOL(mk9_reset_graphics, false, "MK9",
+                    "Android, on the command line (\"MK9 logs\"): this start puts F2's graphics options back as the first "
+                    "one chose them for this phone, and forgets what the starts before learned of its driver");
 
 REXCVAR_DECLARE(std::string, mk9_net_room);
 REXCVAR_DECLARE(std::string, mk9_net_role);
+REXCVAR_DECLARE(std::string, mk9_preset_detected);  // mk9_hardware.cpp
 
 namespace mk9::start_guard {
 namespace {
@@ -58,6 +64,8 @@ enum Cause : uint32_t { kUnknown = 0, kLost = 1, kBlack = 2, kNoDevice = 3, kStu
 constexpr uint32_t kMagic = 0x33475453;  // "STG3"
 constexpr uint32_t kWays = 4, kSlots = 8, kPipelines = 64;
 constexpr uint32_t kGoodSeconds = 180;  // played for this long, the settings are good on this phone
+constexpr uint32_t kDrewSeconds = 30;   // and the player's graphics options at least open the game and its menus
+constexpr uint32_t kOptions = 640;      // the length of their text
 
 // The page. StartGuard.java reads and writes the first words, by their offsets.
 struct Page {
@@ -94,6 +102,8 @@ struct Page {
   } pipelines[kPipelines];
   char version[32];
   char gpu[96];
+  // F2 > Gráficos, "key=value;" for each option: as they were for kDrewSeconds of a game, and for kGoodSeconds of one
+  char drew[kOptions], proven[kOptions];
 };
 static_assert(offsetof(Page, crashed) == 48 && offsetof(Page, pid) == 72 && offsetof(Page, testing) == 84 &&
               sizeof(Page) <= 4096);
@@ -171,6 +181,64 @@ void Next(const char* why) {
   }
 }
 
+// F2's graphics options as the game has them now. (One that waits for the next start still has its value of now.)
+std::string Options() {
+  std::string text;
+  for (const auto& [key, name] : options_ui::GraphicsKeys()) text += key + "=" + rex::cvar::GetFlagByName(key) + ";";
+  return text;
+}
+
+void Keep(char (&to)[kOptions], const std::string& text) {
+  if (text.size() >= kOptions || text == std::string_view(to, strnlen(to, kOptions))) return;
+  std::memset(to, 0, kOptions);
+  text.copy(to, kOptions - 1);
+}
+
+// The options that differ from these ("key=value;...") put back to them, here and in mk9.toml. false: none did. Not the
+// memory's: mk9_hardware.cpp puts it on by itself for a phone that has little, and does so later in this start.
+bool PutBack(std::string_view good, const char* why) {
+  const auto known = options_ui::GraphicsKeys();
+  std::vector<std::pair<std::string, std::string>> back;
+  std::string names, log;
+  while (!good.empty()) {
+    const std::string_view one = good.substr(0, good.find(';'));
+    good.remove_prefix(std::min(good.size(), one.size() + 1));
+    const size_t equals = one.find('=');
+    if (equals == std::string_view::npos) continue;
+    const std::string key(one.substr(0, equals)), value(one.substr(equals + 1)), now = rex::cvar::GetFlagByName(key);
+    if (key == "banjo_renut_memory_policy") continue;
+    const auto option = std::find_if(known.begin(), known.end(), [&](const auto& k) { return k.first == key; });
+    if (option == known.end() || now == value || !rex::cvar::SetFlagByName(key, value)) continue;
+    back.emplace_back(key, value);
+    log += (log.empty() ? "" : ", ") + key + " " + now + " -> " + value;
+    names += (names.empty() ? "" : ", ") + std::string(i18n::T(option->second.c_str()));
+  }
+  if (back.empty()) return false;
+  const bool saved = options_ui::SaveToConfig(back);
+  REXLOG_WARN("[guard] {}: the graphics options go back: {}{}", why, log, saved ? "" : " (not saved)");
+  g_notice = fmt::format(
+      fmt::runtime(i18n::T("El juego se cerró solo después de un cambio en los gráficos, que se deshizo: {}.")), names);
+  return true;
+}
+
+// As the first start chose them for this phone ("": it has not yet).
+std::string FirstOptions() {
+  const std::string preset = REXCVAR_GET(mk9_preset_detected);
+  return preset.empty() ? preset : options_ui::GraphicsOf(preset);
+}
+
+// After a start that failed: whether the player's options were not those this phone is known to draw with. They go back,
+// and the driver is not to blame yet. With none known (this version has not drawn here), the first start's.
+bool OptionsBack() {
+  Page& p = *g_page;
+  const std::string drew(p.drew, strnlen(p.drew, kOptions)), proven(p.proven, strnlen(p.proven, kOptions));
+  if (drew.empty() && proven.empty()) return PutBack(FirstOptions(), "nothing has been drawn with them");
+  if (PutBack(drew, "they had not drawn for half a minute")) return true;
+  if (!PutBack(proven, "they had drawn, for less than three minutes")) return false;
+  Keep(p.drew, proven);  // (or the next failure would go back to the ones that have just failed)
+  return true;
+}
+
 // The driver died making a pipeline, with those settings. known: the fault was the thread's that made it.
 void Suspect(uint64_t hash, uint32_t way, bool known) {
   for (auto& e : g_page->pipelines) {
@@ -239,6 +307,7 @@ void Learn(const Page& last, std::string kind) {
     return;
   }
   if (last.phase < kDevice && !own) return;  // it never got to the graphics
+  if (last.cause != kNoDevice && OptionsBack()) return;
   bool pipeline = false;
   for (const auto& m : last.making) {
     if (!m.pipeline || own) continue;
@@ -319,10 +388,20 @@ void Watch() {
   uint32_t seen = 0, seen_made = 0, still = 0, worked = 0;
   double cpu = UsedCpu();
   uint64_t read = BytesRead();
+  std::string options;
+  uint32_t options_since = 0;  // in seconds played
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(1));
     Page& p = *g_page;
     ++p.alive;
+    if (p.phase == kPlays && !p.testing) {
+      if (std::string now = Options(); now != options) {
+        options = std::move(now);
+        options_since = p.seconds;
+      }
+      if (p.seconds >= options_since + kDrewSeconds) Keep(p.drew, options);
+      if (p.seconds >= options_since + kGoodSeconds) Keep(p.proven, options);
+    }
     const double cpu_now = UsedCpu();
     const uint64_t read_now = BytesRead();
     const bool working = cpu_now - cpu > 0.7 || read_now - read > (256u << 10);
@@ -360,18 +439,32 @@ void Started() {
   OpenPage();
   Page& p = *g_page;
   const std::string version = fmt::format("{} android {}", MK9_LAUTA_VERSION, MK9_ANDROID_BUILD);
-  const bool known = p.magic == kMagic && version == std::string(p.version, strnlen(p.version, sizeof(p.version)));
+  const bool reset = REXCVAR_GET(mk9_reset_graphics);
+  const bool known =
+      p.magic == kMagic && version == std::string(p.version, strnlen(p.version, sizeof(p.version))) && !reset;
   if (!known) {
     // the first start of this version: what failed before may not now
-    const uint32_t away = p.magic == kMagic ? p.away : 0, boot = p.boot_now;
-    p = Page{};
-    p.magic = kMagic;
-    p.away = away;
-    p.boot_now = boot;
-    version.copy(p.version, sizeof(p.version) - 1);
-    p.adreno = gpu_driver::IsAdreno();
+    Page fresh{};
+    fresh.magic = kMagic;
+    fresh.boot_now = p.boot_now;
+    if (p.magic == kMagic) {
+      fresh.away = p.away;
+      std::memcpy(fresh.drew, p.drew, sizeof(p.drew));  // (what the version before drew with is still what is known)
+      std::memcpy(fresh.proven, p.proven, sizeof(p.proven));
+    }
+    version.copy(fresh.version, sizeof(fresh.version) - 1);
+    fresh.adreno = gpu_driver::IsAdreno();
+    p = fresh;
     g_first = true;
-    REXLOG_INFO("[guard] the first start of {}", version);
+    REXLOG_INFO("[guard] the first start of {}{}", version, reset ? ", as asked for (mk9_reset_graphics)" : "");
+  }
+  if (reset) {
+    PutBack(FirstOptions(), "mk9_reset_graphics");
+    g_notice.clear();
+    const std::vector<std::pair<std::string, std::string>> first = {{"mk9_graphics_config", "auto"},
+                                                                    {"mk9_quality_learned", ""}};
+    for (const auto& [key, value] : first) rex::cvar::SetFlagByName(key, value);
+    options_ui::SaveToConfig(first);
   }
   // a way chosen by hand (F2) is where to start from: one that fails goes on to the next as the first one does
   static constexpr std::string_view kNames[] = {"auto", "1", "2", "3", "4"};
@@ -470,6 +563,7 @@ void Presented(bool game) {
   if (step < 1.0) played += step;  // (not the time out of the screen)
   p.seconds = uint32_t(played);
   if (frames == 30 && Tests("pictures")) Die("pictures");
+  if (frames == 30 && Tests("shadows") && rex::cvar::GetFlagByName("renut_shadow_resolution") == "4x") Die("shadows");
   if (frames == 120) p.phase = kPlays;
   static bool tested = false;
   if (!tested && played > 20.0 && Tests("lost")) {

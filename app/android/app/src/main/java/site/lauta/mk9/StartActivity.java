@@ -41,6 +41,8 @@ public class StartActivity extends Activity {
     private static final int COUNTDOWN_S = 4;
     private static final int RETRIES = 6;  // the ways to use a GPU, and two more
     private static final int TEST_STARTS = 200;  // of the GPU's test: one for each thing that ends its process
+    /** The graphics options back as the first start chose them (mk9_start_guard.cpp). */
+    static final String RESET_GRAPHICS = "--mk9_reset_graphics=true";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean opened;   // the game was opened from here and has not come back
@@ -224,6 +226,13 @@ public class StartActivity extends Activity {
             stopCountdown();
             startActivity(new Intent(this, LogsActivity.class));  // (which asks: these logs, or the GPU's test)
         }));
+        column.addView(row);
+        row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(0, dp(12), 0, 0);
+        if (!memory) {
+            row.addView(button(R.string.logs_reset, () -> open(new String[] {RESET_GRAPHICS})));
+        }
         row.addView(button(R.string.closed_leave, this::finish));
         column.addView(row);
         setContentView(column);
