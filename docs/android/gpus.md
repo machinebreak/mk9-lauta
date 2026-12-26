@@ -52,7 +52,9 @@ Besides:
 - **Four descriptor sets.** The recompiled shaders name eight. On Vulkan the draws use four: the samplers and the
   textures (as 2D, 3D, cube and 2D array) in the first, and one for each buffer of constants. The shaders' set numbers
   are rewritten as they are made (`render/spirv_adapt.cpp`; the places are in `render/draw_sets.h`): the shader cache is
-  the same for every device.
+  the same for every device. The betas asked for the eight. A Samsung tablet with a Mali-G615 MC2 (driver r44p1, which
+  takes seven) aborted at that point of the start, 50 ms after its swapchain (issue #50, beta 3): the first log of a real
+  Mali.
 - **No buffer addresses** (`renut_vulkan_fetch_buffer`). The vertices a shader indexes by itself come from a storage
   buffer bound with each draw, whose size the driver knows: a read out of place gives zero, where by address it reads
   whatever is there or loses the device. Nothing but Vulkan 1.1 is asked of a phone then (`CanDraw` in

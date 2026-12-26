@@ -288,6 +288,7 @@ bool HttpGet(const std::string& url, const std::function<bool(const char*, size_
   });
   if (total) *total = r.total;
   if (r.ok) return true;
+  if (!cancelled) REXLOG_INFO("[net] a download failed: {} (curl {}, status {})", r.text, r.code, r.status);
   if (cancelled) {
     if (error->empty()) *error = "cancelada";
   } else if (r.status && r.status != 200 && !(from && r.status == 206)) {

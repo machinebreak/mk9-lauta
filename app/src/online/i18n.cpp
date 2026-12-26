@@ -18,6 +18,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <SDL3/SDL_locale.h>
+#include <SDL3/SDL_stdinc.h>
 #endif
 
 #include <rex/cvar.h>
@@ -74,7 +77,9 @@ std::string IsoOf(std::string_view locale) {
 }
 
 // This PC's language as ISO 639-1 ("es", "en"...; empty: unknown): Windows' display language (the one its own menus
-// are in), Linux's LANGUAGE (its first), LC_ALL, LC_MESSAGES or LANG.
+// are in), Linux's LANGUAGE (its first), LC_ALL, LC_MESSAGES or LANG. mk9-lauta (2026-12-26): a phone's are its
+// settings' list, in its owner's order (Android gives a process no LANG: every phone's game started in English): the
+// first one the game has ("ca-ES, es-ES": Spanish).
 std::string SystemIso() {
   // tests: another PC's language (MK9_TEST_SYSTEM_LANGUAGE=en, pt_BR, ru...)
   if (const char* test = std::getenv("MK9_TEST_SYSTEM_LANGUAGE"); test && *test) return IsoOf(test);
@@ -95,6 +100,21 @@ std::string SystemIso() {
     case LANG_ITALIAN: return "it";
     default: return {};
   }
+#elif defined(__ANDROID__)
+  std::string iso;
+  int count = 0;
+  if (SDL_Locale** locales = SDL_GetPreferredLocales(&count)) {
+    for (int i = 0; i < count; ++i) {
+      const std::string one = IsoOf(locales[i]->language ? locales[i]->language : "");
+      if (one == "en" || std::string_view(GameCode(one)) != "1") {
+        iso = one;
+        break;
+      }
+      if (iso.empty()) iso = one;
+    }
+    SDL_free(locales);
+  }
+  return iso;
 #else
   for (const char* var : {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
     const char* value = std::getenv(var);
