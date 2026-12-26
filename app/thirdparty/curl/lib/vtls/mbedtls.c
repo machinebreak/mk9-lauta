@@ -1627,6 +1627,11 @@ static int mbedtls_init(void)
      Only use this if you have ample supply of good entropy.*/
   mbedtls_ctr_drbg_set_prediction_resistance(&rng.drbg,
                                              MBEDTLS_CTR_DRBG_PR_ON);
+
+  /* mk9-lauta (2026-12-26): these two write their list at the first call,
+     with no lock: here, before there are connections in several threads */
+  (void)mbedtls_ssl_list_ciphersuites();
+  (void)mbedtls_ecp_grp_id_list();
 #endif
   return 1;
 }

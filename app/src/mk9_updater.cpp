@@ -37,6 +37,7 @@ extern char** environ;
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <system_error>
@@ -68,6 +69,8 @@ REXCVAR_DEFINE_STRING(mk9_update_repo, "machinebreak/mk9-lauta", "MK9",
                       "The GitHub repository the updater asks for releases (owner/name)");
 REXCVAR_DEFINE_STRING(mk9_update_api, "", "MK9",
                       "Tests: the address of the newest release's description (GitHub's JSON) instead of GitHub's");
+REXCVAR_DEFINE_STRING(mk9_update_test_version, "", "MK9",
+                      "Tests: the version this program says it is to the updater (1.5.0, 1.4.8-android.3)");
 REXCVAR_DEFINE_BOOL(mk9_update_test_auto, false, "MK9",
                     "Tests: a newer release is downloaded, installed and started by itself (the new program is started "
                     "without this option)");
@@ -185,6 +188,16 @@ uint64_t ReleaseKey(std::string tag) {
   return VersionNumber(tag) * 100 + std::min<uint64_t>(build, 99);
 }
 
+// This program's version, an Android beta's with its own ("1.4.8-android.3"; MK9_ANDROID_BUILD 99 is the version itself).
+std::string OwnVersion() {
+  if (const std::string test = REXCVAR_GET(mk9_update_test_version); !test.empty()) return test;
+  std::string version = MK9_LAUTA_VERSION;
+#if defined(__ANDROID__)
+  if (MK9_ANDROID_BUILD < 99) version += "-android." + std::to_string(MK9_ANDROID_BUILD);
+#endif
+  return version;
+}
+
 // GET over HTTPS, the body to 'sink' as it comes (false from it stops); total: the Content-Length when there is one.
 #if defined(_WIN32)
 bool HttpGet(const std::string& url, const std::function<bool(const char*, size_t)>& sink, uint64_t* total,
@@ -288,7 +301,7 @@ bool HttpGet(const std::string& url, const std::function<bool(const char*, size_
   });
   if (total) *total = r.total;
   if (r.ok) return true;
-  if (!cancelled) REXLOG_INFO("[net] a download failed: {} (curl {}, status {})", r.text, r.code, r.status);
+  if (r.code && !cancelled) REXLOG_INFO("[net] a download failed: {} (curl {})", r.text, r.code);
   if (cancelled) {
     if (error->empty()) *error = "cancelada";
   } else if (r.status && r.status != 200 && !(from && r.status == 206)) {
@@ -485,9 +498,53 @@ std::string StagedVersion() {
   return version;
 }
 
+// mk9-lauta (2026-12-26): GitHub's API answers 60 questions an hour to all who share an internet address, then
+// "respuesta 403", and a mobile network puts thousands of phones behind one: they never heard of a new version. The
+// releases' feed has no such limit. From it, as the API says it: the newest release after this program's that has this
+// system's signed package, or this program's own when there is none. Not an object: no answer there either.
+json ReleaseFromFeed() {
+  const std::string page = "https://github.com/" + REXCVAR_GET(mk9_update_repo) + "/releases";
+  std::string feed, error;
+  if (!HttpGet(page + ".atom", [&](const char* d, size_t n) { feed.append(d, n); return feed.size() < (4u << 20); },
+               nullptr, &error)) {
+    REXLOG_INFO("[update] nor from the releases' feed: {}", error);
+    return nullptr;
+  }
+  std::map<uint64_t, std::string> newer;
+  constexpr std::string_view kEntry = "<id>tag:github.com,2008:Repository/";  // then its number, '/', the tag, "</id>"
+  for (size_t at = feed.find(kEntry); at != std::string::npos; at = feed.find(kEntry, at + 1)) {
+    const size_t slash = feed.find('/', at + kEntry.size());
+    const size_t end = feed.find('<', at + kEntry.size());
+    if (slash == std::string::npos || end == std::string::npos || slash > end) continue;
+    const std::string tag = feed.substr(slash + 1, end - slash - 1);
+    if (const uint64_t key = ReleaseKey(tag); key > ReleaseKey(OwnVersion())) newer[key] = tag;
+  }
+  json release = json::object();
+  release["tag_name"] = "v" + OwnVersion();
+  for (auto it = newer.rbegin(); it != newer.rend(); ++it) {
+    const std::string name = "mk9-lauta-" + it->second + std::string(kPackageSuffix);
+    const std::string url = page + "/download/" + it->second + "/" + name;
+    std::string signature;
+    if (!HttpGet(url + ".sig", [&](const char* d, size_t n) { signature.append(d, n); return signature.size() < 4096; },
+                 nullptr, &error))
+      continue;  // no package for this system in that one
+    release["tag_name"] = it->second;
+    release["html_url"] = page + "/tag/" + it->second;
+    for (const char* suffix : {"", ".sig"}) {
+      json asset = json::object();
+      asset["name"] = name + suffix;
+      asset["browser_download_url"] = url + suffix;
+      release["assets"].push_back(asset);
+    }
+    break;
+  }
+  return release;
+}
+
 void Check() {
   SetStatus(Phase::kChecking, mk9::i18n::T("Buscando una versión nueva..."));
   std::string body, error;
+  json from_feed;
 #if defined(__ANDROID__)
   // the Android betas are pre-releases (the PC's /releases/latest never shows them): the newest of the last ones
   const char* kReleases = "/releases?per_page=30";
@@ -500,13 +557,16 @@ void Check() {
   if (!HttpGet(api, [&](const char* d, size_t n) { body.append(d, n); return body.size() < (4u << 20); }, nullptr,
                &error)) {
     REXLOG_INFO("[update] the check failed: {}", error);
-    SetStatus(Phase::kFailed, fmt::format(fmt::runtime(mk9::i18n::T("No se pudo buscar una versión nueva ({}).")), error));
-    return;
+    if (error.rfind("respuesta", 0) == 0) from_feed = ReleaseFromFeed();  // GitHub is there
+    if (!from_feed.is_object()) {
+      SetStatus(Phase::kFailed, fmt::format(fmt::runtime(mk9::i18n::T("No se pudo buscar una versión nueva ({}).")), error));
+      return;
+    }
   }
 #if defined(__ANDROID__)
   // the newest release with an APK in it
-  json release = json::object();
-  {
+  json release = from_feed.is_object() ? from_feed : json::object();
+  if (!from_feed.is_object()) {
     const json list = json::parse(body, nullptr, false);
     uint64_t best = 0;
     for (const json& r : list.is_array() ? list : json::array()) {
@@ -531,7 +591,7 @@ void Check() {
     }
   }
 #else
-  const json release = json::parse(body, nullptr, false);
+  const json release = from_feed.is_object() ? from_feed : json::parse(body, nullptr, false);
 #endif
   if (!release.is_object() || !release.contains("tag_name")) {
     SetStatus(Phase::kFailed, mk9::i18n::T("GitHub no dio la última versión."));
@@ -563,11 +623,7 @@ void Check() {
     }
   }
   const std::string latest = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
-#if defined(__ANDROID__)
-  const bool newer = ReleaseKey(latest) > VersionNumber(MK9_LAUTA_VERSION) * 100 + MK9_ANDROID_BUILD;
-#else
-  const bool newer = VersionNumber(latest) > VersionNumber(MK9_LAUTA_VERSION);
-#endif
+  const bool newer = ReleaseKey(latest) > ReleaseKey(OwnVersion());
   {
     std::lock_guard lock(g.mutex);
     g.status.latest = latest;
@@ -578,13 +634,7 @@ void Check() {
     g.zip_name = zip_name;
     g.zip_size = zip_size;
   }
-  REXLOG_INFO("[update] newest release {} ({}), this program {}", latest, newer ? "newer" : "not newer",
-#if defined(__ANDROID__)
-              MK9_ANDROID_BUILD < 99 ? fmt::format("{}-android.{}", MK9_LAUTA_VERSION, MK9_ANDROID_BUILD)
-                                     : std::string(MK9_LAUTA_VERSION));
-#else
-              MK9_LAUTA_VERSION);
-#endif
+  REXLOG_INFO("[update] newest release {} ({}), this program {}", latest, newer ? "newer" : "not newer", OwnVersion());
   if (!newer) {
     SetStatus(Phase::kUpToDate, mk9::i18n::T("Tenés la última versión."));
   } else if (StagedVersion() == latest) {
@@ -742,11 +792,7 @@ void Install() {
   std::call_once(once, [] {
     {
       std::lock_guard lock(g.mutex);
-      g.status.current = MK9_LAUTA_VERSION;
-#if defined(__ANDROID__)
-      // the Android build's betas: "1.4.7-android.1" (MK9_ANDROID_BUILD 99 is the version itself)
-      if (MK9_ANDROID_BUILD < 99) g.status.current += "-android." + std::to_string(MK9_ANDROID_BUILD);
-#endif
+      g.status.current = OwnVersion();
     }
     CleanUp();
     if (mk9::platform::ByLauncher()) {

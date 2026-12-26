@@ -284,6 +284,8 @@ HttpResult HttpGet(const std::string& url, const HttpOptions& options,
   SinkState state{&sink, h, &c, &r};
   c.easy_setopt(h, CURLOPT_WRITEFUNCTION, &WriteToSink);
   c.easy_setopt(h, CURLOPT_WRITEDATA, &state);
+  char detail[CURL_ERROR_SIZE] = {};
+  c.easy_setopt(h, CURLOPT_ERRORBUFFER, detail);
   const CURLcode code = c.easy_perform(h);
   c.easy_getinfo(h, CURLINFO_RESPONSE_CODE, &r.status);
   c.easy_cleanup(h);
@@ -291,7 +293,7 @@ HttpResult HttpGet(const std::string& url, const HttpOptions& options,
   if (headers) c.slist_free_all(headers);
   r.code = state.stopped && code == CURLE_WRITE_ERROR ? 0 : int(code);
   r.kind = Kind(state.stopped ? CURLE_OK : code, r.status);
-  r.text = code == CURLE_OK ? std::string() : c.easy_strerror(code);
+  r.text = code == CURLE_OK ? "" : detail[0] ? detail : c.easy_strerror(code);
   r.ok = code == CURLE_OK && r.status >= 200 && r.status < 300 && !state.stopped;
   if (state.stopped && r.kind.empty()) r.kind = r.status >= 200 && r.status < 300 ? "other" : "http";
   return r;
@@ -347,13 +349,16 @@ std::shared_ptr<WebSocket> WebSocket::Connect(const std::string& url, const Http
   // thread, a few seconds after every start that had an online name)
   c.easy_setopt(h, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_1_1));
   c.easy_setopt(h, CURLOPT_CONNECT_ONLY, 1L);
+  char detail[CURL_ERROR_SIZE] = {};
+  c.easy_setopt(h, CURLOPT_ERRORBUFFER, detail);
   const CURLcode code = c.easy_perform(h);
+  c.easy_setopt(h, CURLOPT_ERRORBUFFER, nullptr);  // the link outlives this call
   if (resolve) c.slist_free_all(resolve);
   if (headers) c.slist_free_all(headers);
   if (code != CURLE_OK) {
     r.code = int(code);
     r.kind = Kind(code, 0);
-    r.text = c.easy_strerror(code);
+    r.text = detail[0] ? detail : c.easy_strerror(code);
     c.easy_cleanup(h);
     if (result) *result = r;
     return nullptr;

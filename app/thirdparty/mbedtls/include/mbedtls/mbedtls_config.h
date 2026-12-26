@@ -1546,7 +1546,8 @@
  *
  * Enable the checkup functions (*_self_test).
  */
-#define MBEDTLS_SELF_TEST
+// mk9-lauta (2026-12-26): off: nothing here runs the self tests, and their counters are written by every connection
+//#define MBEDTLS_SELF_TEST
 
 /**
  * \def MBEDTLS_SHA256_SMALLER
@@ -2203,8 +2204,10 @@
  * Requires: MBEDTLS_THREADING_C
  *
  * Uncomment this to enable pthread mutexes.
+ *
+ * mk9-lauta (2026-12-26): on, with MBEDTLS_THREADING_C below: the game opens several connections at once.
  */
-//#define MBEDTLS_THREADING_PTHREAD
+#define MBEDTLS_THREADING_PTHREAD
 
 /**
  * \def MBEDTLS_USE_PSA_CRYPTO
@@ -3794,8 +3797,11 @@
  * MBEDTLS_THREADING_PTHREAD.
  *
  * Enable this layer to allow use of mutexes within Mbed TLS
+ *
+ * mk9-lauta (2026-12-26): off until 1.5.1-android.4. TLS 1.3's keys and curl's random numbers are the process's: with
+ * no lock two connections at once broke each other or the heap (tools/android/tls_test).
  */
-//#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_C
 
 /**
  * \def MBEDTLS_TIMING_C
