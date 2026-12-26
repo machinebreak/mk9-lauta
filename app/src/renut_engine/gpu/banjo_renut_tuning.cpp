@@ -1420,7 +1420,13 @@ uint32_t PrebuildWorkers(uint32_t renut_count) {
 }
 
 void StartLongLivedThread(void (*fn)(), size_t stack_bytes) {
-#if REX_PLATFORM_SWITCH
+#if !REX_PLATFORM_WIN32
+#if !REX_PLATFORM_SWITCH
+  // mk9-lauta (2026-12-26): a phone's driver compiles a pipeline's shaders on the thread that asks for it, and Android
+  // gives a thread 1 MB of stack (a Mac half of that) where Linux gives 8: as much as there. Only what is used of it
+  // takes memory.
+  stack_bytes = std::max<size_t>(stack_bytes, 8 * 1024 * 1024);
+#endif
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, stack_bytes);

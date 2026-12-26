@@ -15,8 +15,8 @@
 //     on through a boundary's park (rex/system/guest_park.h, SetExempt): they touch nothing of the game's. Its banks
 //     are read from the game's packages in memory, unchanged by a rollback.
 // Below FMOD, XAudio2 (the XDK's, ~0x832A0000-0x832EFFFF) goes apart the same way: its XMemAlloc blocks (allocator
-// id 0x97; sub_823667D8 XMemAlloc, sub_823667E0 XMemFree) come from the same arena, its static data is left as it is
-// (module_data.py --code 832A0000-832F0000), and its worker thread (sub_832C92D0) and the render callback the SDK's
+// id 0x97; sub_823667D8 XMemAlloc, sub_823667E0 XMemFree) come from the same arena, its locks and lists in the image's
+// data are left as they are (UntrackedRanges), and its worker thread (sub_832C92D0) and the render callback the SDK's
 // Audio Worker calls (sub_832CCC30, registered by sub_832CCE40) run on through parks. XMA's contexts and buffers are
 // physical memory, outside the timeline already.
 // What the game asks of FMOD during a frame (an event started, a parameter set) is not undone by a rollback either: a
@@ -36,7 +36,7 @@ namespace mk9::sound {
 
 // FMOD is apart (mk9_sound_apart).
 bool Apart();
-// FMOD's static data, when apart: byte ranges of the image's data a rollback leaves as they are.
+// The sound libraries' static data, when apart: byte ranges of the image's data a rollback never writes.
 std::vector<std::pair<uint32_t, uint32_t>> UntrackedRanges();
 
 struct HeapStats {

@@ -600,12 +600,15 @@ void SDLInputDriver::HandleEvent(const SDL_Event& event) {
 }
 
 std::unique_lock<std::mutex> SDLInputDriver::DrainAndLock() {
+  // mk9-lauta (2026-12-26): the controllers' lock first. With the events taken before it, two threads asking at once
+  // could apply them in the wrong order: the one with a button's release before the one with its press, and the button
+  // stayed down. (HandleEvent takes event_queue_mutex_ alone, so this order cannot block.)
+  std::unique_lock<std::mutex> guard(controllers_mutex_);
   std::vector<SDL_Event> events;
   {
-    std::lock_guard<std::mutex> guard(event_queue_mutex_);
+    std::lock_guard<std::mutex> queue_guard(event_queue_mutex_);
     events.swap(pending_events_);
   }
-  std::unique_lock<std::mutex> guard(controllers_mutex_);
   for (const auto& event : events) {
     ProcessEventLocked(event);
   }

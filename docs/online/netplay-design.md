@@ -170,7 +170,8 @@ El diseño (el de los juegos con rollback): el mundo del sonido vive afuera de l
 - el heap de FMOD sale de un arena propio (`0x7B000000-0x7EFFFFFF`) por sus tres callbacks de memoria, y sus datos
   estáticos (`0x833A7D28-0x833AE0BC`, `0x83462198-0x834B67A0`, `tools/online/module_data.py`) no se revierten;
 - XAudio2: sus bloques de `XMemAlloc` con id `0x97` (`sub_823667D8`, `sub_823667E0`) también salen del arena; sus
-  datos estáticos sí se revierten (se arman al arrancar; sacarlos por rangos "adivinados" rompía al hilo de render);
+  datos estáticos sí se revierten (se arman al arrancar; sacarlos por rangos "adivinados" rompía al hilo de render:
+  comparten lugar con los del D3D del juego), salvo los que cambian después (2026-12-26, abajo);
 - los hilos de FMOD y XAudio2 y el callback del Audio Worker siguen durante el park (`park::SetExempt`); cuando un hilo
   de FMOD entra a código del juego (los callbacks de archivos que UE3 le da a FMOD, `sub_82602B30` y compañía), es del
   juego mientras dura (`park::GuardScope`): espera a que termine el park y el park lo espera a él.
@@ -180,6 +181,18 @@ D3D del juego (en `0x40012980`, memoria de la simulación) tiene la etiqueta de 
 contadores del Swap y los punteros del anillo. Revertidos, el hilo de render de UE3 esperaba una cerca que Renut ya
 había completado o que nunca iba a encolar (cuelgue en `BlockOnFence`). Esas palabras quedan fuera
 (`sa2::renut::GpuProgressRanges`); el estado de render del dispositivo sí se revierte (lo cachea UE3).
+
+Dos arreglos del 2026-12-26, encontrados con ThreadSanitizer en una sala (`docs/building.md`) y leyendo alrededor:
+
+- Lo que queda afuera ya no se escribe nunca. Antes se copiaba aparte, se restauraban las páginas enteras y se volvía a
+  poner; los hilos del sonido siguen durante ese rato (~0,7 ms en una PC, varios en un celular), y lo que escribían ahí
+  se perdía. Casi siempre son contadores; un candado tomado o soltado justo en ese momento quedaba roto y el que lo
+  pidiera después esperaba para siempre. No se vio pasar (0 de 200 rollbacks medidos con pérdidas en páginas enteras):
+  por lo que duran tomados, una vez cada cientos de miles de rollbacks, más en un celular lento.
+- De los datos estáticos de XAudio2 y XMA quedan afuera los dos candados que su hilo toma todo el tiempo
+  (`0x833C3B20`, `0x834C1A04`), la lista del asignador de bloques chicos (`0x834C19B0`; los bloques están en el arena),
+  la tabla de contextos XMA en uso (`0x834C1A30`) y los clientes del mezclador (`0x834C1F48`, candado `0x833C58C8`).
+  Mirando la memoria de una pelea durante 30 s (630.000 muestras), ahí adentro sólo cambian los dos candados.
 
 Resultado con 40 ms de lag + 10 ms de jitter (RTT ~115 ms): 3 de 3 peleas completas (~4000 cuadros con rollback,
 185-226 rollbacks por lado, hasta 4 cuadros), sin desync, sin cuelgues, sin crashes; el sonido suena (medidor de nivel

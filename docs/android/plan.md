@@ -150,6 +150,13 @@ swapchain al volver a la app o al rotar.
 - **El hilo que espera los eventos no dormía nunca** (betas 1 a 3): un error de SDL le hacía usar un núcleo entero todo
   el tiempo, en un celular con dos núcleos grandes uno de los dos. Arreglado como en SDL (`SDL_events.c`, marcado
   `mk9-lauta`).
+- **Errores entre hilos**: un ARM reordena accesos a la memoria que una PC no, y un dato leído sin candado que en una PC
+  no falla nunca ahí cierra el juego cada tanto, sin dejar nada en común entre un cierre y otro. El emulador corre sobre
+  la PC y tampoco los muestra. Se buscan con ThreadSanitizer en la versión de Linux (`docs/building.md`): el 2026-12-26
+  encontró, entre otros, el registro (podía cerrar el juego al abrir y durante la instalación) y el orden de los botones
+  de un mando. Desde entonces, 0 lugares sin revisar en el arranque, los menús, una pelea y una sala con rollbacks.
+- **Pila**: Android le da 1 MB a cada hilo, y el driver compila los sombreadores en el hilo que se los pide; los que
+  dibujan y el principal piden 8, como en Linux (una precaución: no hay un cierre que se le pueda atribuir).
 - **SDL**: nuestra copia es de marzo de 2026. De lo que SDL arregló después para Android se pasó a mano lo que nos toca,
   marcado igual: un cierre al arrancar en algunos Mali (`getenv` desde el driver), mandos y USB, y el sonido cuando
   Android lo corta y no se puede volver a abrir (antes el juego se cerraba).
@@ -163,6 +170,11 @@ swapchain al volver a la app o al rotar.
 ### 7.1 Red
 - libcurl estática con TLS (mbedTLS u OpenSSL) y `cacert.pem` adentro del APK (Android no trae libcurl); libjuice tal
   cual.
+- mbedTLS se compila con `MBEDTLS_THREADING_C`: sin eso (todas las versiones hasta la 1.5.1-android.4) las claves de
+  TLS 1.3 y los números al azar eran los mismos para todas las conexiones y sin candado. Al abrir hay varias a la vez
+  (lobby, novedades, trajes): podía cortar una o cerrar el juego. En `tools/android/tls_test/run.sh`, un programa aparte
+  que abre muchas juntas, se cerraban 191 de 300 arranques y ahora ninguno; en el juego, en el emulador, se vieron 3
+  conexiones cortadas en 19 arranques y ningún cierre.
 - Permisos: INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, WAKE_LOCK.
 - **Wi-Fi de baja latencia** (`WIFI_MODE_FULL_LOW_LATENCY`, Android 10+) durante la sesión: apaga el ahorro de energía
   del Wi-Fi, que mete picos de latencia.
@@ -291,6 +303,8 @@ Lo más largo: F2 (Mali) y F5 (crossplay).
 - **Celulares reales por adb**: desde esta PC se instala, se abre, se corren peleas con guion (`mk9_input_script`) y se
   bajan logs y capturas. Hace falta al menos un celular conectado.
 - **Emulador x86_64**: menús, instalación, online y actualizador (no sirve para medir rendimiento ni para Mali).
+- **Detectores** (AddressSanitizer y ThreadSanitizer, en la versión de Linux, solos o en una sala de dos): lo que se
+  escribe fuera de lugar y lo que dos hilos tocan sin orden. `docs/building.md`.
 - **Granjas**: Firebase Test Lab ("Game Loop": corre una pelea con guion y devuelve logs y video, en celulares reales de
   varias GPUs; 5 corridas por día gratis), Samsung Remote Test Lab (Galaxy con Exynos/Xclipse, a mano, gratis).
 - **Probadores del Discord**: build "Probador" con el botón de compartir logs.

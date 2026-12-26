@@ -498,8 +498,8 @@ bool Timeline::RollBack(uint8_t* base, uint64_t frame) {
   // mk9-lauta (2026-12-11): the committed pages of now: heap_undo (just before) may have released the blocks of the
   // frames undone, whose pages must not be written back
   RefreshCommitted();
-  // the kernel's objects keep their bytes of now: saved here, put back after (the list from before the park: looking
-  // the objects up takes the kernel's global lock, which a parked thread may hold)
+  // the kernel's objects keep their bytes of now (the list from before the park: looking the objects up takes the
+  // kernel's global lock, which a parked thread may hold)
   if (!KernelObjectHolesCurrent()) {
     if (!rex::system::park::Parked()) {
       RefreshKernelObjectHoles();
@@ -508,11 +508,22 @@ bool Timeline::RollBack(uint8_t* base, uint64_t frame) {
       if (warned++ < 10) REXLOG_WARN("[timeline] the kernel's objects changed since the park: their list is older");
     }
   }
+  // What stays as it is, in order. mk9-lauta (2026-12-26): those bytes are never written. They were copied aside before
+  // the restore and written back after it, and the sound's threads run on meanwhile (sound_memory.h): what they wrote in
+  // between was undone, and a lock of theirs taken or let go right then would have been left broken, whoever asked for
+  // it next waiting forever (found by reading: a chance in some 100,000 rollbacks, more on a slow phone).
   std::vector<std::pair<uint32_t, uint32_t>> holes = g_holes;
   holes.insert(holes.end(), untracked_.begin(), untracked_.end());
-  std::vector<std::vector<uint8_t>> kept;
-  kept.reserve(holes.size());
-  for (const auto& [lo, hi] : holes) kept.emplace_back(base + lo, base + hi);
+  std::sort(holes.begin(), holes.end());
+  size_t merged = 0;
+  for (const auto& hole : holes) {
+    if (merged && hole.first <= holes[merged - 1].second) {
+      holes[merged - 1].second = std::max(holes[merged - 1].second, hole.second);
+    } else {
+      holes[merged++] = hole;
+    }
+  }
+  holes.resize(merged);
   // the records undone, oldest first: a page takes the bytes of the oldest record it is in (its bytes at frame's
   // start), once
   size_t first = undo_.size();
@@ -536,15 +547,22 @@ bool Timeline::RollBack(uint8_t* base, uint64_t frame) {
     }
     u.bufs.clear();
   }
-  // the bytes back, page by page on the workers (the buffers stay as the shadow: nothing else writes them now)
+  // the bytes back around the holes, page by page on the workers (the buffers stay as the shadow: nothing else writes
+  // them now)
   PageWorkers::Get().Run(restored.size(), [&](size_t i) {
-    std::memcpy(base + (uint64_t(restored[i]) << 12), sources[i], kPage);
+    const uint64_t start = uint64_t(restored[i]) << 12, end = start + kPage;
+    uint64_t at = start;
+    auto hole = std::upper_bound(holes.begin(), holes.end(), start,
+                                 [](uint64_t a, const auto& h) { return a < h.second; });  // the first past the start
+    for (; hole != holes.end() && hole->first < end; ++hole) {
+      if (hole->first > at) std::memcpy(base + at, sources[i] + (at - start), hole->first - at);
+      at = hole->second;
+    }
+    if (at < end) std::memcpy(base + at, sources[i] + (at - start), end - at);
   });
   for (uint32_t page : restored) marked_[page] = 0;
   undo_.erase(undo_.begin() + std::ptrdiff_t(first), undo_.end());
-  for (size_t i = 0; i < holes.size(); ++i) {
-    const auto& [lo, hi] = holes[i];
-    std::memcpy(base + lo, kept[i].data(), hi - lo);
+  for (const auto& [lo, hi] : holes) {  // the shadow of the pages they are in takes them as they are
     for (uint32_t page = lo >> 12; page <= (hi - 1) >> 12; ++page) {
       if (shadow_[page]) {
         const uint32_t from = std::max(lo, page << 12), to = std::min(hi, (page + 1) << 12);

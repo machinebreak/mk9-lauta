@@ -92,8 +92,8 @@ void LatchTuning();
 // the Switch's loader does not promise to be the NRO's folder (banjo-nx's own caches live there too).
 std::filesystem::path NextToExecutable(const std::string &path);
 
-// Starts 'fn' on a thread that is never joined: a std::thread elsewhere, a pthread with 'stack_bytes' of stack on the
-// Switch (std::thread::detach throws there, and std::thread cannot choose its stack).
+// Starts 'fn' on a thread that is never joined: a std::thread on Windows, elsewhere a pthread with 'stack_bytes' of stack
+// (8 MB at least but on the Switch), which std::thread cannot choose (and its detach throws on the Switch).
 void StartLongLivedThread(void (*fn)(), size_t stack_bytes);
 
 // On the render thread, as it starts (backend/render_thread.cpp).

@@ -10,6 +10,8 @@
  */
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <condition_variable>
@@ -175,12 +177,20 @@ namespace rex {
 namespace {
 
 std::vector<LogCategoryEntry> g_registry;
+// mk9-lauta (2026-12-26): what the logging threads read, without a lock: each category's logger, by its id. They read
+// g_registry itself: its memory moves when a category is added, InitLogging freed every logger to make new ones, and
+// AddSink and RemoveSink changed the list of sinks of loggers in use, all of it while other threads logged (the phone's
+// installer adds and removes its own file with the downloads going on). Now a logger is never changed: another takes
+// its place (SetLogger), and the one before lives on for whoever was using it.
+constexpr size_t kMaxLogCategories = 1024;
+std::array<std::atomic<spdlog::logger*>, kMaxLogCategories> g_loggers{};
+std::vector<std::shared_ptr<spdlog::logger>> g_replaced_loggers;
 spdlog::sink_ptr g_console_sink;
 spdlog::sink_ptr g_file_sink;
 spdlog::sink_ptr g_early_sink;
 std::vector<spdlog::sink_ptr> g_extra_sinks;
-bool g_early_initialized = false;
-bool g_initialized = false;
+std::atomic<bool> g_early_initialized{false};
+std::atomic<bool> g_initialized{false};
 std::mutex g_mutex;
 LogConfig g_config;
 
@@ -494,8 +504,47 @@ std::shared_ptr<spdlog::logger> CreateCategoryLogger(const std::string& name) {
   }
   logger->set_level(ResolveCategoryLevel(name));
   logger->flush_on(g_config.flush_level);
-  spdlog::register_logger(logger);
   return logger;
+}
+
+// The category's logger from now on. With g_mutex held.
+void SetLogger(size_t id, std::shared_ptr<spdlog::logger> logger) {
+  LogCategoryEntry& entry = g_registry[id];
+  if (entry.name == "core") {
+    spdlog::set_default_logger(logger);  // (which registers it)
+  } else {
+    spdlog::drop(entry.name);
+    spdlog::register_logger(logger);
+  }
+  if (entry.logger)
+    g_replaced_loggers.push_back(std::move(entry.logger));
+  entry.logger = std::move(logger);
+  if (id < kMaxLogCategories)
+    g_loggers[id].store(entry.logger.get(), std::memory_order_release);
+}
+
+// The category's logger with its list of sinks changed by change(sinks): another one. With g_mutex held.
+template <typename Change>
+void ChangeSinks(size_t id, Change&& change) {
+  if (!g_registry[id].logger)
+    return;
+  auto logger = g_registry[id].logger->clone(g_registry[id].name);
+  change(logger->sinks());
+  SetLogger(id, std::move(logger));
+}
+
+void SetLevelLocked(size_t id, spdlog::level::level_enum level) {
+  if (id < g_registry.size() && g_registry[id].logger)
+    g_registry[id].logger->set_level(level);
+}
+
+void SetRootLevelLocked(LogCategoryId root, spdlog::level::level_enum level) {
+  SetLevelLocked(root.id, level);
+  for (size_t i = 0; i < g_registry.size(); ++i) {
+    const auto& entry = g_registry[i];
+    if (entry.parent.has_value() && entry.parent->id == root.id && !entry.has_explicit_level)
+      SetLevelLocked(i, level);
+  }
 }
 
 }  // namespace
@@ -516,18 +565,10 @@ void InitLoggingEarly() {
 
   g_config.default_level = kDefaultLogLevel;
 
-  // Create loggers for any categories already registered during static init
-  for (auto& entry : g_registry) {
-    if (!entry.name.empty() && !entry.logger)
-      entry.logger = CreateCategoryLogger(entry.name);
-  }
-
-  // Set default logger to "core" if registered
-  for (auto& entry : g_registry) {
-    if (entry.name == "core") {
-      spdlog::set_default_logger(entry.logger);
-      break;
-    }
+  // Create loggers for any categories already registered during static init ("core" is spdlog's default one)
+  for (size_t i = 0; i < g_registry.size(); ++i) {
+    if (!g_registry[i].name.empty() && !g_registry[i].logger)
+      SetLogger(i, CreateCategoryLogger(g_registry[i].name));
   }
   g_early_initialized = true;
 }
@@ -556,13 +597,7 @@ void InitLogging(const LogConfig& config) {
   //   Non-Windows: drop the early stdout sink unconditionally so file-only
   //     configs don't leak to stdout and console configs don't duplicate.
 #if !REX_PLATFORM_WIN32
-  if (g_early_sink) {
-    for (auto& entry : g_registry) {
-      if (entry.logger)
-        std::erase(entry.logger->sinks(), g_early_sink);
-    }
-    g_early_sink.reset();
-  }
+  g_early_sink.reset();  // every logger is made again below
 #endif
 
   // Console sink (stdout, colored). Intended for console-subsystem processes.
@@ -620,22 +655,12 @@ void InitLogging(const LogConfig& config) {
   }
 
   // Rebuild all loggers with new sinks
-  for (auto& entry : g_registry) {
-    if (entry.name.empty())
+  for (size_t i = 0; i < g_registry.size(); ++i) {
+    if (g_registry[i].name.empty())
       continue;
-    if (entry.logger)
-      spdlog::drop(entry.name);
-    entry.logger = CreateCategoryLogger(entry.name);
-    if (g_config.category_levels.count(entry.name))
-      entry.has_explicit_level = true;
-  }
-
-  // Set default logger to "core"
-  for (auto& entry : g_registry) {
-    if (entry.name == "core") {
-      spdlog::set_default_logger(entry.logger);
-      break;
-    }
+    SetLogger(i, CreateCategoryLogger(g_registry[i].name));
+    if (g_config.category_levels.count(g_registry[i].name))
+      g_registry[i].has_explicit_level = true;
   }
   g_initialized = true;
 
@@ -663,9 +688,12 @@ void ShutdownLogging() {
   if (g_file_writer)
     g_file_writer->WriteNow();
 
+  for (auto& logger : g_loggers)
+    logger.store(nullptr, std::memory_order_release);
   spdlog::shutdown();  // also joins the async pool thread
   g_async_ready = false;
   g_registry.clear();
+  g_replaced_loggers.clear();
   g_console_sink.reset();
   g_file_sink.reset();
   g_file_writer.reset();
@@ -697,10 +725,9 @@ LogCategoryId RegisterLogCategory(const char* name) {
   uint16_t id = static_cast<uint16_t>(g_registry.size());
   LogCategoryEntry entry;
   entry.name = name;
-  if (g_initialized || g_early_initialized) {
-    entry.logger = CreateCategoryLogger(name);
-  }
   g_registry.push_back(std::move(entry));
+  if (g_initialized || g_early_initialized)
+    SetLogger(id, CreateCategoryLogger(name));
   return LogCategoryId{id};
 }
 
@@ -721,12 +748,12 @@ LogCategoryId RegisterLogSubcategory(const char* name, LogCategoryId parent) {
   LogCategoryEntry entry;
   entry.name = full_name;
   entry.parent = parent;
-  if (g_initialized || g_early_initialized) {
-    entry.logger = CreateCategoryLogger(full_name);
-    if (g_config.category_levels.count(full_name))
-      entry.has_explicit_level = true;
-  }
+  const bool ready = g_initialized || g_early_initialized;
+  if (ready && g_config.category_levels.count(full_name))
+    entry.has_explicit_level = true;
   g_registry.push_back(std::move(entry));
+  if (ready)
+    SetLogger(id, CreateCategoryLogger(full_name));
   return LogCategoryId{id};
 }
 
@@ -748,19 +775,12 @@ std::span<const LogCategoryEntry> GetAllCategories() {
 spdlog::logger* GetLoggerRaw(LogCategoryId category) {
   if (!g_initialized && !g_early_initialized)
     InitLoggingEarly();
-  if (category.id < g_registry.size()) {
-    return g_registry[category.id].logger.get();
-  }
-  return nullptr;
+  return category.id < kMaxLogCategories ? g_loggers[category.id].load(std::memory_order_acquire) : nullptr;
 }
 
 std::shared_ptr<spdlog::logger> GetLogger(LogCategoryId category) {
-  if (!g_initialized && !g_early_initialized)
-    InitLoggingEarly();
-  if (category.id < g_registry.size()) {
-    return g_registry[category.id].logger;
-  }
-  return nullptr;
+  // (it owns nothing: a logger lasts until ShutdownLogging, and an assertion with g_mutex held can ask for it)
+  return std::shared_ptr<spdlog::logger>(std::shared_ptr<void>(), GetLoggerRaw(category));
 }
 
 std::shared_ptr<spdlog::logger> GetLogger() {
@@ -768,36 +788,29 @@ std::shared_ptr<spdlog::logger> GetLogger() {
 }
 
 void SetCategoryLevel(LogCategoryId category, spdlog::level::level_enum level) {
-  if (category.id < g_registry.size()) {
-    if (auto& logger = g_registry[category.id].logger) {
-      logger->set_level(level);
-    }
-  }
+  std::lock_guard lock(g_mutex);
+  SetLevelLocked(category.id, level);
 }
 
 void SetAllLevels(spdlog::level::level_enum level) {
-  for (auto& entry : g_registry) {
-    if (entry.logger)
-      entry.logger->set_level(level);
-  }
+  std::lock_guard lock(g_mutex);
+  for (size_t i = 0; i < g_registry.size(); ++i)
+    SetLevelLocked(i, level);
 }
 
 void SetRootLevel(LogCategoryId root, spdlog::level::level_enum level) {
-  SetCategoryLevel(root, level);
-  for (auto& entry : g_registry) {
-    if (entry.parent.has_value() && entry.parent->id == root.id && !entry.has_explicit_level &&
-        entry.logger)
-      entry.logger->set_level(level);
-  }
+  std::lock_guard lock(g_mutex);
+  SetRootLevelLocked(root, level);
 }
 
 void RegisterLogLevelCallback() {
   rex::cvar::RegisterChangeCallback("log_level", [](std::string_view, std::string_view value) {
     if (auto level = ParseLogLevel(std::string(value))) {
+      std::lock_guard lock(g_mutex);
       for (size_t i = 0; i < g_registry.size(); ++i) {
         auto& entry = g_registry[i];
         if (!entry.parent.has_value() && entry.logger && !entry.has_explicit_level)
-          SetRootLevel(LogCategoryId{static_cast<uint16_t>(i)}, *level);
+          SetRootLevelLocked(LogCategoryId{static_cast<uint16_t>(i)}, *level);
       }
     }
   });
@@ -806,49 +819,40 @@ void RegisterLogLevelCallback() {
 void AddSink(spdlog::sink_ptr sink) {
   std::lock_guard lock(g_mutex);
   g_extra_sinks.push_back(sink);
-  for (auto& entry : g_registry) {
-    if (entry.logger)
-      entry.logger->sinks().push_back(sink);
-  }
+  for (size_t i = 0; i < g_registry.size(); ++i)
+    ChangeSinks(i, [&](std::vector<spdlog::sink_ptr>& sinks) { sinks.push_back(sink); });
 }
 
 void AddSink(LogCategoryId category, spdlog::sink_ptr sink) {
   std::lock_guard lock(g_mutex);
-  if (category.id < g_registry.size()) {
-    if (auto& logger = g_registry[category.id].logger) {
-      logger->sinks().push_back(sink);
-    }
-  }
+  if (category.id < g_registry.size())
+    ChangeSinks(category.id, [&](std::vector<spdlog::sink_ptr>& sinks) { sinks.push_back(sink); });
 }
 
 void RemoveSink(spdlog::sink_ptr sink) {
   std::lock_guard lock(g_mutex);
   std::erase(g_extra_sinks, sink);
-  for (auto& entry : g_registry) {
-    if (entry.logger)
-      std::erase(entry.logger->sinks(), sink);
-  }
+  for (size_t i = 0; i < g_registry.size(); ++i)
+    ChangeSinks(i, [&](std::vector<spdlog::sink_ptr>& sinks) { std::erase(sinks, sink); });
+  sink->flush();  // the loggers before keep it open
 }
 
 void RemoveSink(LogCategoryId category, spdlog::sink_ptr sink) {
   std::lock_guard lock(g_mutex);
-  if (category.id < g_registry.size()) {
-    if (auto& logger = g_registry[category.id].logger) {
-      std::erase(logger->sinks(), sink);
-    }
-  }
+  if (category.id < g_registry.size())
+    ChangeSinks(category.id, [&](std::vector<spdlog::sink_ptr>& sinks) { std::erase(sinks, sink); });
+  sink->flush();
 }
 
 void ReplaceConsoleSink(spdlog::sink_ptr sink) {
   std::lock_guard lock(g_mutex);
-  for (auto& entry : g_registry) {
-    if (!entry.logger)
-      continue;
-    auto& sinks = entry.logger->sinks();
-    if (g_console_sink)
-      std::erase(sinks, g_console_sink);
-    if (sink)
-      sinks.push_back(sink);
+  for (size_t i = 0; i < g_registry.size(); ++i) {
+    ChangeSinks(i, [&](std::vector<spdlog::sink_ptr>& sinks) {
+      if (g_console_sink)
+        std::erase(sinks, g_console_sink);
+      if (sink)
+        sinks.push_back(sink);
+    });
   }
   g_console_sink = sink;
 }

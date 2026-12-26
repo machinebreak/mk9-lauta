@@ -47,6 +47,7 @@
 /sdk/thirdparty/FFmpeg/libavcodec/*
 !/sdk/thirdparty/FFmpeg/libavcodec/mdct_template.c
 !/sdk/thirdparty/FFmpeg/libavcodec/fft_template.c
+!/sdk/thirdparty/FFmpeg/libavcodec/wmaprodec.c
 !/sdk/thirdparty/ffmpeg-overlay
 /sdk/thirdparty/ffmpeg-overlay/*
 !/sdk/thirdparty/ffmpeg-overlay/codec_list.c
@@ -56,6 +57,7 @@
 # mk9-lauta (2026-12-23): and SDL's later Android fixes, passed over by hand (docs/android/plan.md 6), in sdk/thirdparty/sdl3:
 # src/video/android/SDL_androidevents.c and SDL_androidwindow.c, src/audio/aaudio/SDL_aaudio.c and, in
 # android-project/app/src/main/java/org/libsdl/app, SDLActivity, SDLControllerManager, HIDDeviceUSB and SDLAudioManager
+# mk9-lauta (2026-12-26): and src/audio/SDL_audio.c (its lock asked for by one thread while another made it)
 
 # --- Logs, dumps and run data ----------------------------------------------------
 *.log

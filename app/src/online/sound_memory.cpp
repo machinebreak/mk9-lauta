@@ -24,8 +24,6 @@
 
 REXCVAR_DEFINE_BOOL(mk9_sound_apart, true, "MK9 Online",
                     "FMOD and XAudio2 in memory of their own, out of rollback's reach (sound_memory.h)");
-REXCVAR_DEFINE_BOOL(mk9_sound_xaudio2_data, false, "MK9 Online",
-                    "Test: XAudio2's static data left as it is by a rollback too (the ranges only its code refers to)");
 
 namespace mk9::sound {
 namespace {
@@ -197,14 +195,16 @@ std::vector<std::pair<uint32_t, uint32_t>> UntrackedRanges() {
   if (!Apart()) return {};
   // FMOD's .data (from its gGlobal pointer on) and .bss (from its MemPool on), each up to the first address other
   // code refers to (tools/online/module_data.py --strings "..\src\fmod" --strings "FMOD ")
-  static const bool xaudio2_data = REXCVAR_GET(mk9_sound_xaudio2_data);
-  std::vector<std::pair<uint32_t, uint32_t>> ranges = {{0x833A7D28, 0x833AE0BC}, {0x83462198, 0x834B67A0}};
-  if (xaudio2_data) {
-    // XAudio2's (test): what only its code refers to (module_data.py --code 832A0000-832F0000)
-    ranges.insert(ranges.end(), {{0x833A01D8, 0x833A01DC}, {0x833C3760, 0x833C3B40}, {0x833C58B0, 0x833C5B28},
-                                 {0x834C199C, 0x834C1A38}, {0x834C1F48, 0x834C2424}, {0x834CB0A8, 0x834CB0AC}});
-  }
-  return ranges;
+  return {{0x833A7D28, 0x833AE0BC},
+          {0x83462198, 0x834B67A0},
+          // mk9-lauta (2026-12-26): XAudio2's and XMA's own that is not the same from its start on: its worker thread
+          // takes both locks all the time, and runs on through a rollback (a watch of a fight's memory: nothing else of
+          // theirs changes there). The rest of their static data shares its place with the D3D library's: left in.
+          {0x833C3B20, 0x833C3B3C},    // XMA's lock (sub_832B43D8, sub_832B4548, sub_832B4670, sub_832B4870)
+          {0x833C58C8, 0x833C58E4},    // the lock of the callbacks for the console's mixer (sub_832CCFB8)
+          {0x834C19B0, 0x834C1A20},    // the allocator of its small blocks, whose blocks live in the arena, and its lock
+          {0x834C1A30, 0x834C1F30},    // XMA's contexts in use, by number (sub_832B4870)
+          {0x834C1F48, 0x834C1F6C}};   // the callbacks for the console's mixer (sub_832CCFB8)
 }
 
 HeapStats Stats() {

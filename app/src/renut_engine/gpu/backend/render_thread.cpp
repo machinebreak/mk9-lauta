@@ -251,6 +251,8 @@ std::vector<PendingFence> g_pending_fences;
 
 // Requires g_mutex.
 void WriteFence(u32 completion_va, u32 fence) {
+  // mk9-lauta (2026-12-26): after everything the work wrote and read, for a processor that reorders them (a phone's)
+  std::atomic_thread_fence(std::memory_order_release);
   if (auto *word = GuestPtr<be_u32>(completion_va))
     *word = fence;
   ++g_fences_done;
@@ -536,20 +538,21 @@ constexpr uint64_t kLateInputMarginUs = 2000;
 constexpr uint64_t kLateInputCeilingUs = 60000;
 std::atomic<uint64_t> g_frame_interval_us{0};
 uint64_t g_last_queue_us = 0;
-uint64_t g_slack_us[kSlackFrames] = {};
+// (atomic: a game that draws from a thread of its own reads the controller in another)
+std::atomic<uint64_t> g_slack_us[kSlackFrames] = {};
 uint32_t g_slack_next = 0;
-uint32_t g_slack_count = 0;
+std::atomic<uint32_t> g_slack_count{0};
 std::atomic<uint32_t> g_applied_delay_us{0};
 std::atomic<uint64_t> g_delay_total_us{0}, g_delay_frames{0};
 
 uint32_t LateInputDelay() {
-  if (!banjo::renut_gpu::LateInputOn() || g_slack_count < kSlackFrames) {
+  if (!banjo::renut_gpu::LateInputOn() || g_slack_count.load(std::memory_order_relaxed) < kSlackFrames) {
     g_applied_delay_us.store(0, std::memory_order_relaxed);
     return 0;
   }
   uint64_t least = UINT64_MAX;
-  for (uint64_t s : g_slack_us)
-    least = std::min(least, s);
+  for (const std::atomic<uint64_t>& s : g_slack_us)
+    least = std::min(least, s.load(std::memory_order_relaxed));
   const uint64_t interval = g_frame_interval_us.load(std::memory_order_relaxed);
   const uint64_t ceiling = std::min(kLateInputCeilingUs, interval * 4 / 5);
   const uint64_t delay = least > kLateInputMarginUs ? std::min(least - kLateInputMarginUs, ceiling) : 0;
@@ -641,11 +644,12 @@ uint64_t QueueFrame(std::function<void()> work) {
     }
     g_last_queue_us = at;
   }
-  g_slack_us[g_slack_next] =
-      uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(waited).count()) +
-      g_applied_delay_us.exchange(0, std::memory_order_relaxed);
+  g_slack_us[g_slack_next].store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(waited).count()) +
+                                     g_applied_delay_us.exchange(0, std::memory_order_relaxed),
+                                 std::memory_order_relaxed);
   g_slack_next = (g_slack_next + 1) % kSlackFrames;
-  g_slack_count = std::min(g_slack_count + 1, kSlackFrames);
+  if (const uint32_t count = g_slack_count.load(std::memory_order_relaxed); count < kSlackFrames)
+    g_slack_count.store(count + 1, std::memory_order_relaxed);
   return done;
 }
 

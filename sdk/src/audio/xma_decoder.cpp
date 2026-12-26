@@ -452,13 +452,13 @@ uint32_t XmaDecoder::ReadRegister(uint32_t addr) {
       // context being processed.
       // If bit 200h is set, the locking code will possibly collide on hardware
       // IDs and error out, so we should never set it (I think?).
-      uint32_t& current_context_index = register_file_[XmaRegister::CurrentContextIndex];
-      uint32_t& next_context_index = register_file_[XmaRegister::NextContextIndex];
       // To prevent games from seeing a stuck XMA context, return a rotating
-      // number.
-      current_context_index = next_context_index;
-      next_context_index = (next_context_index + 1) % kContextCount;
-      break;
+      // number. (mk9-lauta, 2026-12-26: several of the game's threads ask at once: any number does, whole.)
+      std::atomic_ref<uint32_t> next(register_file_[XmaRegister::NextContextIndex]);
+      const uint32_t index = next.load(std::memory_order_relaxed);
+      next.store((index + 1) % kContextCount, std::memory_order_relaxed);
+      std::atomic_ref<uint32_t>(register_file_[r]).store(index, std::memory_order_relaxed);
+      return rex::byte_swap(index);
     }
     default:
       const auto register_info = register_file_.GetRegisterInfo(r);
@@ -470,7 +470,7 @@ uint32_t XmaDecoder::ReadRegister(uint32_t addr) {
       break;
   }
 
-  return rex::byte_swap(register_file_[r]);
+  return rex::byte_swap(std::atomic_ref<uint32_t>(register_file_[r]).load(std::memory_order_relaxed));
 }
 
 void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
@@ -480,7 +480,7 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
   value = rex::byte_swap(value);
 
   assert_true(r < XmaRegisterFile::kRegisterCount);
-  register_file_[r] = value;
+  std::atomic_ref<uint32_t>(register_file_[r]).store(value, std::memory_order_relaxed);
 
   if (r >= XmaRegister::Context0Kick && r <= XmaRegister::Context9Kick) {
     // Context kick command.

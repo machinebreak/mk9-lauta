@@ -697,13 +697,20 @@ void MnkInputDriver::QueueMouseCaptureUpdate(bool should_capture) {
   if (!mouse_capture_update_queued_.compare_exchange_strong(already_queued, true)) {
     return;
   }
-  std::lock_guard lock(state_mutex_);
-  if (!attached_window_) {
+  // mk9-lauta (2026-12-26): posted with state_mutex_ released. Posting takes SDL's lock of the event watchers, which the
+  // window's thread holds while it closes the window (SDL sends SDL_EVENT_QUIT through a watcher), and closing asks for
+  // state_mutex_ (OnLostFocus): each could wait for the other forever, and the window never closed.
+  rex::ui::WindowedAppContext* context = nullptr;
+  {
+    std::lock_guard lock(state_mutex_);
+    if (attached_window_) context = &attached_window_->app_context();
+  }
+  if (!context) {
     mouse_capture_update_queued_.store(false, std::memory_order_relaxed);
     return;
   }
-  // Deferred, not CallInUIThread: running inline would re-enter state_mutex_.
-  attached_window_->app_context().CallInUIThreadDeferred([this] {
+  // Deferred, not CallInUIThread: this is the game's thread, and the capture belongs to the window's.
+  context->CallInUIThreadDeferred([this] {
     mouse_capture_update_queued_.store(false, std::memory_order_relaxed);
     ApplyMouseCaptureFromUIThread();
   });

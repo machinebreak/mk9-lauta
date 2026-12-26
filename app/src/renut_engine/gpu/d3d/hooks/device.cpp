@@ -182,7 +182,9 @@ bool FencePending(const u8 *bytes, u32 fence) {
   const u32 tag = *reinterpret_cast<const be_u32 *>(bytes + d3d::kDeviceOffsetFenceTag);
   const u32 completion = *reinterpret_cast<const be_u32 *>(bytes + kDeviceOffsetFenceCompletion);
   const auto *word = GuestPtr<const be_u32>(completion);
-  return word && tag - fence < tag - u32(*word);
+  const bool pending = word && tag - fence < tag - u32(*word);
+  std::atomic_thread_fence(std::memory_order_acquire);  // what follows, after the word (render_thread's WriteFence)
+  return pending;
 }
 
 // ---------------------------------------------------------------------------

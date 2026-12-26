@@ -271,7 +271,7 @@ struct VideoState {
 
   std::mutex mutex;
   bool host_ready = false;   // device + swapchain + utility pipelines
-  bool guest_ready = false;  // guest D3D device created on top of it
+  std::atomic<bool> guest_ready{false};  // guest D3D device created on top of it (read without the mutex too)
   std::atomic<uint32_t> guest_device{0};
   // steady_clock milliseconds of the last guest Swap presentation.
   std::atomic<int64_t> last_guest_present_ms{0};

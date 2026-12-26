@@ -593,6 +593,9 @@ struct Session {
 };
 
 Session g;
+// mk9-lauta (2026-12-26): the machines' texts (their release, their lobby id): the session writes them while the menus,
+// on the window's thread, copy them (Info). Its numbers need no lock: each is read whole.
+std::mutex g_texts_mutex;
 
 // The players at a machine (0 the host's): 2 with mk9_net_local_players on that side.
 int PlayersOf(int machine) {
@@ -1599,6 +1602,7 @@ void ReceiveFrom(int machine, Peer& peer) {
         peer.version = buf[2];
         // 8 and up say their release after the 12 bytes of 0.2.0's HELLO
         if (buf[2] >= 8 && n >= 4 + 13 && n >= 4 + 13 + buf[4 + 12]) {
+          std::lock_guard lock(g_texts_mutex);
           peer.release.assign(reinterpret_cast<const char*>(buf + 4 + 13), buf[4 + 12]);
         }
         REXLOG_WARN("[net] player {}'s game speaks the session protocol {} (this one {}): another release of "
@@ -1625,7 +1629,10 @@ void ReceiveFrom(int machine, Peer& peer) {
         if (said++ < 4) REXLOG_ERROR("[net] the link to player {} carries player {}'s HELLO", machine + 1, p[0] + 1);
       }
       if (left >= 13 && left >= 13 + p[12] && peer.release.empty()) {
-        peer.release.assign(reinterpret_cast<const char*>(p + 13), p[12]);
+        {
+          std::lock_guard lock(g_texts_mutex);
+          peer.release.assign(reinterpret_cast<const char*>(p + 13), p[12]);
+        }
         REXLOG_INFO("[net] player {} has mk9-lauta {}", machine + 1, peer.release);
         if (left >= 14 + p[12]) {
           peer.players = ((p[13 + p[12]] >> 2) & 1) ? 2 : 1;
@@ -2076,8 +2083,11 @@ bool ConfigureRoom(const std::string& room, const std::string& role) {
         return false;
       }
       Peer& p = g.peers[m];
+      {
+        std::lock_guard lock(g_texts_mutex);
+        p.id = ids[size_t(m)];
+      }
       p.on = true;
-      p.id = ids[size_t(m)];
       p.link = net::WithTestConditions(std::move(pair));
     }
     g.room = room;
@@ -4027,9 +4037,11 @@ SessionInfo Info() {
     info.koth_match_seat[1] = g.koth_match_seat[1];
     info.koth_afk = g_koth_afk_now.load(std::memory_order_relaxed);
   }
+  std::unique_lock texts(g_texts_mutex);
   for (int m = 0; m < g.machines; ++m) {
     info.machine_ids.push_back(m == g.player ? std::string(g.host ? "" : REXCVAR_GET(mk9_net_id)) : g.peers[m].id);
   }
+  texts.unlock();
   info.rtt_ms = RoundTripAverage();
   info.delay = g.delay;
   info.rollback = g.rollback;
@@ -4040,11 +4052,13 @@ SessionInfo Info() {
   info.desynced = g.desync_at >= 0 && g.desync_frames >= 20;
   info.local_players = g.local_players;
   info.peer_players = 0;
+  texts.lock();
   ForPeers([&](int m, Peer& p) {
     info.peer_players += PlayersOf(m);
     // the release a machine of another one said, else the first one's
     if (info.peer_release.empty() || p.version >= 0) info.peer_release = p.release;
   });
+  texts.unlock();
   if (g.watching) info.peer_players = PlayersOf(1);
   if (info.peer_players == 0) info.peer_players = 1;
   // the connection's indicator: the farthest machine's
