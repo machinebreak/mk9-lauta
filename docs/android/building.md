@@ -162,6 +162,18 @@ On a PC: `mk9.exe --mk9_net_replay=<file> --user_data_root=<an empty folder>`. T
 starts from a saved game made anew, and so do the replays opened from the menu; with the folder's own (its unlocked
 characters and costumes) the character select is another, and the playback goes another way before the fight.
 
+That never goes back in time, and an online fight in the emulator does not either: it is always the late one, and the
+other machine does the rollbacks. For the phone's own, two lines in the app's `mk9.toml` (Android's `am` cannot pass an
+argument with commas) and a fight in Arcade:
+
+```
+mk9_synctest = "5600,12,6"
+mk9_timeline_foreign = false
+```
+
+From frame 5600 on, every 12 frames the last 6 run again and their memory is compared; the log's `[synctest]` line says
+`0 differed` (2026-12-26, the ARM build in the emulator: 100 rollbacks, 594 frames, 0 differed).
+
 ## Turnip (Adreno)
 
 The arm64 APK carries Mesa's Turnip (`app/android/prebuilt/arm64-v8a/libvulkan_freedreno.so`) and libadrenotools'
