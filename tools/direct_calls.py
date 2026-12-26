@@ -17,7 +17,8 @@
 #
 # Usage: python3 tools/direct_calls.py [--undo] [--dry-run] [--check] [--gen <generated folder>] [--hooked-list <file>]
 #   --dry-run: count only, write nothing. --check: exit 1 if unhooked sub_X calls are still not direct, or if the
-#   tree has no direct calls at all (a codegen that lost the step). Exit 1 also if no recomp files are found.
+#   tree has no direct calls at all (a codegen that lost the step), or if a hooked function is called directly (a hook
+#   written after the last codegen: nobody would reach it). Exit 1 also if no recomp files are found.
 #   --undo: turn every __imp__sub_X call back into sub_X.
 #   --redo: undo + convert in one pass, writing only files whose text really changes (post_codegen.py uses it).
 #   --hooked-list: a file with the sub_X names to treat as hooked, instead of scanning the sources.
@@ -91,13 +92,18 @@ def main():
     files = 0
     seen = 0
     already_direct = 0
+    passed_by = {}  # hooked, and called directly all the same
     for f in sorted(os.listdir(gen)):
         if not re.match(r'\w+_recomp\.\d+\.cpp$', f):  # sa2-nx: <project>_recomp.N.cpp
             continue
         path = os.path.join(gen, f)
         text = open(path, encoding='utf-8').read()
         seen += 1
-        already_direct += len(direct.findall(text))
+        straight = direct.findall(text)
+        already_direct += len(straight)
+        for address in straight:
+            if 'sub_' + address in with_hook:
+                passed_by['sub_' + address] = passed_by.get('sub_' + address, 0) + 1
         if undo:
             new_value, n = direct.subn(lambda m: 'sub_%s(ctx, base);' % m.group(1), text)
         else:
@@ -118,7 +124,10 @@ def main():
                  'calls in %s; the generated call shape changed' % gen)
     if check and not undo:
         print('direct_calls --check: %d direct calls present, %d still convertible' % (already_direct, changed))
-        if changed or already_direct == 0:
+        if passed_by:
+            print('called directly although they have a hook (run tools/direct_calls.py --redo): ' +
+                  ', '.join('%s (%d)' % item for item in sorted(passed_by.items())))
+        if changed or already_direct == 0 or passed_by:
             sys.exit(1)
         return
     print('%s: %d calls in %d files; %d hooked addresses respected' %

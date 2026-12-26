@@ -859,6 +859,39 @@ primera versión (la mitad de la fase por segundo, sin banda muerta) hizo que lo
 lado a otro (101 y 133 ms en 100 s). Con el ajuste apagado la medida corre igual (el log `[net]` dice "phase X ms ahead
 (here, there)"): en una cacería, el invitado iba ~10 ms adelante.
 
+### Quedar a la par (2026-12-26, `mk9_net_keep_in_step`: prendido en Android, apagado en la PC)
+
+Lo de arriba sólo hace esperar al lado adelantado. Un cuadro tarde por más de medio refresco corría la grilla de esa
+máquina todo lo que se había atrasado, para siempre, y el otro lado devolvía a lo sumo un cuadro por segundo: con una
+trabada de 10-120 ms cada pocos segundos (un celular armando un gráfico, una PC cargando) una máquina quedaba 100-170 ms
+atrás, y la otra adivinaba 7 cuadros de sus entradas en vez de 2, hacía todas las rollbacks y a veces se paraba a esperar
+en el límite. En los logs de jugadores, 31 de 40 peleas tuvieron un lado 33 ms o más adelante; en una sala PC-celular del
+emulador (85 ms por lado), la PC hizo 304 rollbacks y el celular ninguna.
+
+`KeepInStep` (`netplay.cpp`, en cada cuadro vivo) y `MakeUpLate` (`sa2_renut_pacing.cpp`):
+
+- Atrasado 8 ms o más: la grilla se adelanta un sexto de eso cada cuarto de segundo, 8 ms como mucho, repartido en sus
+  cuadros (un 3 % más rápido: no se ve). Por cada refresco ganado un cuadro queda sin dibujar: la pantalla no muestra más
+  de uno por refresco. Si a los cuadros no les sobra ni 1 ms, nada.
+- Una máquina a la que le sobran 7 ms o más por cuadro recupera en el momento lo que se atrasó un cuadro: los que le
+  siguen salen sin esperar (8 cuadros como mucho; de los que todavía irían tarde se dibuja uno de cada tres). No se
+  recupera lo que este lado iba adelantado, ni lo que esperó las entradas del otro. En una más lenta se notaba: el
+  emulador, con los dos lados peleando sin parar, mostró 54 cuadros por segundo contra 58 y el triple de cuadros tarde.
+- Adelantado 30 ms o más: la grilla vuelve un octavo de eso cada cuarto de segundo, repartido en sus cuadros, en vez de
+  dormir un cuadro entero. Con 2 ms o más, como antes, 2 ms por segundo.
+- El lado de atrás ahora también mide: con más atraso que lo que tarda un paquete, ningún cuadro del otro había empezado
+  acá cuando llegaba y no tenía ninguna muestra. Se guarda hasta que ese cuadro empieza (`Peer::early`).
+- Una máquina cuyas rollbacks no entran en lo que un cuadro deja libre (un celular flojo: cada una se vería) se queda
+  28 ms atrás a propósito: las entradas le llegan a tiempo y los cuadros los repite la más rápida. 28, porque las
+  versiones de antes duermen un cuadro por segundo desde 33. Para quedarse atrás espera a lo sumo 2,5 ms por segundo
+  (después de los primeros 40): dos celulares así se esperarían uno al otro sin fin. `mk9_net_rest_ms` lo fija a mano.
+
+Todo es el tiempo propio de cada máquina: no cambia el protocolo ni nada que las dos tengan que acordar, y sirve contra
+una versión de antes. Simulado contra la regla de antes con lo que cuesta una rollback en cada máquina (una trabada cada
+2-5 s, 5-85 ms por lado, PC y celulares): el atraso baja de 100-170 ms a 4-70, las rollbacks del otro lado de 7 cuadros
+a 2-5, las paradas en el límite bajan entre un 60 y un 99 %, y el celular no muestra más trabadas que antes. El log
+`[net]` lo cuenta al final de la línea ("kept in step").
+
 ### Replays (tarea F5, 2026-11-11)
 
 Un replay es un espectador cuya partida es un archivo (`mk9_net_replay=<logs\session_*.mk9net>`): `feed::LoadFile` lo

@@ -41,6 +41,9 @@ Or by hand: `tools\android\run.ps1 out\android_build.log "cmake --preset android
 
 The Android build never runs the code generator: it does not touch `app/mk9_manifest.toml` nor `app/generated`.
 
+The app's two icons (the game's and "MK9 logs") are drawn from the project's logo by `tools/android/make_icons.py`, whose
+output is in the repository.
+
 ## Where the app keeps its files
 
 `Android/data/<package>/files` on the phone's shared storage (reachable over USB): `mk9.toml`, `logs`, `cache`,
@@ -54,20 +57,118 @@ trip out of the virtual machine, 7 to 20 us: under Windows' hypervisor platform 
 counters seconds apart, so its Linux drops them and reads the emulated HPET. The game reads the clock with every render
 command: 13 frames a second in the character select, where the same APK now runs at 60.
 
+The fast clock turns Android's security off (`setenforce 0`: SELinux, and with it the filter of system calls every app
+gets from Android). A phone has both, and a call the filter does not know ends the app on the spot. Each version has to
+be played with `-SlowClock` too, slow as it is, and the log looked at for what was denied:
+
+```
+adb shell getenforce                                        # Enforcing
+adb logcat -d | grep -i "avc: *denied.*untrusted_app\|SIGSYS\|FATAL"      # nothing
+```
+
+It lists its own keyboard as a controller, which almost no phone has: until 2026-12-26 a phone was shown a keyboard's keys
+in the game's menus ("J Select"), and the emulator an Xbox's. `--mk9_test_no_controllers=true` leaves it out: the menus,
+the options and a room have to be gone through like that, with taps (`adb shell input tap`, `swipe`).
+
+`-Pages16K` boots an Android whose memory comes in pages of 16 KB, as the newest phones can (a device of its own,
+`mk9_test_37.2_16k` with `-Api 37.2`: Android 17's image comes with both). Nothing can be mapped 4 KB further on there, which is what the console's view of the physical memory
+at 0xE0000000 needs: on those phones no memory is given out at that view (`rex::memory::detail::PhysicalFourKilobyteView`).
+Before 2026-12-26 the game started there, its music played and its picture stayed black.
+
+`-Api N` boots another Android (29 to 37.2). Android 10's cannot run the game's renderer (the emulator's graphics driver
+of 2019): the app, the installer, the picker and "MK9 logs" can be checked there.
+
+Android 17 ends an app that takes more memory than its share of the phone's (every app, whatever it was built for): with
+4 GB, 3 GB of its own memory in front and 2 GB behind another app. The game takes well under 1 GB there. A smaller share can
+be given to it while it runs, to see that its next start says that the memory ran out, and saves it from then on
+(`LastExit.java`, `StartGuard.java`); the end comes half a minute after:
+
+```
+adb shell am memory-limiter status
+adb shell am memory-limiter manual $(adb shell pidof site.lauta.mk9) 260MB     # (without the unit, bytes)
+```
+
+`-Wipe` starts it over (its disk only grows: 7 GB of the game and what each run leaves). The app and the game have to be
+put there again, and the game's folder given to the app, whose user `ls -la` tells (`u0_a209` here):
+
+```
+adb install -r app/android/app/build/outputs/apk/release/app-release.apk      # and open it once: it makes its folder
+adb push assets/game_root /sdcard/Android/data/site.lauta.mk9/files/
+adb shell chown -R u0_a209:ext_data_rw /data/media/0/Android/data/site.lauta.mk9/files/game_root
+```
+
 The arm64 APK, the one the players get, runs there too through the emulator's ARM translator: 60 frames a second in the
 menus, some 35 in a fight, and minutes of loading. It is the way to check the ARM code against the PC without a phone: a
 room between both with `--mk9_net_timeout_s=240` on each side (the session's greeting waits that long for the one that
 loads) and scripts by frames (`--mk9_input_script_frames=true`); the PC's log counts the frames whose state was equal
 (`frames' sync checked`) and says `DESYNC` at the first that was not.
 
+## Old processors
+
+The APK is built for ARMv8.0, what a Cortex-A53 or an A73 understands. One instruction of a later version, in any
+library, ends the game as it opens on those phones alone, and neither the emulator nor a new phone tells. The check, on
+the build's own library (with the functions' names) and on whatever else the APK carries:
+
+```
+python -X utf8 tools/android/isa_check.py out/android-arm64/libmain.so app/android/prebuilt/arm64-v8a/libvulkan_freedreno.so
+```
+
+What it lists may only be in functions that ask the kernel first what the processor has: the compiler's `__aarch64_*`
+(atomics) and mbedTLS' `mbedtls_aesce_*`.
+
+## The profile
+
+A phone's slow cores spend much of the game's thread waiting for code to come from memory: 55 MB of it, of which a fight
+runs a small part, spread all over. A build made with a profile (what the game really runs, and how often) puts the busy
+code together and the rest aside, and lays out each function for the way it usually goes. The numbers do not change: the
+translated code keeps `-ffp-model=strict`.
+
+```powershell
+# 1. the build that counts, in a folder of its own (out\android-x86_64-pgo), for the emulator
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1 -Abi x86_64 -Release -Pgo make
+# 2. play in the emulator: Arcade, a tag ladder, Story, two players, an online fight, and each way of drawing
+#    (--mk9_graphics_config=1, 2 and 3); it writes its counts every minute ("[pgo]" in the log), a file for each start
+# 3. the counts, merged into out\pgo\mk9.profdata
+python -X utf8 tools\android\pgo.py
+# 4. the real build, with it
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1 -Release -Pgo use
+```
+
+What was never run is taken for code nobody uses and goes to the far end: a way of drawing left out of the counts would
+be the slow one on the phones that need it. (The emulator closes by itself after some 45 minutes of playing: it has to
+be started again before that.)
+
+One profile serves both ABIs: the counts are taken on the compiler's own representation of the code, before anything of
+the processor's (`-mllvm -disable-preinline` on both sides). A function that changed after the profile was made is
+compiled as without one. The profile comes from the translated game: it is not in the repository, like `app/generated`.
+
+In the emulator the profiled build takes 8 % less of the game's thread and 6 % less of the one that prepares the draws; the
+thread that speaks to the driver, the same. What a phone gains more of, the code it no longer waits for (what runs often is
+in 2 MB of the 56), no PC can tell.
+
+## The same fight, frame by frame
+
+`tools/android/replay_test/replay_test.py` plays an online session recorded on a PC (`--mk9_net_record=true`) back on a
+phone or in the emulator, and compares the game's state in every frame with the recording's: what a change of the
+compiler, of its options or of the translated code has to pass before that build plays against PCs. As the fight is
+always the same, it also tells what each thread takes, to compare two builds.
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\online\pair_test.ps1 -Seconds 150 -Extra "--mk9_net_record=true --mk9_test_chaos=31"
+python -X utf8 tools/android/replay_test/replay_test.py out/pc/logs/session_<date>_p1.mk9net
+```
+
+On a PC: `mk9.exe --mk9_net_replay=<file> --user_data_root=<an empty folder>`. The empty folder is a must: a session
+starts from a saved game made anew, and so do the replays opened from the menu; with the folder's own (its unlocked
+characters and costumes) the character select is another, and the playback goes another way before the fight.
+
 ## Turnip (Adreno)
 
 The arm64 APK carries Mesa's Turnip (`app/android/prebuilt/arm64-v8a/libvulkan_freedreno.so`) and libadrenotools'
 hooks (built from `app/thirdparty/libadrenotools` with the app). On an Adreno whose own driver cannot draw the game, or
-is one of 2019-2021 without 64-bit integers in shaders (most of the 6xx: `gpus.md`), the renderer loads Turnip instead
-(`src/mk9_gpu_driver_android.cpp`; `mk9_gpu_driver = auto|system|turnip`, Opciones > Gráficos on an Adreno). When Turnip
-makes no device, and after two starts with it in a row that do not reach the game's frames (`turnip_start.txt` in the
-app's folder), the game keeps to the system's driver.
+closed it, the renderer loads Turnip instead (`src/mk9_gpu_driver_android.cpp`); the Adreno 710, 720, 722 and 725 start
+with it. Which one is in use is one of the ways to draw that the watched start goes through (`gpus.md`, "The start,
+watched"; F2 > Gráficos > "Forma de dibujar"); `mk9_gpu_driver = system|turnip` ties the game to one.
 
 ## The phones' GPUs
 

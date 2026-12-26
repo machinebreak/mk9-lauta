@@ -15,7 +15,8 @@ for ($i = 1; $i -le $Runs; $i++) {
         -Script '32 START;38 A;44 A;52 A;58 A;64 A;70 A;76 A' -Set "mk9_synctest=$Spec;$Set" -Tail 1 | Out-Null
     $log = (Get-ChildItem (Join-Path $logs 'mk9_*.log') | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
     $last = (Select-String -Path $log -Pattern '\[synctest\] \d+ rollbacks' | Select-Object -Last 1)
-    $bad = (Select-String -Path $log -Pattern 'access violation|FATAL|DIFFERS' | Select-Object -First 1)
+    # (case-sensitive: the log lists the DLC's files, Kratos_Fatality1.xxx among them)
+    $bad = (Select-String -Path $log -Pattern '[Aa]ccess violation|FATAL|DIFFERS' -CaseSensitive | Select-Object -First 1)
     $fps = (Select-String -Path $log -Pattern '\[fps\]' | Select-Object -Last 1)
     $text = if ($last) { $last.Line.Substring($last.Line.IndexOf('[synctest]')) } else { 'no synctest line' }
     if ($bad) { $text += ' | ' + $bad.Line.Substring([Math]::Min(60, $bad.Line.Length)) }

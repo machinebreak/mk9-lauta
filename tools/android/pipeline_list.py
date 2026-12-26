@@ -13,9 +13,12 @@ loaded. So for every pipeline: in how many runs it could have been made, and in 
   - then the ones no run asked for that few runs could have made (another stage's or fighter's): --keep-below, 3;
   - never a generic one whose specialised ones are listed: a draw takes it only until those are made.
 
---also: a list whose pipelines count as asked for once (a phone's own pipeline_list.bin).
+--also: a list whose pipelines count as asked for once (a phone's own pipeline_list_2.bin).
 
 It says what the cut leaves out: each run's draws against the list made without that run.
+
+Every pipeline of the list has its draws' alpha test off (PipelineKey::alpha_func 8): so the renderer builds the ones that
+do not blend with a pixel shader without the test (render/pipeline.h, OpaqueAlphaFunc), and any other with the whole one.
 """
 
 import argparse
@@ -48,8 +51,16 @@ def read_list(path):
         sys.exit(f'{path}: not a list of version 5 with keys of {KEY} bytes: look at this script again')
     found = {}
     for record in records(data, HEADER.size):
+        record = with_test(record, 0)
         found.setdefault(record[:KEY], record)
     return data[:HEADER.size], found
+
+
+def with_test(record, function):
+    """The record with another alpha_func: 0 read by the shader (as the runs and the PC's list have it), 8 no test."""
+    if function and not shaders(record)[1]:
+        function = 0  # (no pixel shader)
+    return record[:ALPHA] + struct.pack('<I', function) + record[ALPHA + 4:]
 
 
 def shaders(key):
@@ -67,7 +78,7 @@ def generic(key):
 class Run:
     def __init__(self, path):
         self.name = os.path.basename(path)
-        self.asked = {r[:KEY]: r for r in records(open(path, 'rb').read(), 0)}
+        self.asked = {r[:KEY]: r for r in (with_test(r, 0) for r in records(open(path, 'rb').read(), 0))}
         raw = open(path + '.shaders', 'rb').read()
         self.shaders = set(struct.unpack(f'<{len(raw) // 8}Q', raw[:len(raw) // 8 * 8]))
 
@@ -137,7 +148,7 @@ def main():
     with open(tmp, 'wb') as f:
         f.write(header)
         for key in first + unknown:
-            f.write(struct.pack('<I', len(every[key])) + every[key])
+            f.write(struct.pack('<I', len(every[key])) + with_test(every[key], 8))
     os.replace(tmp, a.out)
     print(f'{a.out}: {len(first)} asked for and {len(unknown)} of stages or fighters no run saw enough of '
           f'({os.path.getsize(a.out) / 1048576:.1f} MB)')

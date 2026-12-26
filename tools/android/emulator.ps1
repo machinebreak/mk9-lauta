@@ -11,14 +11,24 @@
 # mk9-lauta (2026-12-22): -Start gives the game a fast clock (fastclock/fastclock.cpp, for the emulator only): this one's
 # Linux reads the emulated HPET, some 20 us a read, and the game reads the clock with every render command: 13 frames a
 # second in the character select where a phone runs 60. -SlowClock leaves it out.
+#
+# (The fast clock turns off SELinux and the filter of system calls, as setenforce 0 does: what a real phone forbids an app
+# goes unseen with it. With -SlowClock they are on: a version is tried that way too, in the oldest Android and the newest.)
+#
+# mk9-lauta (2026-12-26): -Api 29 (or 31, 37.2...): another Android, for what of the app's depends on it: its own device
+# (mk9_test_29), smaller (-DataGB 6 is enough without the game). Needs its image, as the other's. -Pages16K: an Android
+# whose memory pages are of 16 KB, as the newest phones' (the image google_apis_ps16k).
 param(
     [switch]$Create,
     [switch]$Start,
-    [string]$Name = 'mk9_test',
+    [string]$Api = '35',
+    [switch]$Pages16K,
+    [string]$Name = $(if ($Pages16K) { "mk9_test_${Api}_16k" } elseif ($Api -eq '35') { 'mk9_test' } else { "mk9_test_$Api" }),
     [int]$DataGB = 16,
     [int]$RamMB = 4096,
     [int]$Cores = 6,
     [switch]$Wipe,
+    [string]$Gpu = 'host',
     [switch]$SlowClock
 )
 $ErrorActionPreference = 'Stop'
@@ -26,7 +36,8 @@ $ErrorActionPreference = 'Stop'
 $ErrorActionPreference = 'Stop'
 $avdHome = Join-Path $env:USERPROFILE '.android\avd'
 $avdDir = Join-Path $avdHome "$Name.avd"
-$image = 'system-images\android-35\google_apis\x86_64\'
+$kind = if ($Pages16K) { 'google_apis_ps16k' } else { 'google_apis' }
+$image = "system-images\android-$Api\$kind\x86_64\"
 if (-not (Test-Path (Join-Path $env:ANDROID_HOME $image))) { throw "no system image: $(Join-Path $env:ANDROID_HOME $image)" }
 
 if ($Create) {
@@ -35,7 +46,7 @@ if ($Create) {
 avd.ini.encoding=UTF-8
 path=$avdDir
 path.rel=avd\$Name.avd
-target=android-35
+target=android-$Api
 "@
     [IO.File]::WriteAllText((Join-Path $avdHome "$Name.ini"), $ini.Replace("`r`n", "`n"))
     # A phone-like screen in landscape (2400x1080), the host GPU, a data partition the game's 7 GB fit in.
@@ -49,7 +60,7 @@ hw.ramSize=$RamMB
 vm.heapSize=512
 disk.dataPartition.size=${DataGB}G
 image.sysdir.1=$image
-tag.id=google_apis
+tag.id=$kind
 tag.display=Google APIs
 PlayStore.enabled=false
 hw.gpu.enabled=yes
@@ -75,7 +86,8 @@ if ($Start) {
     $logFile = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'out\emulator.log'
     # -no-snapshot: no quick-boot image saved at the end (4 GB each); -Wipe: its data back to a fresh one (the disk
     # image shrinks: what the tests left goes)
-    $emuArgs = @('-avd', $Name, '-gpu', 'host', '-no-snapshot', '-no-snapstorage', '-no-boot-anim', '-feature', 'Vulkan')
+    # -crash-report-mode never: after a crash of its own it asks in a window whether to send a report, and waits
+    $emuArgs = @('-avd', $Name, '-gpu', $Gpu, '-crash-report-mode', 'never', '-no-snapshot', '-no-snapstorage', '-no-boot-anim', '-feature', 'Vulkan,-QuickbootFileBacked')  # (-Quickboot...: its memory would be a 4 GB file)
     if ($Wipe) { $emuArgs += '-wipe-data' }
     Start-Process -FilePath $emulator -ArgumentList $emuArgs -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" -WindowStyle Minimized
     & adb wait-for-device

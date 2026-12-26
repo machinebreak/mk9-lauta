@@ -11,6 +11,9 @@ how many of them nothing needed:
   a read of an image that is cleared whole before the first draw of the pass, by a clear inside it;
   a write of an image whose next use is to be cleared whole.
 
+And how many barriers have the vertices of what comes next wait for the pixels of what came before, which keeps such a GPU
+from working on both at once (renut_vulkan_exact_stages).
+
 --list prints the passes in order.
 """
 import argparse
@@ -53,6 +56,9 @@ def main():
     lists = [text for _, text in lists if "pass " in text]
     window = "".join(lists)
     frames = max(1, len(lists))
+    waits = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"stages \S+ ([0-9A-F]+) to ([0-9A-F]+)", window)]
+    pixels, vertices = 0x80 | 0x100 | 0x200 | 0x400 | 0x1000, 0x2 | 0x4 | 0x8  # VkPipelineStageFlagBits; copies too
+    held = sum(1 for a, b in waits if a & pixels and b & vertices)
     events = []  # (kind, ...) in order
     current = {}
     images = {}  # handle -> (name, format, w, h)
@@ -162,6 +168,7 @@ def main():
                                                 loads / frames, wasted_loads / frames, stores / frames, wasted_stores / frames))
     why = collections.Counter(p["why"] for p in passes)
     print("passes end by: " + ", ".join("%s %d" % (k, v) for k, v in why.most_common()))
+    print("barriers: %.1f a frame, %.1f of them with vertices that wait for pixels" % (len(waits) / frames, held / frames))
 
 
 if __name__ == "__main__":

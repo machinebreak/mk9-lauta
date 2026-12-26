@@ -4,6 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1                 # arm64, debug APK
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1 -Abi x86_64     # the emulator
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\android\build_apk.ps1 -NoNative       # repackage only
+#   ... -Pgo make|use|off        # profile-guided (docs/android/building.md, "The profile"); it stays for the next builds
 #
 # The APK: app\android\app\build\outputs\apk\<debug|release>\. Debug builds are signed with the SDK's debug key; the
 # release key is kept outside the repository (never committed).
@@ -11,6 +12,7 @@ param(
     [ValidateSet('arm64-v8a', 'x86_64')][string[]]$Abi = @('arm64-v8a'),
     [switch]$Release,
     [switch]$NoNative,
+    [ValidateSet('', 'make', 'use', 'off')][string]$Pgo = '',
     [int]$Jobs = 8
 )
 $ErrorActionPreference = 'Stop'
@@ -23,13 +25,21 @@ $targets = @{
     'arm64-v8a' = @{ Preset = 'android-arm64'; Triple = 'aarch64-linux-android'; Sdk = 'android-arm64' }
     'x86_64'    = @{ Preset = 'android-x86_64'; Triple = 'x86_64-linux-android'; Sdk = 'android-x86_64' }
 }
+if (-not $NoNative) {
+    # mk9-lauta (2026-12-26): this build never runs the code generator: a hook written since it last ran is reached only
+    # if its callers' code already calls it by the name a hook takes
+    & python -X utf8 (Join-Path $root 'tools\direct_calls.py') --check
+    if ($LASTEXITCODE -ne 0) { throw 'a hook nobody would reach, or calls that are not direct: tools/direct_calls.py --redo' }
+}
 $jni = Join-Path $root 'app\android\app\build\jniLibs'
 foreach ($a in $Abi) {
     $t = $targets[$a]
     $out = Join-Path $root "out\$($t.Preset)"
+    if ($Pgo -eq 'make') { $out += '-pgo' }  # the build that counts has a folder of its own
     if (-not $NoNative) {
-        if (-not (Test-Path (Join-Path $out 'build.ninja'))) {
-            & cmake --preset $t.Preset -S app -Wno-dev
+        if ($Pgo -or -not (Test-Path (Join-Path $out 'build.ninja'))) {
+            $more = @(if ($Pgo) { "-DMK9_PGO=$Pgo" })
+            & cmake --preset $t.Preset -S app -B $out -Wno-dev @more
             if ($LASTEXITCODE -ne 0) { throw "cmake configure ($($t.Preset)) failed" }
         }
         & cmake --build $out -j $Jobs
@@ -76,6 +86,11 @@ if (Test-Path $cut) { Copy-Item $cut (Join-Path $assets 'pipeline_list.bin') } e
 } elseif (-not (Test-Path (Join-Path $assets 'pipeline_list.bin'))) {
     Write-Warning 'no pipeline_list.bin in out\pc: on a phone the first fights will build their pipelines as they go (stutter)'
 }
+
+# mk9-lauta (2026-12-25): what a PC's GPU draws in the GPU's test (render/gpu_self_test.h), made by
+# tools/android/gpu_test/reference.py: without it the test only says what the driver cannot make
+$reference = Join-Path $root 'out\pc\gpu_test_reference.bin'
+if (Test-Path $reference) { Copy-Item $reference $assets } else { Write-Warning 'no gpu_test_reference.bin in out\pc' }
 
 Set-Location (Join-Path $root 'app\android')
 $task = if ($Release) { 'assembleRelease' } else { 'assembleDebug' }

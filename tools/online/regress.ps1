@@ -27,7 +27,7 @@ Step 'SyncTest'
 $synctest = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'synctest_runs.ps1') -Runs 1 `
     -Seconds $(if ($Quick) { 125 } else { 180 })
 $synctest
-if (-not ($synctest -match '\[synctest\] \d+ rollbacks') -or ($synctest -match 'DIFFERS|access violation|FATAL')) {
+if (-not ($synctest -match '\[synctest\] \d+ rollbacks') -or ($synctest -cmatch 'DIFFERS|[Aa]ccess violation|FATAL')) {
     $fails.Add("SyncTest: $synctest")
 }
 

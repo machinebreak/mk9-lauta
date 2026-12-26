@@ -120,8 +120,8 @@ solos al primer arranque (por GPU, RAM y una prueba corta), cambiables en F2.
   falten (hasta 15 s; en línea, 8), con un cartel. Las más pedidas van primero. Lo que el celular dibuja y la lista no
   tiene se agrega a su propio archivo.
 - La lista es la de la versión de PC sin lo que ninguna de 14 corridas de Arcade (tres peleas al azar cada una) pidió:
-  2.661 de 5.380 (`tools/android/pipeline_list.py`). Al arrancar se arman 453 en vez de 1.074, y unas 82 por pelea en vez
-  de 160; una corrida usa unas 230 y le faltan 3.
+  2.661 de 5.380 (`tools/android/pipeline_list.py`), más 55 que el emulador pidió en Historia, Kripta, torre y salas. Al
+  arrancar se arman 453 en vez de 1.074, y unas 82 por pelea en vez de 160; una corrida usa unas 230 y le faltan 3.
 - De a una en todos los celulares (`mk9_pipeline_workers`), detrás de los hilos del juego: hay drivers de Mali, PowerVR y
   Adreno que se cierran armando varias a la vez (`gpus.md`).
 - En un celular de 4 GB no quedan vivas: se sueltan apenas compiladas y el caché del driver las devuelve cuando un dibujo

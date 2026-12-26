@@ -306,6 +306,8 @@ bool FrameHidden() { return false; }
 namespace renut::gpu {
 std::vector<std::string> AdapterNames() { return {}; }
 namespace overlay {
+float FingerSlop() { return 20.0f; }
+void KeepDrag() {}
 ImFont* TitleFont() { return preview::g_title_font; }
 ImFont* StrongFont() { return preview::g_strong_font; }
 float DpiScale() { return g_options.scale; }

@@ -2,12 +2,13 @@
 with the validation layer in between (docs/android/gpus.md).
 
     python tools/android/phone_gpu/phone_gpu.py <profile> [--seconds 120] [--script input.txt] [--snaps 60,90]
-                                                [--game "--a=1 --b=2"] [--exe out/pc] [--sdk C:/VulkanSDK/1.4.x]
+                                                [--game "--a=1 --b=2"] [--exe out/pc] [--sdk C:/VulkanSDK/1.4.x] [--sync]
 
 <profile> is a report's number at vulkan.gpuinfo.org (its JSON profile is downloaded once into out/phone_gpu) or a
 profile's file. What this PC's GPU cannot do is left out of it: a feature both lack is not simulated, it is just
 missing. The game's window stays minimized and muted; its log is <exe>/logs/phone_gpu.log, and what the validator said
-goes to out/phone_gpu/<name>/validation.txt and to the console, by kind.
+goes to out/phone_gpu/<name>/validation.txt and to the console, by kind. --sync has it look for missing barriers too:
+what one pass writes and another reads, or writes again, with nothing between them that makes it wait.
 
 It needs the Vulkan SDK (or its folder of layers: VkLayer_khronos_profiles and VkLayer_khronos_validation), found by
 VULKAN_SDK, --sdk or ../_tools/vulkan-sdk.
@@ -49,7 +50,7 @@ def load(profile):
     return json.load(open(path, encoding="utf-8")), "report_" + profile
 
 
-def settings(folder, name, validation):
+def settings(folder, name, validation, sync=False):
     lines = [
         "khronos_profiles.profile_emulation = true",
         "khronos_profiles.profile_dirs = " + slashes(folder),
@@ -69,6 +70,10 @@ def settings(folder, name, validation):
             "khronos_validation.enable_message_limit = true",
             "khronos_validation.duplicate_message_limit = 4",
         ]
+        if sync:  # the last two are off by themselves: what the shaders read, and a pass on what the one before wrote
+            lines += ["khronos_validation.validate_sync = true",
+                      "khronos_validation.syncval_shader_accesses_heuristic = true",
+                      "khronos_validation.syncval_load_op_after_store_op_validation = true"]
     path = os.path.join(folder, "vk_layer_settings.txt")
     open(path, "w").write("\n".join(lines) + "\n")
     return path
@@ -92,6 +97,12 @@ def prepare(profile, name, layers):
     here = set(re.findall(r"^\s*(VK_\w+)\s*: extension revision", text, re.M))
     for extension in [e for e in device.get("extensions", {}) if e not in here]:
         del device["extensions"][extension]
+    # The depth of 24 bits a phone has and this PC's GPU does not: taken as there, the driver dies.
+    # (vulkaninfo names the formats its images can have.) The one of 32 in its place.
+    formats = device.get("formats", {})
+    if "VK_FORMAT_D24_UNORM_S8_UINT" in formats and "FORMAT_D24_UNORM_S8_UINT" not in text:
+        formats.setdefault("VK_FORMAT_D32_SFLOAT_S8_UINT", formats["VK_FORMAT_D24_UNORM_S8_UINT"])
+        del formats["VK_FORMAT_D24_UNORM_S8_UINT"]
     path = settings(folder, inside, None)
     for turn in range(4):
         json.dump(profile, open(os.path.join(folder, name + ".json"), "w", encoding="utf-8"))
@@ -124,6 +135,7 @@ def main():
     parser.add_argument("--script", default="", help="mk9_input_script_file")
     parser.add_argument("--snaps", default="", help="seconds at which to save the picture (<exe>/captures)")
     parser.add_argument("--game", default="", help="more arguments for the game")
+    parser.add_argument("--sync", action="store_true", help="synchronization too")
     parser.add_argument("--exe", default=os.path.join(ROOT, "out", "pc"))
     parser.add_argument("--sdk", default=os.environ.get("VULKAN_SDK") or os.path.join(ROOT, "..", "_tools", "vulkan-sdk"))
     options = parser.parse_args()
@@ -136,7 +148,7 @@ def main():
     validation = os.path.join(folder, "validation.txt")
     if os.path.exists(validation):
         os.remove(validation)
-    env = environment(os.path.normpath(layers), [VALIDATION_LAYER, PROFILE_LAYER], settings(folder, inside, validation))
+    env = environment(os.path.normpath(layers), [VALIDATION_LAYER, PROFILE_LAYER], settings(folder, inside, validation, options.sync))
     env["REX_MK9_SNAPSHOT_S"] = options.snaps
 
     exe = os.path.abspath(options.exe)
