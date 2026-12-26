@@ -14,7 +14,9 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -44,6 +46,10 @@ REXCVAR_DEFINE_INT32(mk9_textures_cap_mb, 512, "MK9",
                      "longest idle first (made again from guest memory if bound later). An integrated GPU's textures "
                      "are the PC's RAM, and nothing else limited them (PLAN-0.4 E4). 0: no cap")
     .range(0, 16384);
+REXCVAR_DEFINE_INT32(mk9_textures_half, 0, "MK9",
+                     "The 2D textures at least this many texels wide or high go without their largest level, where they "
+                     "have others: a quarter of their memory. 0: none. A phone short of memory sets it by itself")
+    .range(0, 8192);
 REXCVAR_DEFINE_STRING(mk9_dump_textures_dir, "", "MK9",
                       "Diagnostic: each 2D texture's first level as uploaded (host format, untiled), once per content, "
                       "into this folder: <hash>_<w>x<h>_f<guest format>_h<host format>_b<host block bytes>_p<row pitch>"
@@ -536,14 +542,15 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
   const uint32_t slices = is_3d_data ? 1 : t.stacked ? StackedLayers(t) : t.depth;
   const uint32_t bs = t.info.block_size;
   for (uint32_t level = 0; level < t.mip_levels; ++level) {
-    const uint32_t w = std::max(1u, t.width >> level);
-    const uint32_t h = std::max(1u, t.height >> level);
-    const uint32_t d = is_3d_data ? std::max(1u, t.depth >> level) : 1;
+    const uint32_t guest_level = level + t.skip_levels;  // mk9-lauta (2026-12-25, mk9_textures_half)
+    const uint32_t w = std::max(1u, t.width >> guest_level);
+    const uint32_t h = std::max(1u, t.height >> guest_level);
+    const uint32_t d = is_3d_data ? std::max(1u, t.depth >> guest_level) : 1;
     const uint32_t blocks_w = (w + bs - 1) / bs;
     const uint32_t blocks_h = (h + bs - 1) / bs;
 
     // Where the level lives: base or mip memory, possibly inside the packed tail.
-    const TextureLevelLayout layout = GetTextureLevelLayout(fetch, level);
+    const TextureLevelLayout layout = GetTextureLevelLayout(fetch, guest_level);
     const uint32_t page = layout.page;
     if (!page)
       continue;
@@ -705,6 +712,15 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   const u32 largest = std::max({width, height, fetch.Dimension() == TextureDimension::Tex3D ? depth : 1u});
   const u32 size_levels = 32 - u32(std::countl_zero(largest));
   t.mip_levels = render_target ? 1 : std::min(fetch.MaxMipLevel() + 1, size_levels);
+  // mk9-lauta (2026-12-25, mk9_textures_half): the largest level left out (the interface's have no others; the button
+  // atlases are painted on it)
+  const uint32_t half = uint32_t(std::max(0, REXCVAR_GET(mk9_textures_half)));
+  t.skip_levels = half && !render_target && t.mip_levels > 1 && std::max(width, height) >= half &&
+                          fetch.Dimension() == TextureDimension::Tex2D && !fetch.Stacked() &&
+                          !mk9::button_icons::Candidate(width, height) && GetTextureLevelLayout(fetch, 1).page
+                      ? 1
+                      : 0;
+  t.mip_levels -= t.skip_levels;
   t.render_target = render_target;
   plume::RenderFormat format = render_target ? rt_format : t.info.host;
   if (format == plume::RenderFormat::UNKNOWN)
@@ -714,8 +730,8 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   plume::RenderTextureDesc desc;
   plume::RenderTextureViewDesc view_desc;
   const uint32_t bs = render_target ? 1 : t.info.block_size;
-  const uint32_t w = scale.Size((t.width + bs - 1) / bs * bs);
-  const uint32_t h = scale.Size((t.height + bs - 1) / bs * bs);
+  const uint32_t w = scale.Size((std::max(1u, t.width >> t.skip_levels) + bs - 1) / bs * bs);
+  const uint32_t h = scale.Size((std::max(1u, t.height >> t.skip_levels) + bs - 1) / bs * bs);
   t.extra_levels = 0;
   if (render_target && host_levels && t.dimension == TextureDimension::Tex2D &&
       State().texture_mip_ps) {
@@ -1233,7 +1249,6 @@ uint64_t g_texture_epoch = 1;  // banjo-nx (2026-10-19, CPU proposal 2)
 uint64_t g_depth_epoch = 1;    // banjo-nx (2026-10-19, render-thread proposal 3)
 
 void AdvanceTextureFrameLocked() {
-  draw_sets::AdvanceFrame();  // mk9-lauta (2026-12-22)
   ++g_frame;
   g_texture_frame = g_frame;
   ApplyUnlocksLocked();
@@ -1603,6 +1618,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   binding.stacked = t.stacked;
   binding.scale = t.scale;
   binding.lod_scale = t.extra_levels ? t.scale : RenderScale{};
+  binding.skip_levels = t.skip_levels;
   return binding;
 }
 
@@ -1937,11 +1953,35 @@ TextureMemory TextureMemoryLocked() {
   return usage;
 }
 
+std::string TextureGroupsLocked() {
+  struct Group {
+    size_t count = 0;
+    uint64_t bytes = 0;
+  };
+  std::map<std::pair<std::string, uint32_t>, Group> groups;
+  for (const auto &[va, t] : g_textures) {
+    if (!t || !t->texture)
+      continue;
+    const std::string kind = t->render_target ? "resolves" : fmt::format("{}", u32(t->guest_format));
+    Group &g = groups[{kind, std::bit_ceil(std::max(t->alloc_width, t->alloc_height))}];
+    ++g.count;
+    g.bytes += HostTextureBytes(*t);
+  }
+  std::vector<std::pair<std::pair<std::string, uint32_t>, Group>> sorted(groups.begin(), groups.end());
+  std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.second.bytes > b.second.bytes; });
+  std::string text;
+  for (size_t i = 0; i < std::min<size_t>(sorted.size(), 14); ++i) {
+    const auto &[key, g] = sorted[i];
+    text += fmt::format("{}{} {}: {}, {:.1f} MB", i ? "; " : "", key.first, key.second, g.count, double(g.bytes) / 1048576.0);
+  }
+  return text;
+}
+
 namespace {
-uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale);
+uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale, uint32_t skip_levels);
 } // namespace
 
-uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
+uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale, uint32_t skip_levels) {
   // Every draw asks for each of its textures: remember the answer by the
   // fetch constant words the sampler state comes from (clamps in 0, filters,
   // anisotropy and LOD bias in 3, mip range in 4, border color in 5).
@@ -1949,6 +1989,7 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
     bool valid = false;
     u32 words[4] = {};
     RenderScale lod_scale;
+    uint32_t skip_levels = 0;
     uint32_t min_anisotropy = 1;
     uint32_t slot = 0;
   };
@@ -1956,14 +1997,15 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
   const uint32_t min_anisotropy = MinAnisotropy();
   const u32 words[4] = {fetch.dword[0], fetch.dword[3], fetch.dword[4], fetch.dword[5]};
   Memo &entry = memo[(words[0] * 0x9E3779B1u ^ words[1] * 0x85EBCA6Bu ^ words[2] * 0xC2B2AE35u ^
-                      words[3] ^ lod_scale.code * 0x27D4EB2Fu) >> 24];
-  if (entry.valid && entry.lod_scale == lod_scale && entry.min_anisotropy == min_anisotropy &&
-      std::memcmp(entry.words, words, sizeof(words)) == 0)
+                      words[3] ^ lod_scale.code * 0x27D4EB2Fu ^ skip_levels * 0x165667B1u) >> 24];
+  if (entry.valid && entry.lod_scale == lod_scale && entry.skip_levels == skip_levels &&
+      entry.min_anisotropy == min_anisotropy && std::memcmp(entry.words, words, sizeof(words)) == 0)
     return entry.slot;
-  const uint32_t slot = SamplerSlotUncached(fetch, lod_scale);
+  const uint32_t slot = SamplerSlotUncached(fetch, lod_scale, skip_levels);
   entry.valid = true;
   std::memcpy(entry.words, words, sizeof(words));
   entry.lod_scale = lod_scale;
+  entry.skip_levels = skip_levels;
   entry.min_anisotropy = min_anisotropy;
   entry.slot = slot;
   return slot;
@@ -1973,7 +2015,7 @@ namespace {
 
 // The sampler slot for the fetch constant's sampler state, created the first
 // time it is asked for.
-uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
+uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale, uint32_t skip_levels) {
   auto address = [](TextureAddress mode) {
     switch (mode) {
     case TextureAddress::Wrap:
@@ -2019,6 +2061,9 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
   desc.minLOD = float(fetch.MinMipLevel());
   desc.maxLOD = fetch.MipFilter() == TextureFilter::BaseMap ? float(fetch.MinMipLevel())
                                                             : float(fetch.MaxMipLevel());
+  // mk9-lauta (2026-12-25, mk9_textures_half): counted from the host's first level
+  desc.minLOD = std::max(0.0f, desc.minLOD - float(skip_levels));
+  desc.maxLOD = std::max(desc.minLOD, desc.maxLOD - float(skip_levels));
   desc.mipLODBias = float(fetch.LodBias()) / 32.0f;  // MipMapLodBias stores bias * 32
   // A resolve destination with host levels (HostTexture::extra_levels) has
   // the guest's one level: a filtered fetch reaches the host level whose
@@ -2052,7 +2097,7 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
                  uint64_t(desc.maxAnisotropy) << 18 | uint64_t(fetch.MinMipLevel()) << 24 |
                  uint64_t(fetch.MaxMipLevel()) << 28 | uint64_t(fetch.MipFilter()) << 32 |
                  uint64_t(uint32_t(fetch.LodBias()) & 0x3FF) << 34 | uint64_t(desc.borderColor) << 44 |
-                 uint64_t(lod_scale.code) << 48;
+                 uint64_t(lod_scale.code) << 48 | uint64_t(skip_levels) << 52;
   auto it = g_samplers.find(key);
   if (it != g_samplers.end())
     return it->second;

@@ -77,7 +77,7 @@ public:
   // Presenting thread, State().mutex held and a command list open: draws the
   // latest recorded frame over 'framebuffer' (width x height).
   static void DrawLatestLocked(plume::RenderCommandList *cmd, plume::RenderFramebuffer *framebuffer,
-                               uint32_t width, uint32_t height);
+                               uint32_t width, uint32_t height, uint32_t turn = 0);  // turn: backend/output_turn.h
 
   // UI thread: frames recorded so far, and dropping the latest (the SDK
   // drew nothing this time, as when its last dialog closed).

@@ -389,7 +389,19 @@ void TestAfterIntroStarted() {
 
 #include "mk9_builtin_config.h"
 #include "mk9_kratos.h"
+#include "mk9_start_guard.h"
 #include "online/i18n.h"
+#if defined(__ANDROID__)
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#include "mk9_installer.h"
+#include "mk9_platform.h"
+
+REXCVAR_DEFINE_BOOL(mk9_repair, false, "MK9", "Android: looks at every game file's contents before the game, and copies the damaged ones again from the player's image (\"MK9 logs\" asks for it)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#endif
 
 namespace mk9::file_check {
 namespace {
@@ -462,14 +474,70 @@ std::filesystem::path OnDisk(const std::filesystem::path& root, const std::strin
 #endif
 }
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-26): the repair's page (mk9_installer.h), and then the game started again, with what it was started
+// with. It comes back when the player goes on with the files there are.
+void MendAndStartAgain(const std::filesystem::path& game_root, const std::vector<std::string>& wrong) {
+  switch (installer::Repair(game_root, wrong)) {
+    case installer::Repaired::kAnyway: return;
+    case installer::Repaired::kLeft: break;
+    case installer::Repaired::kRepaired: {
+      std::vector<std::string> args = platform::OwnArguments();
+      std::erase_if(args, [](const std::string& a) { return a.rfind("--mk9_repair", 0) == 0; });
+      REXLOG_INFO("[files] repaired: the game starts again");
+      rex::FlushLogging();
+      if (platform::StartDetached(platform::LaunchPath(), args, platform::ExeDir())) {
+        std::this_thread::sleep_for(std::chrono::seconds(30));  // (Android ends this process)
+      }
+      break;
+    }
+  }
+  rex::FlushLogging();
+  start_guard::EndedWell();
+  std::_Exit(0);
+}
+#endif
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-26): the game could not read one of its files (what a worn card or a file cut later gives) and calls
+// for the console's "the disc is dirty", its end: a phone's player saw the game close, there every time. (Or the system
+// itself sees it: a file its folder has and that does not open, or that gives less than its size. There the game stayed
+// black for ever, or went on with whatever its memory had.) It starts again with the repair, which looks at every file
+// inside; a room it was in is over. (The threads of the game that meet it stay here.)
+void Unreadable() {
+  static std::atomic<bool> known{false};
+  if (!known.exchange(true)) {
+    REXLOG_ERROR("[files] the game could not read one of its files: it starts again with the repair");
+    rex::FlushLogging();
+    std::thread([] {
+      if (!platform::StartDetached(platform::LaunchPath(), {"--mk9_repair=true"}, platform::ExeDir())) {
+        start_guard::EndedWell();
+        std::_Exit(1);
+      }
+    }).detach();
+  }
+  for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+#endif
+
 }  // namespace
 
 void AtStart(const std::filesystem::path& game_root) {
+#if defined(__ANDROID__)
+  rex::SetDirtyDiscHook(&Unreadable);
+#endif
   if (!REXCVAR_GET(mk9_file_check) || game_root.empty()) return;
   const std::vector<GameFile> files = ParseList();
   if (files.empty()) return;
+  size_t unlisted = 0;
   std::map<std::string, std::map<std::string, uint64_t>> folders;  // folder (lower case) -> name (lower case) -> size
-  std::vector<std::string> problems;
+  std::vector<std::string> problems, wrong;
+#if defined(__ANDROID__)
+  if (REXCVAR_GET(mk9_repair)) {
+    MendAndStartAgain(game_root, {});
+    return;
+  }
+#endif
   for (const GameFile& f : files) {
     // default.xex is left out: one another tool rebuilt (decrypted or decompressed) is the same image in another size
     if (Lower(f.path) == "default.xex") continue;
@@ -486,19 +554,37 @@ void AtStart(const std::filesystem::path& game_root) {
         }
       }
     }
-    const auto found = it->second.find(name);
+    auto found = it->second.find(name);
+#if !defined(_WIN32)
+    // mk9-lauta (2026-12-26): a file the listing left out (Android: rex/filesystem.h ReadFolder) is asked for by itself
+    // before it is called missing
     if (found == it->second.end()) {
+      std::error_code size_ec;
+      const uint64_t size = std::filesystem::file_size(OnDisk(game_root, f.path), size_ec);
+      if (!size_ec) {
+        found = it->second.emplace(name, size).first;
+        ++unlisted;
+      }
+    }
+#endif
+    if (found == it->second.end()) {
+      wrong.push_back(f.path);
       problems.push_back(fmt::format(fmt::runtime(mk9::i18n::T("{}: falta")), f.path));
     } else if (found->second != f.size && !mk9::kratos::PatchedSize(f.path, found->second)) {
       // (mk9-lauta: the two files the Kratos port changes may have its sizes, mk9_kratos.h)
+      wrong.push_back(f.path);
       problems.push_back(fmt::format(fmt::runtime(mk9::i18n::T("{}: tiene {} bytes y tendría que tener {}")), f.path,
                                      Bytes(found->second), Bytes(f.size)));
     }
   }
-  REXLOG_INFO("[files] {} game files: sizes checked in {} folders, {} wrong", files.size(), folders.size(),
-              problems.size());
+  REXLOG_INFO("[files] {} game files: sizes checked in {} folders, {} wrong{}", files.size(), folders.size(),
+              problems.size(), unlisted ? fmt::format(" ({} were not in their folder's listing)", unlisted) : std::string());
   if (problems.empty()) return;
   for (const std::string& problem : problems) REXLOG_ERROR("[files] {}", problem);
+#if defined(__ANDROID__)
+  MendAndStartAgain(game_root, wrong);
+  return;
+#endif
   using mk9::i18n::T;
   std::string text =
       problems.size() == 1
@@ -521,6 +607,7 @@ void AtStart(const std::filesystem::path& game_root) {
 #endif
   rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, text);
   rex::FlushLogging();
+  start_guard::EndedWell();
   std::_Exit(1);
 }
 

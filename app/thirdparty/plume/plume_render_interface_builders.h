@@ -36,8 +36,11 @@ namespace plume {
         }
 
         // Vulkan only. Each descriptor takes one dynamic offset when the set is bound.
-        uint32_t addConstantBufferDynamic(uint32_t binding, uint32_t count = 1) {
-            return addRange(RenderDescriptorRange(RenderDescriptorRangeType::CONSTANT_BUFFER_DYNAMIC, binding, count, nullptr));
+        // mk9-lauta (2026-12-26): stages: RenderDescriptorRange's.
+        uint32_t addConstantBufferDynamic(uint32_t binding, uint32_t count = 1, RenderShaderStageFlags stages = 0) {
+            RenderDescriptorRange range(RenderDescriptorRangeType::CONSTANT_BUFFER_DYNAMIC, binding, count, nullptr);
+            range.stages = stages;
+            return addRange(range);
         }
 
         uint32_t addFormattedBuffer(uint32_t binding, uint32_t count = 1) {
@@ -81,8 +84,10 @@ namespace plume {
             return addRange(RenderDescriptorRange(RenderDescriptorRangeType::READ_WRITE_STRUCTURED_BUFFER, binding, count, nullptr));
         }
 
-        uint32_t addByteAddressBuffer(uint32_t binding, uint32_t count = 1) {
-            return addRange(RenderDescriptorRange(RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER, binding, count, nullptr));
+        uint32_t addByteAddressBuffer(uint32_t binding, uint32_t count = 1, RenderShaderStageFlags stages = 0) {
+            RenderDescriptorRange range(RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER, binding, count, nullptr);
+            range.stages = stages;
+            return addRange(range);
         }
 
         uint32_t addReadWriteByteAddressBuffer(uint32_t binding, uint32_t count = 1) {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- mk9-lauta (2026-12-26): what is on the screen until the game has a picture (GameActivity.putCover). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/black" />
+    <item android:width="280dp" android:height="106dp" android:gravity="center">
+        <bitmap android:src="@drawable/start_logo" android:gravity="fill" android:filter="true" />
+    </item>
+</layer-list>

@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <plume_render_interface.h>
@@ -44,6 +45,9 @@ struct HostTexture {
   // resolution of the targets resolved into it (ResolutionScale).
   RenderScale scale;
   uint32_t mip_levels = 1;
+  // mk9-lauta (2026-12-25, mk9_textures_half): the guest's first levels the host texture does not have (0 or 1); its
+  // level 0 is the guest's 'skip_levels', and 'mip_levels' counts the ones it has.
+  uint32_t skip_levels = 0;
   // Host levels past the guest's one, for a scaled 2D color resolve
   // destination (UpdateResolveMipsLocked): its guest texel spans 'scale' host
   // texels, and these levels let a pass that samples it smaller (the game's
@@ -167,6 +171,7 @@ struct TextureBinding {
   // The scale its host levels reach (HostTexture::extra_levels), 1x without
   // them; the sampler takes it (SamplerSlotLocked).
   RenderScale lod_scale;
+  uint32_t skip_levels = 0;  // HostTexture::skip_levels; the sampler's too
 };
 
 // Flags on a stacked texture's 3D descriptor index (RENUT_STACKED_TEXTURE,
@@ -282,7 +287,8 @@ HostTexture *ResolveStagingLocked(const HostTexture *dest);
 // Bindless sampler slot matching the device fetch constant's sampler state.
 // 'lod_scale' (TextureBinding::lod_scale): a texture with host levels, which
 // are sampled to LOD log2(lod_scale) with linear blending between them.
-uint32_t SamplerSlotLocked(const TextureFetch &device_fetch, RenderScale lod_scale = {});
+// 'skip_levels' (TextureBinding::skip_levels): the guest levels the texture goes without.
+uint32_t SamplerSlotLocked(const TextureFetch &device_fetch, RenderScale lod_scale = {}, uint32_t skip_levels = 0);
 
 // For the memory report: host textures, and of them the resolve destinations
 // (which the render resolution scales), with the video memory their levels
@@ -294,5 +300,7 @@ struct TextureMemory {
   uint64_t resolve_bytes = 0;
 };
 TextureMemory TextureMemoryLocked();
+// mk9-lauta (2026-12-25): what they are, the most memory first: "<format> <largest side>: <how many>, <MB>; ...".
+std::string TextureGroupsLocked();
 
 } // namespace renut::gpu

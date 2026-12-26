@@ -5,6 +5,10 @@
  */
 #include "mk9_renderer_start.h"  // mk9-lauta (2026-11-11): the renderer's start, watched
 #include "mk9_gpu_driver_android.h"  // mk9-lauta (2026-12-16): Turnip on an Adreno that needs it
+#include "mk9_start_guard.h"  // mk9-lauta (2026-12-25): a phone's start, watched
+#if defined(__ANDROID__)
+#include "online/i18n.h"
+#endif
 #include "renut_engine/gpu/backend/video.h"
 
 #include <cstdio>
@@ -18,6 +22,8 @@
 #include <atomic>
 #include <chrono>  // banjo-nx (2026-10-20): banjo_deko3d_latency_trim
 #include <string>
+#include <thread>
+#include <utility>
 #include <fmt/format.h>
 #if defined(__ANDROID__)
 #include <SDL3/SDL_messagebox.h>  // mk9-lauta (2026-12-16): the error dialog
@@ -41,6 +47,8 @@
 #include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/render/pipeline.h"
 #include "renut_engine/gpu/render/format.h"  // mk9-lauta (2026-12-15): SetHostBlockCompression
+#include "renut_engine/gpu/render/surfaces.h"  // mk9-lauta (2026-12-25): ResolutionScale
+#include "renut_engine/gpu/render/draw.h"      // mk9-lauta (2026-12-25): g_draws_made
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/backend/video_internal.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
@@ -53,6 +61,11 @@
 #include <plume_deko3d.h>  // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): fence copies
 #endif
 
+#if defined(__ANDROID__)
+#include "host_shaders/overlay_vs.spirv.h"  // mk9-lauta (2026-12-25): present_turned_pipeline
+#include "renut_engine/gpu/backend/output_turn.h"
+#include "renut_engine/gpu/sa2_renut_pacing.h"  // ChooseOutput
+#endif
 #include "host_shaders/depth_resolve_ms_ps.spirv.h"
 #include "host_shaders/depth_resolve_ps.spirv.h"
 #include "host_shaders/present_ps.spirv.h"
@@ -102,6 +115,11 @@ typedef unsigned char BYTE;
 
 REXCVAR_DECLARE(std::string, renut_gpu_adapter);  // backend.cpp
 
+REXCVAR_DEFINE_DOUBLE(mk9_test_slow_gpu, 0.0, "MK9/Diagnostics",
+                      "A test: each frame's picture is ready as late as with a GPU that takes this many ms for one at "
+                      "720p (a quarter of them the same at any resolution), which its measured times say too. 0: off")
+    .range(0.0, 500.0);
+
 REXCVAR_DEFINE_BOOL(sa2_renut_double_buffer, false, "SA2/Renderer",
                     "Renut's renderer: a swapchain of 2 images instead of 3 (input latency: a finished frame is shown at "
                     "the next refresh instead of queueing behind one already waiting). Off by default: a frame that "
@@ -110,6 +128,13 @@ REXCVAR_DEFINE_BOOL(sa2_renut_double_buffer, false, "SA2/Renderer",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
+
+// mk9-lauta (2026-12-26): the phones' build: their GPUs all draw by tiles.
+#if defined(__ANDROID__)
+constexpr bool kPhone = true;
+#else
+constexpr bool kPhone = false;
+#endif
 
 // banjo-nx (2026-10-19, CPU proposal 5): State() is inline (video.h): a load of this pointer, set by the first call.
 VideoState *g_state = nullptr;
@@ -121,14 +146,6 @@ VideoState &StateSlow() {
 }
 
 namespace {
-
-#if defined(__ANDROID__)
-// mk9-lauta (2026-12-15): Android's surfaces offer R8G8B8A8 (and not the desktop's B8G8R8A8): plume takes the format
-// as asked, so the present pipeline draws in the one the phone has (present.cpp's kCaptureFormat follows it).
-constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::R8G8B8A8_UNORM;
-#else
-constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_UNORM;
-#endif
 
 // mk9-lauta (2026-12-22): the utility layout where each draw binds a set of its own (render/draw_sets.h).
 bool BuildPerDrawUtilityLayout(VideoState &s) {
@@ -352,6 +369,28 @@ bool BuildPresentPipeline(VideoState &s) {
     return false;
   }
   s.present_pipeline->setName("renut present");
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): with the overlay's vertices (a position, a place in the texture, a colour not used here)
+  s.turned_vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(overlay_vs), "turned_vs");
+  if (s.turned_vs) {
+    static const plume::RenderInputSlot slot(0, sizeof(TurnedVertex));
+    const plume::RenderInputElement elements[] = {
+        plume::RenderInputElement("POSITION", 0, 0, plume::RenderFormat::R32G32_FLOAT, 0, offsetof(TurnedVertex, x)),
+        plume::RenderInputElement("TEXCOORD", 0, 1, plume::RenderFormat::R32G32_FLOAT, 0, offsetof(TurnedVertex, u)),
+        plume::RenderInputElement("COLOR", 0, 2, plume::RenderFormat::R8G8B8A8_UNORM, 0, offsetof(TurnedVertex, color)),
+    };
+    desc.vertexShader = s.turned_vs.get();
+    desc.inputSlots = &slot;
+    desc.inputSlotsCount = 1;
+    desc.inputElements = elements;
+    desc.inputElementsCount = 3;
+    s.present_turned_pipeline = s.device->createGraphicsPipeline(desc);
+  }
+  if (!s.present_turned_pipeline) {
+    RGPU_ERROR("The turned present pipeline's creation failed: Android turns the picture");
+    sa2::renut::ChooseOutput(false);  // (the swapchain is made again before the first frame)
+  }
+#endif
   return true;
 }
 
@@ -402,6 +441,36 @@ bool BuildDepthResolvePipelines(VideoState &s) {
   return true;
 }
 
+// mk9-lauta (2026-12-26): of the targets the game's frames end on, the only ones it clears the stencil of between draws.
+// Optional: without it such a clear starts another pass (ClearTargets, draw.cpp).
+void BuildStencilClearPipeline(VideoState &s) {
+  if (!IsVulkan() || !draw_sets::ClearsRace())
+    return;
+  plume::RenderGraphicsPipelineDesc desc;
+  desc.pipelineLayout = s.utility_layout.get();
+  desc.vertexShader = s.present_vs.get();
+  desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+  desc.cullMode = plume::RenderCullMode::NONE;
+  desc.renderTargetCount = 1;
+  desc.renderTargetFormat[0] = plume::RenderFormat::R8G8B8A8_UNORM;
+  desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+  desc.renderTargetBlend[0].renderTargetWriteMask = 0;
+  desc.depthTargetFormat = DepthTargetFormat();
+  desc.stencilEnabled = true;
+  desc.stencilReadMask = desc.stencilWriteMask = 0xFF;
+  desc.dynamicStencilReferenceEnabled = true;
+  desc.stencilFrontFace.compareFunction = plume::RenderComparisonFunction::ALWAYS;
+  desc.stencilFrontFace.failOp = desc.stencilFrontFace.passOp = desc.stencilFrontFace.depthFailOp =
+      plume::RenderStencilOp::REPLACE;
+  desc.stencilBackFace = desc.stencilFrontFace;
+  s.stencil_clear_pipeline = s.device->createGraphicsPipeline(desc);
+  if (!s.stencil_clear_pipeline) {
+    RGPU_WARN("Stencil clear pipeline creation failed: such clears start another pass");
+    return;
+  }
+  s.stencil_clear_pipeline->setName("renut stencil clear");
+}
+
 // Optional: without geometry shaders rectangle lists stay triangle lists and
 // point sprites single pixels.
 void BuildRectangleListShader(VideoState &s) {
@@ -414,6 +483,11 @@ void BuildRectangleListShader(VideoState &s) {
   if (!GeometryReads(s.device.get(), 26 * 4) || draw_sets::FitsShaders()) {
     RGPU_INFO("The GPU's geometry shaders read too few inputs: rectangle lists are drawn as triangle lists and point "
               "sprites as points (this game draws neither)");
+    return;
+  }
+  // mk9-lauta (2026-12-25): point_sprite_gs reads by address, which a device made without them cannot take
+  if (draw_sets::FetchesFromBuffer()) {
+    RGPU_INFO("No geometry shaders: this game draws no rectangle lists and no point sprites");
     return;
   }
   s.rectangle_list_gs =
@@ -437,6 +511,10 @@ plume::RenderDescriptorSetBuilder StreamConvertSetBuilder() {
 // Optional: without it, draws that read memexport results as vertices wait
 // for them on the CPU.
 void BuildStreamConvertPipeline(VideoState &s) {
+  // mk9-lauta (2026-12-26): not on phones: none of the pipelines this game has ever asked for exports to memory, and
+  // Qualcomm's drivers before 512.503 crash with a dispatch after a draw's dynamic state on an Adreno 6xx (Godot found it)
+  if (kPhone)
+    return;
   plume::RenderPipelineLayoutBuilder layout;
   layout.begin(false, false);
   layout.addDescriptorSet(StreamConvertSetBuilder());
@@ -469,7 +547,7 @@ plume::RenderDescriptorSetBuilder TargetReadbackSetBuilder() {
 // Optional: without it, render targets the game reads back on the CPU (photo
 // mode's photos, guest/photo_capture.cpp) are not read back.
 void BuildTargetReadbackPipeline(VideoState &s) {
-  if (draw_sets::PerDraw())
+  if (draw_sets::PerDraw() || kPhone)
     return;  // mk9-lauta (2026-12-22): it reads the table (and this game reads no render target back)
   plume::RenderDescriptorSetBuilder textures;  // the bindless table, as BuildUtilityLayout's
   textures.begin();
@@ -698,6 +776,8 @@ plume::RenderCommandList *SlotList(VideoState &s, uint32_t slot) {
 
 namespace {
 
+double SlowGpuTime(uint32_t slot, double measured);
+
 // After the slot's fence has been waited: its frame's GPU time, the sum of its
 // lists' spans (so the gaps where the GPU waited on the CPU are left out).
 void CollectGpuTime(VideoState &s, uint32_t slot) {
@@ -713,7 +793,7 @@ void CollectGpuTime(VideoState &s, uint32_t slot) {
     if (ns[2 * i + 1] > ns[2 * i])
       total += ns[2 * i + 1] - ns[2 * i];
   }
-  frame_stats::OnGpuFrame(double(total) / 1e6);
+  frame_stats::OnGpuFrame(SlowGpuTime(slot, double(total) / 1e6));
 }
 
 } // namespace
@@ -859,6 +939,25 @@ std::string LatencyTrimReport() {
 #endif
 }
 
+// mk9-lauta (2026-12-25, mk9_test_slow_gpu): a phone's GPU, played: one frame after another, each one's time by the
+// resolution it is drawn at (phone_quality.h).
+struct SlowGpu {
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point ready[kFramesInFlight] = {}, busy{};
+  double ms[kFramesInFlight] = {};
+} g_slow_gpu;
+
+void SlowGpuSubmitted(uint32_t slot) {  // (a frame left undrawn is not submitted: it goes with the next one)
+  SlowGpu &g = g_slow_gpu;
+  const double scale = ResolutionScale().Factor();
+  static uint64_t draws = 0;  // a scene's: a movie or a load take next to nothing
+  const bool scene = g_draws_made - std::exchange(draws, g_draws_made) >= 60;
+  g.ms[slot] = scene ? REXCVAR_GET(mk9_test_slow_gpu) * (0.25 + 0.75 * scale * scale) : 0.0;
+  g.busy = std::max(g.busy, SlowGpu::Clock::now()) +
+           std::chrono::duration_cast<SlowGpu::Clock::duration>(std::chrono::duration<double, std::milli>(g.ms[slot]));
+  g.ready[slot] = g.busy;
+}
+
 void WaitSlotLocked(VideoState &s, uint32_t slot) {
   if (!s.submitted[slot])
     return;
@@ -866,6 +965,8 @@ void WaitSlotLocked(VideoState &s, uint32_t slot) {
   {
     render_thread::WaitScope wait;
     s.queue->waitForCommandFence(s.fences[slot].get());
+    if (g_slow_gpu.ms[slot] > 0.0)
+      std::this_thread::sleep_until(g_slow_gpu.ready[slot]);
   }
   NoteGpuDoneSeenLocked(slot, true);
   s.submitted[slot] = false;
@@ -875,6 +976,10 @@ void WaitSlotLocked(VideoState &s, uint32_t slot) {
   s.kick_lists_used[slot] = 0;
   s.slot_list[slot] = nullptr;
 }
+
+namespace {
+double SlowGpuTime(uint32_t slot, double measured) { return g_slow_gpu.ms[slot] > 0.0 ? g_slow_gpu.ms[slot] : measured; }
+} // namespace
 
 void WaitAllSubmitted(VideoState &s) {
   // Oldest slot first, so its memexport results land before newer ones.
@@ -920,6 +1025,35 @@ void SubmitAndWaitLocked(VideoState &s) {
   BeginListTiming(s);
 }
 
+// mk9-lauta (2026-12-25): what the frame has recorded goes to the GPU now, and the rest of it into another list of its
+// slot (renut_present_own_list). The slot's fence, which the frame's last submission signals, covers this one too.
+bool SubmitRecordedLocked(VideoState &s) {
+  const uint32_t cur = s.frame;
+  if (!s.list_open || s.kick_lists_used[cur] >= VideoState::kKickLists)
+    return false;
+  std::unique_ptr<plume::RenderCommandList> &next = s.kick_lists[cur][s.kick_lists_used[cur]];
+  if (!next)
+    next = s.queue->createCommandList();
+  if (!next)
+    return false;
+  FinishRecordingLocked(s);
+  EndListTiming(s, false);
+  banjo::renut_gpu::record::Drain();
+  plume::RenderCommandList *current = SlotList(s, cur);
+  current->end();
+  PublishAll(s, cur);
+  const plume::RenderCommandList *lists[] = {current};
+  s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
+  ++s.kick_lists_used[cur];
+  s.slot_list[cur] = next.get();
+  s.command_list = banjo::renut_gpu::record::Wrap(next.get());
+  s.command_list->begin();
+  s.list_draws = 0;
+  ++s.list_generation;
+  BeginListTiming(s);
+  return true;
+}
+
 void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
                       plume::RenderCommandSemaphore *signal) {
   const uint32_t cur = s.frame;
@@ -942,6 +1076,7 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
                                  signal ? signals : nullptr, signal ? 1 : 0,
                                  s.fences[cur].get());
     s.submitted[cur] = true;
+    SlowGpuSubmitted(cur);
     // banjo-nx (2026-10-20, input latency): the guest Swap this frame ends, for the probe's "input -> GPU done".
     g_slot_swap[cur] = g_presenting_swap;
     g_gpu_done_noted[cur] = g_presenting_swap == 0;
@@ -967,19 +1102,38 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
   CompleteMemExportsLocked(s.frame);
   s.timed_lists[s.frame] = 0;
   DrainSlot(s, s.frame);
+  draw_sets::AdvanceFrame();  // mk9-lauta (2026-12-26)
 }
 
 } // namespace detail
 
-// mk9-lauta (2026-12-23): see SetVulkanTilePasses: on for the phones, whose GPUs all draw by tiles.
-#if defined(__ANDROID__)
-constexpr bool kTilePasses = true;
-#else
-constexpr bool kTilePasses = false;
-#endif
-REXCVAR_DEFINE_BOOL(renut_vulkan_tile_passes, kTilePasses, "MK9/Renderer",
+// mk9-lauta (2026-12-23): see SetVulkanTilePasses.
+REXCVAR_DEFINE_BOOL(renut_vulkan_tile_passes, kPhone, "MK9/Renderer",
                     "Vulkan: what a pass clears whole as it starts is not read from memory first, which costs a phone's "
                     "GPU as much as drawing. The same picture. Takes effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(renut_vulkan_exact_stages, kPhone, "MK9/Renderer",
+                    "Vulkan: between two passes the GPU waits only for what the second one needs of the first, so that a "
+                    "phone's prepares the vertices of one while it paints the other. The same picture. Takes effect after "
+                    "a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(renut_vulkan_slim_device, kPhone, "MK9/Renderer",
+                    "Vulkan: only what the renderer uses of the driver is turned on (no ray tracing, no "
+                    "VK_EXT_robustness2, no buffer addresses where nothing reads by them). The default on phones. Takes "
+                    "effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_STRING(renut_vulkan_scissor_passes, "auto", "MK9/Renderer",
+                      "Vulkan: a scissor of part of the picture is a pass of its own: auto (Arm's GPUs of three digits, "
+                      "Immortalis and G1, which did not follow one set in the middle of a pass), true or false. Takes "
+                      "effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+// (2026-12-26: on every phone that has it: Qualcomm's drivers before 512.494 do not clear one of 32 bits, and a phone's
+// GPU keeps one of 24 compressed, in half the memory. What the game draws is as exact: its depth goes from 1 near to 0
+// far, and what is left of 1 after the shader's own arithmetic has steps of 24 bits already.)
+REXCVAR_DEFINE_BOOL(renut_vulkan_depth24, kPhone, "MK9/Renderer",
+                    "Vulkan: the depth of 24 bits with stencil, where the GPU has it (Samsung's Xclipse does not); off: the "
+                    "one of 32, where it has that one (the Adreno 5xx and the PowerVR GE8320 do not). The default on phones. "
+                    "Takes effect after a restart")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 // mk9-lauta (2026-12-15): BC textures (DXT1/3/5, DXT5A, DXN) on a GPU without them (all Mali and PowerVR, some Adreno
 // drivers) are decoded on the CPU as they upload. (2026-12-22: where it has ASTC ones, DXT1/3/5 are rewritten as those:
@@ -987,6 +1141,45 @@ REXCVAR_DEFINE_BOOL(renut_vulkan_tile_passes, kTilePasses, "MK9/Renderer",
 REXCVAR_DEFINE_STRING(mk9_texture_bc, "auto", "MK9/Renderer",
                       "BC textures: auto (sampled by the GPU when it can, else as ASTC ones when it has those, else "
                       "decoded on the CPU), astc or decode (always so: tests)");
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-16; its own, 2026-12-25): a phone's device. An Adreno has two drivers, its own and Mesa's Turnip,
+// which the APK brings (mk9_gpu_driver_android.h): the one this start is to use, and the other where that one makes no
+// device the game can draw with. The phone's own is not even opened when Turnip is asked for: it may be the one that
+// dies.
+static void CreatePhoneDevice(VideoState &s, std::string *why) {
+  const auto make = [&](bool turnip) {
+    std::string reason;
+    if (!turnip || mk9::gpu_driver::LoadTurnip(&reason)) {
+      s.render_interface = CreateRenderInterface();
+      if (s.render_interface)
+        s.device = s.render_interface->createDevice(REXCVAR_GET(renut_gpu_adapter));
+      if (!s.device)
+        reason = s.render_interface ? "no device" : "no Vulkan instance";
+      else if (!VulkanCanDraw(s.device.get(), &reason))
+        s.device.reset();
+    }
+    if (s.device) {
+      if (turnip)
+        RGPU_INFO("Turnip on {}: the renderer runs on Mesa's driver", s.device->getDescription().name);
+      return true;
+    }
+    RGPU_ERROR("{}: {}", turnip ? "Turnip" : "The phone's driver", reason);
+    *why += (why->empty() ? "" : "; ") + std::string(turnip ? "Turnip: " : "") + reason;
+    s.render_interface.reset();
+    if (turnip)
+      mk9::gpu_driver::UnloadTurnip();
+    return false;
+  };
+  const bool turnip = mk9::gpu_driver::TurnipFirst();
+  if (!make(turnip) && mk9::gpu_driver::MayUse(!turnip))
+    make(!turnip);
+  if (!s.device)
+    return;
+  why->clear();
+  mk9::start_guard::DeviceReady(VulkanHasAddresses(s.device.get()));
+}
+#endif
 
 bool Video::CreateHostDevice() {
   auto &s = State();
@@ -1017,58 +1210,26 @@ bool Video::CreateHostDevice() {
   }
 #endif
 
+  mk9::start_guard::BeforeDevice();  // mk9-lauta (2026-12-25): a phone's: how to use its GPU this time
   banjo::renut_gpu::BeforeDeviceCreated();  // banjo-nx: plume's pipeline cache and barriers (banjo_renut_tuning.h)
+  plume::SetVulkanSlimDevice(REXCVAR_GET(renut_vulkan_slim_device), !draw_sets::WantsFetchBuffer());
+  plume::SetVulkanDepth24(REXCVAR_GET(renut_vulkan_depth24));
+  plume::SetVulkanExactStages(REXCVAR_GET(renut_vulkan_exact_stages));
   // mk9-lauta (2026-11-11): an API that twice in a row got no image on screen: the other one (mk9_renderer_start.h)
   mk9::renderer_start::BeforeDevice();
+  std::string vulkan_why;
+#if defined(__ANDROID__)
+  CreatePhoneDevice(s, &vulkan_why);
+#else
   s.render_interface = CreateRenderInterface();
   if (s.render_interface)
     s.device = s.render_interface->createDevice(REXCVAR_GET(renut_gpu_adapter));
   // mk9-lauta (2026-11-15): a Vulkan device this renderer cannot draw with (a Vulkan 1.1 driver without buffer device
   // addresses: the game crashed at its first upload ring) is no device
-  std::string vulkan_why;
   const bool vulkan_unusable = s.device && IsVulkan() && !VulkanCanDraw(s.device.get(), &vulkan_why);
   if (vulkan_unusable) {
     RGPU_ERROR("Vulkan on {}: {}", s.device->getDescription().name, vulkan_why);
     s.device.reset();
-  }
-#if defined(__ANDROID__)
-  // mk9-lauta (2026-12-16): an Adreno whose own driver cannot draw this game (or mk9_gpu_driver = turnip): Mesa's
-  // Turnip, which the APK brings (mk9_gpu_driver_android.h); if it makes no usable device either, the system's again
-  // An Adreno's own driver without 64-bit integers in shaders (most 6xx ones, of 2019-2021): Turnip first, a newer
-  // driver; the system's when Turnip cannot, or did not get to the game twice in a row. (2026-12-22: it could not draw
-  // the 173 shaders that read by address then; now they do without: render/spirv_adapt.h)
-  const bool system_complete = s.device != nullptr && s.device->getCapabilities().shaderInt64;
-  if (s.device && !system_complete)
-    RGPU_INFO("Vulkan on {}: no shaderInt64", s.device->getDescription().name);
-  if (mk9::gpu_driver::WantTurnip(system_complete)) {
-    const bool system_usable = s.device != nullptr;
-    std::string turnip_why;
-    s.device.reset();
-    s.render_interface.reset();
-    if (mk9::gpu_driver::LoadTurnip(&turnip_why)) {
-      s.render_interface = CreateRenderInterface();
-      if (s.render_interface)
-        s.device = s.render_interface->createDevice(REXCVAR_GET(renut_gpu_adapter));
-      if (!s.device)
-        turnip_why = s.render_interface ? "no device" : "no Vulkan instance";
-      else if (!VulkanCanDraw(s.device.get(), &turnip_why))
-        s.device.reset();
-    }
-    if (s.device) {
-      RGPU_INFO("Turnip on {}: the renderer runs on Mesa's driver", s.device->getDescription().name);
-      vulkan_why.clear();
-    } else {
-      RGPU_ERROR("Turnip: {}", turnip_why);
-      vulkan_why += (vulkan_why.empty() ? "" : "; ") + std::string("Turnip: ") + turnip_why;
-      mk9::gpu_driver::UnloadTurnip();
-      s.render_interface.reset();
-      if (system_usable) {
-        // Turnip asked for (mk9_gpu_driver = turnip) and not working: the system's driver, which could
-        s.render_interface = CreateRenderInterface();
-        if (s.render_interface)
-          s.device = s.render_interface->createDevice(REXCVAR_GET(renut_gpu_adapter));
-      }
-    }
   }
 #endif
 #if defined(_WIN32)
@@ -1121,6 +1282,13 @@ bool Video::CreateHostDevice() {
   if (!s.render_interface || !s.device) {
     RGPU_ERROR("{} {} creation failed", BackendName(ActiveBackend()),
                s.render_interface ? "device" : "render interface");
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-25): with other settings first (the game starts again), while there are any
+    if (mk9::start_guard::TryOthers(vulkan_why.empty() ? std::string("no Vulkan device") : vulkan_why)) {
+      std::this_thread::sleep_for(std::chrono::seconds(20));  // (Android ends this process)
+      std::_Exit(1);
+    }
+#endif
 #if defined(_WIN32)
     // mk9-nx (2026-11-08): neither works: say so in the players' language instead of a black window
     rex::ShowSimpleMessageBox(
@@ -1138,15 +1306,16 @@ bool Video::CreateHostDevice() {
     // log flushed first, so "MK9 logs" has the reason)
     {
       const std::string text = fmt::format(
-          "Tu celular no pudo arrancar el juego{}.\n\nEl driver de su GPU no tiene lo que el juego necesita: Vulkan "
-          "con direcciones de búfer (VK_KHR_buffer_device_address). Si hay una actualización del sistema, instalala "
-          "y probá de nuevo.\n\nMandá los logs (el ícono \"MK9 logs\") en el "
-          "Discord con el modelo del celular: así se puede ver si tiene arreglo.",
+          fmt::runtime(mk9::i18n::T(
+              "Tu celular no pudo arrancar el juego{}.\n\nEl driver de su GPU no tiene lo que el juego necesita: Vulkan "
+              "1.1 o más nuevo. Si hay una actualización del sistema, instalala y probá de nuevo.\n\nMandá los logs (el "
+              "ícono \"MK9 logs\") en el Discord con el modelo del celular: así se puede ver si tiene arreglo.")),
           vulkan_why.empty() ? std::string() : " (" + vulkan_why + ")");
       RGPU_ERROR("No device: {}", vulkan_why.empty() ? std::string("no Vulkan device") : vulkan_why);
       rex::FlushLogging();
       SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MK9 by Lauta", text.c_str(), nullptr);
     }
+    mk9::start_guard::EndedWell();
     std::_Exit(1);
 #elif (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
     // mk9-lauta (2026-11-15): Linux: Vulkan is the only API there; say what is missing instead of a crash or a black
@@ -1165,11 +1334,20 @@ bool Video::CreateHostDevice() {
   banjo::renut_gpu::OnDeviceCreated(s.device.get());
   s.tile_passes = IsVulkan() && REXCVAR_GET(renut_vulkan_tile_passes);
   plume::SetVulkanTilePasses(s.tile_passes);
+  const std::string scissor_passes = REXCVAR_GET(renut_vulkan_scissor_passes);
+  const bool own_scissors = scissor_passes == "true" ||
+                            (scissor_passes != "false" && MaliWithCommandStream(s.device->getDescription().name));
+  plume::SetVulkanScissorPasses(IsVulkan() && own_scissors);
+  if (IsVulkan() && own_scissors)
+    RGPU_INFO("Passes: one for each scissor of part of the picture (renut_vulkan_scissor_passes {})", scissor_passes);
   if (s.tile_passes)
     RGPU_INFO("Passes: made for a GPU that draws by tiles");
+  if (IsVulkan() && plume::VulkanDepth24())
+    RGPU_INFO("Depth: of 24 bits ({})", REXCVAR_GET(renut_vulkan_depth24) ? "renut_vulkan_depth24" : "the GPU has no depth of 32 with stencil");
   // mk9-lauta (2026-12-23): another game's port with this renderer crashed on Malis and PowerVRs making several
   // pipelines at once, and stopped when it made them one by one; so do the drivers of some Adrenos
-  plume::SetVulkanSerialPipelines(OnePipelineAtATime());
+  plume::SetVulkanSerialPipelines(OnePipelineAtATime(),
+                                  s.device->getDescription().vendor == plume::RenderDeviceVendor::IMAGINATION);
   if (OnePipelineAtATime())
     RGPU_INFO("Pipelines: one at a time");
   {
@@ -1242,6 +1420,7 @@ bool Video::CreateHostDevice() {
     return false;
   }
   BuildRectangleListShader(s);
+  BuildStencilClearPipeline(s);
   BuildStreamConvertPipeline(s);
   BuildTargetReadbackPipeline(s);
   // Optional: without it, scaled resolve destinations keep one level.
@@ -1257,6 +1436,10 @@ namespace detail {
 
 // The swapchain on s.swap_window (CreateHostDevice, or PresentLocked once the intro has ended: from usf4-nx).
 bool CreateSwapChainLocked(VideoState &s) {
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): turned unless it is known that the picture cannot be (the first one is made before its pipeline)
+  sa2::renut::ChooseOutput(s.present_turned_pipeline != nullptr || !s.present_pipeline);
+#endif
   plume::RenderSwapChainDesc swap_desc(s.swap_window, kSwapChainFormat, s.swap_images, false, kFramesInFlight);
   s.swap_chain = s.queue->createSwapChain(swap_desc);
   // plume's Vulkan swapchain is created lazily by resize().

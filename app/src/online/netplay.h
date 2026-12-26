@@ -48,6 +48,10 @@ struct Preparing {
   float seconds = 0, limit = 0;
 };
 Preparing PreparingFight();
+// mk9-lauta (2026-12-26): the game asks for a package, or has all those it asked for: a stage that is in waits for its
+// graphics before its first picture. The game's thread (loading.cpp).
+void PackageAsked(const uint8_t* base, const std::string& name);
+void PackagesIn();
 // mk9-lauta (2026-11-10): this game is a session's (a player's or a spectator's), from its first frame to its last,
 // whether the session has started, runs or ended.
 bool SessionGame();

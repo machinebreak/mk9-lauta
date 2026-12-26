@@ -27,7 +27,8 @@ namespace mk9::vita_costumes {
 // Before the game (OnPreSetup, after the file check): the pack downloaded when it is published and not here, with a
 // window (mk9_fetch_window.h) whose X closes the game; its costumes are in from this start. Not in an online session's
 // game (its content was what the room compared) nor in a test; with no connection, the game starts without them.
-void AtStart();
+// Android: the costumes' packages made here too, with a window that says how far it is (Install finds them made).
+void AtStart(const std::filesystem::path& game_root);
 
 // With the game's image loaded and before its first file: the costumes made (the first time, a few seconds; again
 // only when a release changes one) and registered, their folder mounted over the game's. Nothing when off

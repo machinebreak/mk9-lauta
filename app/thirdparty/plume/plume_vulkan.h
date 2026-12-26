@@ -9,6 +9,7 @@
 
 #include "plume_render_interface.h"
 
+#include <atomic>
 #include <mutex>
 #include <set>
 #include <unordered_map>
@@ -71,6 +72,9 @@ namespace plume {
         RenderBarrierStages barrierStages = RenderBarrierStage::NONE;
         // Access declared by the last barrier (unknown at creation: assume it may have been written).
         RenderBufferAccessBits barrierAccess = RenderBufferAccess::READ | RenderBufferAccess::WRITE;
+        VkPipelineStageFlags usedStages = 0;  // mk9-lauta (2026-12-26): since that barrier (SetVulkanExactStages)
+        // mk9-lauta (2026-12-26): its address, asked of the driver once (0: not yet).
+        mutable std::atomic<uint64_t> deviceAddress = 0;
 
         VulkanBuffer() = default;
         VulkanBuffer(VulkanDevice *device, VulkanPool *pool, const RenderBufferDesc &desc);
@@ -101,6 +105,7 @@ namespace plume {
         VmaAllocationInfo allocationInfo = {};
         RenderTextureLayout textureLayout = RenderTextureLayout::UNKNOWN;
         RenderBarrierStages barrierStages = RenderBarrierStage::NONE;
+        VkPipelineStageFlags usedStages = 0;  // mk9-lauta (2026-12-26): since its last barrier (SetVulkanExactStages)
         bool ownership = false;
         RenderTextureDesc desc;
 
@@ -265,6 +270,15 @@ namespace plume {
         bool frameGenerationInitAttempted = false;
 #endif
         bool mailboxPresentModeSupported = false;
+#if defined(__ANDROID__)
+        // mk9-lauta (2026-12-25): see SetVulkanSwapChainOutput
+        uint32_t windowWidth = 0, windowHeight = 0;
+        uint32_t output = 0;  // what was asked for as it was made
+        uint32_t turn = 0;
+        VkSurfaceTransformFlagBitsKHR windowTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        uint32_t transformChecks = 0;
+        bool turnedOver = false;
+#endif
 
         VulkanSwapChain(VulkanCommandQueue *commandQueue, const RenderSwapChainDesc &desc);
         ~VulkanSwapChain() override;
@@ -306,11 +320,19 @@ namespace plume {
         std::vector<VkAttachmentDescription> attachments;
         std::vector<VkAttachmentReference> colorReferences;
         VkAttachmentReference depthReference = {};
-        mutable std::vector<std::pair<uint32_t, VkRenderPass>> clearingPasses;
+        std::vector<VkImageView> imageViews;
+        // (2026-12-26) Each with a framebuffer of its own: Vulkan lets the first one's serve them all, and some of
+        // Imagination's drivers do not (Dolphin's BUG_BROKEN_CLEAR_LOADOP_RENDERPASS).
+        struct ClearingPass {
+            uint32_t clears = 0;
+            VkRenderPass renderPass = VK_NULL_HANDLE;
+            VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        };
+        mutable std::vector<ClearingPass> clearingPasses;
 
         VulkanFramebuffer(VulkanDevice *device, const RenderFramebufferDesc &desc);
         ~VulkanFramebuffer() override;
-        VkRenderPass passThatClears(uint32_t clears) const;
+        ClearingPass passThatClears(uint32_t clears) const;  // nulls if it could not be made
         uint32_t getWidth() const override;
         uint32_t getHeight() const override;
         bool contains(const VulkanTexture *attachment) const;
@@ -352,7 +374,6 @@ namespace plume {
 #endif
         const VulkanPipelineLayout *activeRaytracingPipelineLayout = nullptr;
         VkRenderPass activeRenderPass = VK_NULL_HANDLE;
-        uint32_t tracedDraws = 0;  // mk9-lauta (2026-12-23): MK9_TRACE_PASSES
         uint32_t tracedFirst = 0;  // the first draw's vertices: 3 to 6 are a rectangle, which may cover the images whole
         // Clears of whole images of targetFramebuffer that its next pass begins with (VulkanFramebuffer's bits).
         uint32_t pendingClears = 0;
@@ -377,6 +398,7 @@ namespace plume {
         bool viewportBound = false;
         VkRect2D boundScissor = {};
         bool scissorBound = false;
+        bool narrowPass = false;  // mk9-lauta (2026-12-25): the active pass's area is a scissor's (SetVulkanScissorPasses)
         float boundDepthBias[3] = {};
         bool depthBiasBound = false;
 
@@ -426,7 +448,8 @@ namespace plume {
         void discardTexture(const RenderTexture* texture) override;
         void resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) override;
         void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
-        void checkActiveRenderPass();
+        void checkActiveRenderPass(bool wholeArea = false);
+        bool narrows(const VkRect2D &scissor) const;
         void resetStateCache();
         void endActiveRenderPass(const char *why = "?");
         bool clearLater(const RenderRect *clearRects, uint32_t clearRectsCount) const;

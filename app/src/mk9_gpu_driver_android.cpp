@@ -6,12 +6,11 @@
 
 #include <dlfcn.h>
 #include <jni.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 #include <atomic>
-#include <cstdio>
-#include <filesystem>
-#include <fstream>
+#include <cstdlib>
 
 #include <SDL3/SDL_system.h>
 
@@ -19,36 +18,20 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
-#include "mk9_platform.h"
-
 #if defined(MK9_ADRENOTOOLS)
 #include <adrenotools/driver.h>
 #endif
 
 REXCVAR_DEFINE_STRING(mk9_gpu_driver, "auto", "MK9/Renderer",
-                      "Android, an Adreno GPU's Vulkan driver: auto (the system's; Mesa's Turnip, which the game "
-                      "brings, where the system's cannot draw this game), system, turnip (from the start)");
+                      "Android, an Adreno GPU's Vulkan driver: auto (mk9_graphics_config's: the system's, and Mesa's "
+                      "Turnip, which the game brings, where that one fails), system or turnip (always)");
 
 namespace mk9::gpu_driver {
 namespace {
 
 std::atomic<bool> g_turnip{false};
-constexpr int kMaxFailedStarts = 2;
-
-// The app's own folder for the crash guard: Android/data/<package>/files (mk9_platform ExeDir).
-std::filesystem::path GuardFile() { return mk9::platform::ExeDir() / "turnip_start.txt"; }
-
-int FailedStarts() {
-  std::ifstream in(GuardFile());
-  int n = 0;
-  in >> n;
-  return n;
-}
-
-void SetFailedStarts(int n) {
-  std::ofstream out(GuardFile(), std::ios::trunc);
-  out << n << "\n";
-}
+bool g_prefer_turnip = false;
+int g_model = 0;
 
 // A String getter of the activity's ApplicationInfo or Context (JNI): nativeLibraryDir, the code cache's path.
 std::string ActivityPath(bool native_library_dir) {
@@ -100,20 +83,31 @@ std::string ActivityPath(bool native_library_dir) {
 
 bool IsAdreno() { return access("/dev/kgsl-3d0", F_OK) == 0; }
 
-bool WantTurnip(bool system_complete) {
-  const std::string choice = REXCVAR_GET(mk9_gpu_driver);
-  if (choice == "system" || !IsAdreno()) return false;
-  return choice == "turnip" || !system_complete;
+bool HasTurnip() {
+#if defined(MK9_ADRENOTOOLS)
+  static const bool has = [] {
+    const std::string lib_dir = ActivityPath(true);
+    return !lib_dir.empty() && access((lib_dir + "/libvulkan_freedreno.so").c_str(), R_OK) == 0;
+  }();
+  return has;
+#else
+  return false;
+#endif
 }
+
+void Found(int model) { g_model = model; }
+
+void Prefer(bool turnip) { g_prefer_turnip = turnip; }
+
+bool TurnipFirst() {
+  const std::string choice = REXCVAR_GET(mk9_gpu_driver);
+  return MayUse(true) && (choice == "turnip" || g_prefer_turnip);
+}
+
+bool MayUse(bool turnip) { return !turnip || (IsAdreno() && HasTurnip() && REXCVAR_GET(mk9_gpu_driver) != "system"); }
 
 bool LoadTurnip(std::string* why) {
 #if defined(MK9_ADRENOTOOLS)
-  const int failed = FailedStarts();
-  if (failed >= kMaxFailedStarts) {
-    *why = "it did not reach the game's frames twice in a row before (" + GuardFile().string() +
-           ": delete it to try again)";
-    return false;
-  }
   std::string lib_dir = ActivityPath(true);
   if (lib_dir.empty()) {
     *why = "no native library folder";
@@ -140,8 +134,21 @@ bool LoadTurnip(std::string* why) {
     *why = "the driver has no vkGetInstanceProcAddr";
     return false;
   }
-  // a start that crashes or hangs with it never reaches FramesDone: counted, and after two the system's driver again
-  SetFailedStarts(failed + 1);
+  // mk9-lauta (2026-12-25): another port of this renderer measured Turnip's hangs on an Adreno 6xx: 9 runs of 14 without
+  // this, none of 6 with it (Mesa reads it as the driver starts; a player's own TU_DEBUG stays)
+  setenv("TU_DEBUG", "push_consts_per_stage", 0);
+  // mk9-lauta (2026-12-26): an Adreno 740 has a setting for the compressed images that all the drivers of a phone must
+  // share (Mesa's freedreno_dev_info.h, enable_tp_ubwc_flag_hint). Samsung's and Xiaomi's systems have it on, the others
+  // mostly off, which is Mesa's: there, whole frames came out black or in blocks in other ports of this renderer.
+  if (g_model == 740) {
+    for (const char* name : {"ro.build.version.oneui", "ro.mi.os.version.name", "ro.miui.ui.version.name"}) {
+      char value[PROP_VALUE_MAX] = "";
+      if (__system_property_get(name, value) <= 0) continue;
+      setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", 0);
+      REXLOG_INFO("[gpu] Turnip: the compressed images' hint on, as this phone's system has it ({} {})", name, value);
+      break;
+    }
+  }
   plume::SetVulkanGetInstanceProcAddr(get_instance_proc_addr);
   g_turnip.store(true);
   REXLOG_INFO("[gpu] Mesa's Turnip loaded from {} (libadrenotools)", lib_dir);
@@ -159,33 +166,23 @@ void UnloadTurnip() {
 
 const char* Current() { return g_turnip.load() ? "turnip" : "system"; }
 
-void ResetFailedStarts() {
-  std::error_code ec;
-  std::filesystem::remove(GuardFile(), ec);
-}
-
-void FramesDone() {
-  if (g_turnip.load() && FailedStarts() != 0) {
-    SetFailedStarts(0);
-    REXLOG_INFO("[gpu] Turnip reached the game's frames: kept for the next starts");
-  }
-}
-
 }  // namespace mk9::gpu_driver
 
 #else
 
 namespace mk9::gpu_driver {
 bool IsAdreno() { return false; }
-bool WantTurnip(bool) { return false; }
+bool HasTurnip() { return false; }
+void Found(int) {}
+void Prefer(bool) {}
+bool TurnipFirst() { return false; }
+bool MayUse(bool turnip) { return !turnip; }
 bool LoadTurnip(std::string* why) {
   *why = "Android only";
   return false;
 }
 void UnloadTurnip() {}
 const char* Current() { return "system"; }
-void FramesDone() {}
-void ResetFailedStarts() {}
 }  // namespace mk9::gpu_driver
 
 #endif

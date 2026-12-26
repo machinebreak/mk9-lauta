@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- mk9-lauta (2026-12-25): some phones draw the games smaller, or fewer frames a second, by themselves (Android's "game
+     mode interventions", from Android 12 on). This one runs at 60 always, its rules and its online with them, and
+     lowers its own resolution as much as each phone needs (phone_quality.h): neither. -->
+<game-mode-config
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:allowGameDownscaling="false"
+    android:allowGameFpsOverride="false" />

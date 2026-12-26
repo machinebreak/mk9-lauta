@@ -66,6 +66,13 @@ std::string NetworkType();
 // mk9-lauta (2026-12-22): how the game's processes ended since the last start that asked, for mk9_last_exit.h: a line
 // each, the newest first. A call into Java that reads files: not for the game thread.
 std::string LastExits();
+// mk9-lauta (2026-12-25), for mk9_start_guard.h: the kind of the last end Android knows of ("ok", "memory", "freeze",
+// "crash"; empty: it does not say); and the game started again as StartDetached does it, but after a failure of its own
+// (what the guard left is for the next start to read).
+std::string LastExitKind();
+bool StartAgain(const std::vector<std::string>& args);
+// The disc's image the player chose while Android ended the game behind its picker, once ("": none).
+std::string PickedBefore();
 bool OpenUrl(const std::string& url);
 // mk9-lauta (2026-12-23): the game out of the screen (mk9_background.h; any thread). KeepRunning: a notification says
 // what goes on, and Android lets the process run for it, `minutes` at most (called again, the words change).
@@ -85,6 +92,12 @@ struct ScreenRect {
   bool operator==(const ScreenRect&) const = default;
 };
 const std::vector<ScreenRect>& Cutouts();
+// mk9-lauta (2026-12-26): whether a keyboard is plugged or paired: without one the options leave out what is about its
+// keys. Asked again once a second. The UI thread.
+bool HasKeyboard();
+// mk9-lauta (2026-12-26): GameActivity keeps the logo over the screen until there is a picture in it (true), and again
+// when a window before the game's closes (false). Any thread; it does nothing when it is so already.
+void PictureShown(bool shown);
 // mk9-lauta (2026-12-23): a file the APK carries (its assets, tools/android/build_apk.ps1); empty: none of that name.
 std::vector<char> PackagedFile(const char* name);
 #endif

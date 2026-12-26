@@ -29,7 +29,9 @@
 #include "imgui_internal.h"  // ImGui::RegisterUserTexture
 #include "mk9_overlay_input.h"
 #include "mk9_platform.h"
+#include "online/fight_state.h"
 #include "online/i18n.h"
+#include "online/netplay.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 #include "ui/mk_style.h"
 
@@ -49,7 +51,9 @@ REXCVAR_DEFINE_STRING(mk9_touch_controls, "auto", "MK9",
 REXCVAR_DEFINE_INT32(mk9_touch_opacity, 80, "MK9", "The touch controls' opacity, 10-100 %");
 REXCVAR_DEFINE_INT32(mk9_touch_scale, 100, "MK9", "The touch controls' size, 50-200 %");
 REXCVAR_DEFINE_BOOL(mk9_touch_vibration, true, "MK9", "A short vibration when a touch control is pressed");
-REXCVAR_DEFINE_BOOL(mk9_touch_labels, true, "MK9", "The touch controls' names under them");
+REXCVAR_DEFINE_BOOL(mk9_touch_labels, true, "MK9",
+                    "The touch controls' names under them: the pad's (A, B, X, Y...), which the game's menus use, and in a "
+                    "fight what each does too");
 
 namespace mk9::touch {
 namespace {
@@ -139,26 +143,27 @@ struct Control {
   bool lt, rt;              // the triggers it presses fully
   const char* name;         // in Spanish (T() translates)
   bool labelled;            // its name under it
+  const char* pad;          // what the game's own menus call it (mk9-lauta, 2026-12-26: Label)
 };
 
 // The default layout (docs/android/plan.md 8.1). Units: the screen's height is 1080.
 constexpr uint16_t kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000, kLB = 0x0100, kRB = 0x0200, kStart = 0x0010,
                    kBack = 0x0020;
 constexpr Control kControls[] = {
-    {"stick", 22, kStick, 250, false, 820, 330, 0, false, false, "Palanca", false},
-    {"fp", 0, kButton, 430, true, 600, 150, kX, false, false, "Golpe adelante", true},
-    {"bp", 2, kButton, 250, true, 500, 150, kY, false, false, "Golpe atrás", true},
-    {"fk", 4, kButton, 430, true, 840, 150, kA, false, false, "Patada adelante", true},
-    {"bk", 6, kButton, 250, true, 740, 150, kB, false, false, "Patada atrás", true},
-    {"block", 8, kButton, 100, true, 620, 130, 0, false, true, "Bloqueo", true},
-    {"throw", 10, kButton, 100, true, 410, 110, kRB, false, false, "Agarre", true},
-    {"flip", 12, kButton, 250, true, 300, 100, 0, true, false, "Postura", true},
-    {"xray", 14, kButton, 430, true, 380, 110, 0, true, true, "X-Ray", true},
-    {"tag", 16, kButton, 100, true, 840, 100, kLB, false, false, "Pareja", true},
-    {"pause", 18, kButton, 70, true, 90, 90, kStart, false, false, "Pausa", false},
-    {"menu", 20, kButton, 70, false, 90, 90, kBack | kStart, false, false, "Menú", false},
+    {"stick", 22, kStick, 250, false, 820, 330, 0, false, false, "Palanca", false, ""},
+    {"fp", 0, kButton, 430, true, 600, 150, kX, false, false, "Golpe adelante", true, "X"},
+    {"bp", 2, kButton, 250, true, 500, 150, kY, false, false, "Golpe atrás", true, "Y"},
+    {"fk", 4, kButton, 430, true, 840, 150, kA, false, false, "Patada adelante", true, "A"},
+    {"bk", 6, kButton, 250, true, 740, 150, kB, false, false, "Patada atrás", true, "B"},
+    {"block", 8, kButton, 100, true, 620, 130, 0, false, true, "Bloqueo", true, "RT"},
+    {"throw", 10, kButton, 100, true, 410, 110, kRB, false, false, "Agarre", true, "RB"},
+    {"flip", 12, kButton, 250, true, 300, 100, 0, true, false, "Postura", true, "LT"},
+    {"xray", 14, kButton, 430, true, 380, 110, 0, true, true, "X-Ray", true, "LT+RT"},
+    {"tag", 16, kButton, 100, true, 840, 100, kLB, false, false, "Pareja", true, "LB"},
+    {"pause", 18, kButton, 70, true, 90, 90, kStart, false, false, "Pausa", false, "START"},
+    {"menu", 20, kButton, 70, false, 90, 90, kBack | kStart, false, false, "Menú", false, ""},
     // mk9-lauta (2026-12-22): a message to the room without opening the menu: only in a session (OfferChat)
-    {"chat", 33, kButton, 70, false, 205, 90, 0, false, false, "Chat", false},
+    {"chat", 33, kButton, 70, false, 205, 90, 0, false, false, "Chat", false, ""},
 };
 constexpr int kControlCount = int(std::size(kControls));
 static_assert(kControlCount <= 16, "g_latch_until holds 16 controls");
@@ -571,13 +576,10 @@ void DrawCell(ImDrawList* list, int cell, float cx, float cy, float radius, ImU3
                  tint);
 }
 
-// Whether the controls show now: the setting, an overlay window (it takes the finger as a mouse), a controller.
-bool ShouldShow() {
-  if (g_editing.load(std::memory_order_relaxed)) return true;  // the editor shows them whatever the rest says
+// Whether the player plays with a finger: the setting, a controller.
+bool FingerPlays() {
   const std::string mode = REXCVAR_GET(mk9_touch_controls);
-  if (mode == "off") return false;
-  if (mk9::overlay_input::AnyOpen()) return false;
-  if (mode == "on") return true;
+  if (mode == "off" || mode == "on") return mode == "on";
 #if defined(__ANDROID__)
   // auto: a phone, unless a controller was used after the last touch
   return g_last_touch.load(std::memory_order_relaxed) >= g_last_pad_input.load(std::memory_order_relaxed);
@@ -586,9 +588,16 @@ bool ShouldShow() {
 #endif
 }
 
+// Whether the controls show now: not under an overlay window (it takes the finger as a mouse).
+bool ShouldShow() {
+  if (g_editing.load(std::memory_order_relaxed)) return true;  // the editor shows them whatever the rest says
+  return !mk9::overlay_input::AnyOpen() && FingerPlays();
+}
+
 }  // namespace
 
 bool Visible() { return ShouldShow(); }
+bool Playing() { return FingerPlays(); }
 
 void ClearBand(float top, float bottom, float* left, float* right) {
   if (!g_shown.load(std::memory_order_relaxed)) return;
@@ -712,6 +721,47 @@ void DrawEditorBar() {
   ImGui::End();
 }
 
+// mk9-lauta (2026-12-26): what is under a control. The game's menus, its move lists and its mini-games name the pad's
+// buttons ("A Select", "B Back"), and nothing on the screen said which of these is A: out of a fight each has its letter,
+// in the pad's colours; in one, the letter and what it does there.
+bool InFight() {
+  const int state = netplay::GameState();
+  return (state == fight_state::kStateLoadingFight || state == fight_state::kStatePlay || state == fight_state::kStateFinish) &&
+         !fight_state::Paused();
+}
+
+ImU32 PadColor(const Control& c, int alpha) {
+  switch (c.buttons) {
+    case kA: return IM_COL32(126, 205, 84, alpha);
+    case kB: return IM_COL32(238, 86, 70, alpha);
+    case kX: return IM_COL32(92, 160, 245, alpha);
+    case kY: return IM_COL32(250, 200, 60, alpha);
+    default: return IM_COL32(225, 225, 225, alpha);
+  }
+}
+
+void Label(ImDrawList* list, ImFont* font, const Control& c, const Placed& p, bool fight, int alpha) {
+  if (!font || !*c.pad || (fight && !c.labelled)) return;
+  // the pad's button as the game's own icons show it: a dark disc, longer for LT and the like, its letter in its colour
+  const float size = LabelSize() * (fight ? 1.0f : 1.6f), height = size * 1.2f, gap = size * 0.25f;
+  const ImVec2 pad = font->CalcTextSizeA(size, FLT_MAX, 0, c.pad);
+  const float disc = std::max(height, pad.x + size * 0.6f);
+  const char* name = fight ? T(c.name) : "";
+  const float width = disc + (fight ? gap + font->CalcTextSizeA(size, FLT_MAX, 0, name).x : 0.0f);
+  const float x = std::clamp(p.cx - width / 2, 0.0f, std::max(0.0f, g_width - width));
+  // (out of a fight on the control's own rim: what a menu has below it stays clear)
+  const float y = fight ? p.cy + p.radius + 3 : p.cy + std::max(p.radius * 0.95f - height / 2, p.radius * 0.62f);
+  const float line = y + (height - pad.y) / 2;
+  const ImU32 color = PadColor(c, alpha);
+  list->AddRectFilled(ImVec2(x, y), ImVec2(x + disc, y + height), IM_COL32(14, 12, 12, alpha * 4 / 5), height / 2);
+  list->AddRect(ImVec2(x, y), ImVec2(x + disc, y + height), PadColor(c, alpha * 3 / 5), height / 2, 0, std::max(1.0f, size * 0.06f));
+  list->AddText(font, size, ImVec2(x + (disc - pad.x) / 2, line), color, c.pad);
+  if (fight) {
+    list->AddText(font, size, ImVec2(x + disc + gap + 2, line + 2), IM_COL32(0, 0, 0, alpha * 3 / 4), name);
+    list->AddText(font, size, ImVec2(x + disc + gap, line), IM_COL32(236, 214, 160, alpha), name);
+  }
+}
+
 class TouchDialog final : public renut::gpu::overlay::Dialog {
  public:
   void Draw() override {
@@ -732,7 +782,7 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
     const ImU32 tint = IM_COL32(255, 255, 255, alpha);
     ImDrawList* list = ImGui::GetBackgroundDrawList();
     ImFont* font = renut::gpu::overlay::TitleFont();
-    const float label_size = LabelSize();
+    const bool fight = editing || InFight();
     for (int i = 0; i < kControlCount; ++i) {
       if (!There(i)) continue;
       const Control& c = kControls[i];
@@ -752,13 +802,7 @@ class TouchDialog final : public renut::gpu::overlay::Dialog {
                         selected ? IM_COL32(255, 240, 160, 255) : IM_COL32(240, 190, 60, 200), 48,
                         selected ? 5.0f : 3.0f);
       }
-      if (c.labelled && REXCVAR_GET(mk9_touch_labels)) {
-        const char* text = T(c.name);
-        const ImVec2 size = font ? font->CalcTextSizeA(label_size, FLT_MAX, 0, text) : ImVec2(0, 0);
-        const ImVec2 at(p.cx - size.x / 2, p.cy + p.radius + 2);
-        list->AddText(font, label_size, ImVec2(at.x + 2, at.y + 2), IM_COL32(0, 0, 0, alpha * 3 / 4), text);
-        list->AddText(font, label_size, at, IM_COL32(236, 214, 160, alpha), text);
-      }
+      if (REXCVAR_GET(mk9_touch_labels)) Label(list, font, c, p, fight, alpha);
     }
   }
 };

@@ -31,6 +31,13 @@ bool Installed();
 // files: the file check takes it as well as the disc's.
 bool PatchedSize(std::string_view path, uint64_t size);
 
+// mk9-lauta (2026-12-26), a phone's repair (mk9_installer.h). PortsFile: that file of the game's (Config/Coalesced.ini,
+// Xbox360TOC.txt) is the one the port makes of the disc's, byte for byte. Whole: his own files are as they were installed
+// (true without him). InstallAgain: he is downloaded and installed again at the next start.
+bool PortsFile(const std::filesystem::path& game_root, std::string_view path);
+bool Whole(const std::filesystem::path& game_root);
+void InstallAgain(const std::filesystem::path& game_root);
+
 // Once the game runs (the window exists): without him and without the zip, its download starts on a thread of its own
 // (not in an online session's game nor in a scripted test; mk9_kratos_auto).
 void StartFetch();

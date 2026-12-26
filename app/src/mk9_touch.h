@@ -35,6 +35,10 @@ void Install();
 // out of the buttons' way).
 bool Visible();
 
+// mk9-lauta (2026-12-26): whether the player plays with them, an open window or not: the game's own pictures of the
+// buttons are then the ones under the controls (mk9_button_icons.cpp).
+bool Playing();
+
 // mk9-lauta (2026-12-23): the band of the screen from `top` to `bottom` (pixels), clear of the controls: *left and
 // *right, its ends, moved in as far as those that reach into it (a tablet has them over the picture's corners). As they
 // came while the controls are hidden. The UI thread's.

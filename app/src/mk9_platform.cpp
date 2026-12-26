@@ -39,6 +39,7 @@ extern char** environ;
 #include <SDL3/SDL_system.h>
 #include <SDL3/SDL_timer.h>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 
 #include <rex/string/utf8.h>
@@ -168,7 +169,7 @@ bool ReplaceFile(const std::filesystem::path& from, const std::filesystem::path&
 
 #if defined(__ANDROID__)
 // mk9-lauta (2026-12-15): Android starts the app's processes itself: a game's arguments come in the activity's intent
-// (MK9Activity.getArguments), and a start again goes through it (MK9Activity.restartWith: RestartActivity ends this
+// (GameActivity.getArguments), and a start again goes through it (GameActivity.restartWith: RestartActivity ends this
 // process and starts the game with the new ones). Java strings are UTF-16: the names may have any character.
 namespace {
 
@@ -223,7 +224,7 @@ std::vector<std::string> OwnArguments() {
 }
 
 namespace {
-// MK9Activity's method 'name' with these texts (four at most).
+// GameActivity's method 'name' with these texts (four at most).
 bool CallActivity(const char* name, std::initializer_list<std::string_view> texts = {}) {
   Jni jni;
   if (!jni.type || texts.size() > 4) return false;
@@ -250,7 +251,7 @@ bool InstallPackage(const std::filesystem::path& apk) { return CallActivity("ins
 bool ShareLogs() { return CallActivity("shareLogs"); }
 
 namespace {
-// MK9Activity's method 'name' that takes nothing and gives a string.
+// GameActivity's method 'name' that takes nothing and gives a string.
 std::string ActivityText(const char* name) {
   Jni jni;
   if (!jni.type) return {};
@@ -273,6 +274,10 @@ std::string ThermalState() { return ActivityText("thermalState"); }
 std::string NetworkType() { return ActivityText("networkType"); }
 
 std::string LastExits() { return ActivityText("lastExits"); }
+
+std::string LastExitKind() { return ActivityText("lastExitKind"); }
+
+std::string PickedBefore() { return ActivityText("pickedBefore"); }
 
 bool OpenUrl(const std::string& url) { return CallActivity("openUrl", {url}); }
 
@@ -315,10 +320,27 @@ const std::vector<ScreenRect>& Cutouts() {
   return cutouts;
 }
 
-bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {
+void PictureShown(bool shown) {
+  static std::atomic<bool> is{false};
+  if (is.exchange(shown) != shown) CallActivity(shown ? "pictureShown" : "pictureGone");
+}
+
+bool HasKeyboard() {
+  static bool has = false;
+  static uint64_t next = 0;
+  if (const uint64_t now = SDL_GetTicks(); now >= next) {
+    next = now + 1000;
+    has = CallActivity("hasKeyboard") && rex::cvar::GetFlagByName("mk9_test_no_controllers") != "true";
+  }
+  return has;
+}
+
+namespace {
+// GameActivity's restartWith or startAgain: the game's process ends and another one starts with these arguments.
+bool Restart(const char* method, const std::vector<std::string>& args) {
   Jni jni;
   if (!jni.type) return false;
-  jmethodID restart = jni.env->GetMethodID(jni.type, "restartWith", "([Ljava/lang/String;)Z");
+  jmethodID restart = jni.env->GetMethodID(jni.type, method, "([Ljava/lang/String;)Z");
   jclass string_type = jni.env->FindClass("java/lang/String");
   if (jni.Failed() || !restart || !string_type) return false;
   jobjectArray array = jni.env->NewObjectArray(jsize(args.size()), string_type, nullptr);
@@ -333,6 +355,13 @@ bool StartDetached(const std::filesystem::path&, const std::vector<std::string>&
   jni.env->DeleteLocalRef(string_type);
   return ok;
 }
+}  // namespace
+
+bool StartDetached(const std::filesystem::path&, const std::vector<std::string>& args, const std::filesystem::path&) {
+  return Restart("restartWith", args);
+}
+
+bool StartAgain(const std::vector<std::string>& args) { return Restart("startAgain", args); }
 #else
 #if defined(__APPLE__)
 std::vector<std::string> OwnArguments() {

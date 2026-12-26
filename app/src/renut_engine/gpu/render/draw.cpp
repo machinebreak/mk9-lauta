@@ -124,6 +124,14 @@ REXCVAR_DEFINE_BOOL(sa2_renut_lean_diagnostics, true, "SA2/Renderer",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DECLARE(bool, sa2_renut_neon_compare);  // sa2-nx (2026-10-20): backend/queued.cpp
+#if defined(__ANDROID__)
+constexpr bool kFiniteConstants = true;
+#else
+constexpr bool kFiniteConstants = false;
+#endif
+REXCVAR_DEFINE_BOOL(renut_finite_constants, kFiniteConstants, "MK9/Renderer",
+                    "An infinite shader constant is sent as the largest number of its sign: zero times it is zero, as on "
+                    "the console, and not something each GPU shows in its own way. The default on phones");
 
 #if defined(_WIN32)
 #include <excpt.h>
@@ -133,6 +141,7 @@ REXCVAR_DECLARE(bool, sa2_renut_neon_compare);  // sa2-nx (2026-10-20): backend/
 namespace renut::gpu {
 
 ChainHint g_chain_hint;  // sa2-nx (2026-10-20): draw.h
+uint64_t g_draws_made = 0;  // mk9-lauta (2026-12-25): draw.h
 
 // mk9-nx (2026-11-09): guest memory read long after the draw named it (guest_memory.h, QuietGuestFaultScope).
 void NoteGoneGuestRead(const char *what, const void *guest, u32 bytes, uint64_t shader_hash) {
@@ -301,6 +310,7 @@ static_assert(offsetof(SharedConstants, screen_offset) == 544);
 static_assert(offsetof(SharedConstants, screen_scale) == 568);
 static_assert(offsetof(SharedConstants, screen_space) == 968);
 static_assert(offsetof(SharedConstants, alpha_test_func) == 556);
+static_assert(offsetof(SharedConstants, depth_remap) == kDepthRemapWord * 4);
 static_assert(offsetof(SharedConstants, vertex_fetch_data) == 560);
 static_assert(offsetof(SharedConstants, vertex_fetch_slots) == 576);
 static_assert(offsetof(SharedConstants, memexport_address) == 960);
@@ -725,7 +735,11 @@ public:
   }
 
 private:
+#if defined(__ANDROID__)
+  static constexpr uint64_t kChunkSize = 16ull << 20;  // mk9-lauta (2026-12-25): a fight keeps some 10 MB
+#else
   static constexpr uint64_t kChunkSize = 64ull << 20;
+#endif
   static constexpr uint64_t kAlign = 256;
 
   struct Chunk {
@@ -1570,7 +1584,8 @@ ViewportState ComputeViewportSlow(const GuestDevice &device, const Targets &t) {
   // drivers clamped every depth to 1, so what came last covered the rest: no fighters and no rocks in a fight, only
   // the sky, the floor and the fighters' shadows (a player's low-end PC on Direct3D 12, 2026-11-15). The vertex
   // shaders apply the range there (shader_common.h g_DepthRemap), and the host viewport spans 0-1.
-  if (!UsesVulkanBindings()) {
+  // (2026-12-26) And so do they with Qualcomm's drivers from before 2023 (spirv_adapt.h, depth_range_word).
+  if (!UsesVulkanBindings() || draw_sets::DepthRangeInShaders()) {
     vs.depth_remap[0] = max_z - min_z;
     vs.depth_remap[1] = min_z;
     min_z = 0.0f;
@@ -1739,6 +1754,14 @@ u32 GroupRegisters(const u32 used[8], u32 group) {
   return (used[group / 8] >> (group % 8 * 4)) & 0xFu;
 }
 
+// mk9-lauta (2026-12-25): an infinite constant becomes the largest number of its sign. The console's GPU takes zero times
+// anything as zero; elsewhere zero times infinity is no number, which a PC's GPU makes a zero of where the shader clamps it
+// and some phones' do not: a black sky on a Mali-G615 (another game's port, on this renderer).
+template <size_t kLanes> void FiniteLanes(u32 (&lanes)[kLanes]) {
+  for (u32 &lane : lanes)
+    lane = (lane & 0x7FFFFFFFu) == 0x7F800000u ? lane - 1 : lane;
+}
+
 // The registers a shader reads ('used', ShaderCacheEntry::floatConstants) as a
 // little-endian upload of all 256, reusing the last upload on this command list
 // when it holds them with the same bytes. Only the groups holding a register
@@ -1804,6 +1827,7 @@ UploadAllocation UploadFloatConstants(const FloatConstants &constants, const u32
   if (!alloc)
     return alloc;
   auto *out = static_cast<u8 *>(alloc.cpu);
+  static const bool finite = REXCVAR_GET(renut_finite_constants);
   // banjo-nx (2026-10-18): register 256, zero (pass bonerow of tools/deko3d_glsl_opt.py), for a shader that indexes.
   if (need > 256 * 16)
     std::memset(out + 256 * 16, 0, kFloatConstantsUboBytes - 256 * 16);
@@ -1816,6 +1840,8 @@ UploadAllocation UploadFloatConstants(const FloatConstants &constants, const u32
     std::memcpy(last.bytes + group * kConstantGroupBytes, lanes, kConstantGroupBytes);
     for (u32 &lane : lanes)
       lane = std::byteswap(lane);
+    if (finite)
+      FiniteLanes(lanes);
     std::memcpy(out + group * kConstantGroupBytes, lanes, kConstantGroupBytes);
   }
   // Every register of those groups is in the upload, with the bytes it has
@@ -1829,7 +1855,11 @@ UploadAllocation UploadFloatConstants(const FloatConstants &constants, const u32
       const ShaderLiteral &l = g_shaderLiterals[literals->literalOffset + i];
       if (l.reg >= 256)
         continue;
-      std::memcpy(out + l.reg * 16, l.value, 16);
+      u32 value[4];
+      std::memcpy(value, l.value, 16);
+      if (finite)
+        FiniteLanes(value);
+      std::memcpy(out + l.reg * 16, value, 16);
       last.valid[l.reg / 32] &= ~(1u << (l.reg % 32));
     }
   }
@@ -2235,7 +2265,7 @@ void FillTextures(const GuestDevice &device, u32 fetch_mask, SharedConstants &sc
         index |= kStackedLayerWrapBit;
     }
     sc.texture_indices[dim][r] = index;
-    sc.sampler_indices[r] = SamplerWord(SamplerSlotLocked(fetch, binding.lod_scale));
+    sc.sampler_indices[r] = SamplerWord(SamplerSlotLocked(fetch, binding.lod_scale, binding.skip_levels));
     // mk9-lauta (2026-12-23): said once each: half the phones' GPUs do not filter a 32-bit float (docs/android/gpus.md)
     if (fx.float_sampled) {
       static bool said[2] = {};
@@ -3165,6 +3195,9 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
   u32 copy_count = 0;
   u32 total = 16;
   bool any_exported = false;
+  // mk9-lauta (2026-12-25): from a storage buffer (phones), the chunk itself: no export's window is one (no pipeline of
+  // this game writes memory from a shader).
+  const bool from_buffer = IsVulkan() && draw_sets::FetchesFromBuffer();
   const u32 up_fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(0);
   for (u32 bit = 0; bit < 32; ++bit) {
     if (!(mask & (1u << bit)))
@@ -3185,7 +3218,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     if (!c.src)
       c.size = 0;
     c.size = std::min(c.size, kMaxFetchCopyBytes);
-    if (c.size && FetchFromExportWindow(device, call, index, c.export_slot, c.export_offset))
+    if (c.size && !from_buffer && FetchFromExportWindow(device, call, index, c.export_slot, c.export_offset))
       any_exported = c.exported = true;
     copies[copy_count++] = c;
     total += (c.size + 15u) & ~15u;
@@ -3305,14 +3338,14 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
       const u32 canary[4] = {serial, ~serial, u32(chunk_offset) + offset, 0x4D4B3943u};
       std::memcpy(static_cast<u8 *>(alloc.cpu) + offset, canary, sizeof(canary));
       // (the depth range's words on Direct3D 12: the canary only where SPIR-V reads them, not the range)
-      if (UsesVulkanBindings()) {
+      if (UsesVulkanBindings() && !draw_sets::DepthRangeInShaders()) {
         std::memcpy(&sc.depth_remap[0], &canary[0], 4);
         std::memcpy(&sc.depth_remap[1], &canary[2], 4);
       }
     }
     alloc.ref.offset = 0;
     alloc.gpu_address = alloc.gpu_address ? alloc.gpu_address - chunk_offset : 0;
-    sc.vertex_fetch_data = alloc.gpu_address;
+    sc.vertex_fetch_data = from_buffer ? 0 : alloc.gpu_address;
     // banjo-nx: the whole chunk from its start (the base), all of it allocated memory: the same for every draw of the
     // chunk, so draws keep the same SharedConstants (banjo_renut_shared_dedupe). 0 for a draw with no copies (its
     // shaders fetch nothing from memory).
@@ -3516,6 +3549,8 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
   // without the test (7) no compare and no discard, and the GPU tests depth before the pixel shader.
   if (ps && banjo::renut_gpu::AlphaSpecOn())
     key.alpha_func = alpha_test_func + 1;
+  if (ps && draw_sets::OpaqueShaders())  // mk9-lauta (2026-12-26)
+    key.alpha_func = OpaqueAlphaFunc(key, alpha_test_func + 1);
   // banjo-nx (2026-10-20, in-run A/B targets 15 / 16): in the off half of banjo_deko3d_light_branch's or
   // banjo_deko3d_gpr32's A/B the pipelines are built without its constant (911 / 910): keys of their own (reserved
   // bits 0 / 1), so both halves' pipelines stay built. 0 otherwise (the keys as before).
@@ -4589,10 +4624,16 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     return false;
   SyncBound(s);
 
-  plume::RenderShader *host_vs = GetHostShader(vs);
-  plume::RenderShader *host_ps = ps ? GetHostShader(ps) : nullptr;
-  if (!host_vs || (ps && !host_ps))
-    return false;  // missing from the shader cache (captured for the next build)
+  plume::RenderShader *host_vs = nullptr, *host_ps = nullptr;
+  if (draw_sets::OwnShaders()) {  // mk9-lauta (2026-12-26): each pipeline's are its own
+    if (!vs->entry || (ps && !ps->entry))
+      return false;
+  } else {
+    host_vs = GetHostShader(vs);
+    host_ps = ps ? GetHostShader(ps) : nullptr;
+    if (!host_vs || (ps && !host_ps))
+      return false;  // missing from the shader cache (captured for the next build)
+  }
 
   // sa2-nx (2026-10-20, sa2_renut_chain_reuse): the previous chain draw's targets when the device's target words (bytes
   // 12816-12835) did not change, no target was built, retired or rebound since (the surface epoch), and the targets'
@@ -4948,6 +4989,14 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   sc.resolution_scale = targets.scale.Factor();
   std::memcpy(sc.pixel_origin, viewport.pixel_origin, sizeof(sc.pixel_origin));  // Renut upstream 574b488
   std::memcpy(sc.depth_remap, viewport.depth_remap, sizeof(sc.depth_remap));  // mk9-lauta: Direct3D 12's depth range
+  // mk9-lauta (2026-12-26, draw_sets::DepthNudge): a pass that draws a surface again over its own depth (greater or
+  // equal, less or equal) is a hair nearer than the first one, which writes the depth alone; one that writes none, two:
+  // it may come after one of those.
+  if (const float nudge = draw_sets::DepthNudge(); nudge != 0.0f && targets.depth && targets.color_count) {
+    const u32 dc = dev.m_ControlPacket.DepthControl, test = (dc >> 4) & 7;
+    if ((dc & 2) && (test == 3 || test == 6) && (u32(dev.m_ValuesPacket.ColorMask) & 0xFFFF))
+      sc.depth_remap[1] += (test == 6 ? nudge : -nudge) * ((dc & 4) ? 1.0f : 2.0f);
+  }
   if (call.primitive == kPointList) {
     // PA_SU_POINT_SIZE: height 0-15, width 16-31, half the size in 12.4 fixed
     // point (SetRenderState_PointSize 0x8264C6C0 stores the size * 8);
@@ -5309,9 +5358,15 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
         g_bound.shared_words_set = false;
       }
 #endif
-      BindConstantSet(cmd, ConstantsSet(kVertexConstantsSet), vs_alloc.float_constants_set, vs_alloc.ref.offset);
-      BindConstantSet(cmd, ConstantsSet(kPixelConstantsSet), ps_alloc.float_constants_set, ps_alloc.ref.offset);
-      BindConstantSet(cmd, ConstantsSet(kSharedConstantsSet), sc_alloc.shared_constants_set, sc_alloc.ref.offset);
+      BindConstantSet(cmd, ConstantsSet(kVertexConstantsSet), vs_alloc.vertex_constants_set, vs_alloc.ref.offset);
+      BindConstantSet(cmd, ConstantsSet(kPixelConstantsSet), ps_alloc.pixel_constants_set, ps_alloc.ref.offset);
+      plume::RenderDescriptorSet *shared_set = sc_alloc.shared_constants_set;
+      if (fetch_mask && fetch_alloc.ref.ref != sc_alloc.ref.ref && IsVulkan() && draw_sets::FetchesFromBuffer()) {
+        shared_set = Video::UploadsLocked().SharedConstantsSet(sc_alloc.ref.ref, fetch_alloc.ref.ref);
+        if (!shared_set)
+          return false;
+      }
+      BindConstantSet(cmd, ConstantsSet(kSharedConstantsSet), shared_set, sc_alloc.ref.offset);
     }
   } else {
     SetRootDescriptor(cmd, vs_alloc.ref, kDrawRootVertexConstants);
@@ -5379,6 +5434,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       targets.depth->stencil_used = true;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   }
   Video::NoteDrawLocked();  // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the open list's draws
+  ++g_draws_made;  // mk9-lauta (2026-12-25)
   if (geometry.indexed) {
     SetIndexBuffer(cmd, geometry.index_view);
     // banjo-nx: instanced for a tessellation grid (banjo_gpu_tess_grid); 1 for every other indexed draw.
@@ -5551,6 +5607,29 @@ namespace {
 // through the 8-bit view of that EDRAM, then adds the glow particles through a
 // 16-bit float view; the float target kept the frames before, and the glow
 // piled up into drips.
+// mk9-lauta (2026-12-26): the stencil's clear in the open pass, drawn (draw_sets::ClearsRace).
+bool DrawStencilClear(const Targets &t, const plume::RenderRect &host_rect, u32 stencil) {
+  auto &s = State();
+  if (!s.stencil_clear_pipeline || t.color_count != 1 || t.colors[0]->samples != plume::RenderSampleCount::COUNT_1 ||
+      t.colors[0]->format != plume::RenderFormat::R8G8B8A8_UNORM || t.depth->format != DepthTargetFormat())
+    return false;
+  plume::RenderCommandList *cmd = s.command_list;
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(t.scale.Size(t.width)), float(t.scale.Size(t.height))));
+  cmd->setScissors(host_rect);
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setPipeline(s.stencil_clear_pipeline.get());
+  cmd->setStencilReference(stencil);
+  UtilityPush push{};  // (present_vs reads it, and nothing reads a texture)
+  push.scale[0] = push.scale[1] = 1.0f;
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  // The draw path binds its own layout, pipeline and viewport again.
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+  g_bound.viewport_set = false;
+  return true;
+}
+
 void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, const float color[4],
                   float depth, u32 stencil) {
   if (banjo::renut_gpu::ResolveTraceOn()) {
@@ -5593,6 +5672,16 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   plume::RenderCommandList *cmd = State().command_list;
   const plume::RenderRect host_rect = ScaleRect(rect, t.scale);
   const plume::RenderColor clear_color(color[0], color[1], color[2], color[3]);
+  if (cmd->passDraws && draw_sets::ClearsRace()) {  // mk9-lauta (2026-12-26): a clear after draws in the same pass
+    if (t.depth && (flags & 0x3F) == 0x20 && DrawStencilClear(t, host_rect, stencil & 0xFF)) {
+      ++t.depth->writes;
+      return;
+    }
+    cmd->setFramebuffer(nullptr);  // it opens the next one
+    g_bound.framebuffer = nullptr;
+    if (!BindTargets(t))
+      return;
+  }
   // banjo-nx (2026-10-19, render-thread proposal 20): scratch vectors kept between clears (render thread only).
   static std::vector<HostSurface *> aliases;
   static std::vector<HostSurface *> found;
@@ -6419,8 +6508,8 @@ bool ReadRenderTargetLocked(const u8 *device_state, u32 source, u32 &width, u32 
   push.texture_index = slot;
   push.width = width;
   push.height = height;
-  push.scale_numerator = RenderScale::kNumerators[scale.code];
-  push.scale_denominator = RenderScale::kDenominators[scale.code];
+  push.scale_numerator = scale.Numerator();
+  push.scale_denominator = scale.Denominator();
   cmd->setComputePushConstants(0, &push, 0, sizeof(push));  // banjo-nx: the size (the record worker copies it)
   cmd->dispatch((width + 7) / 8, (height + 7) / 8, 1);
   cmd->barriers(plume::RenderBarrierStage::COPY,

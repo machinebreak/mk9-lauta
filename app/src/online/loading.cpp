@@ -138,6 +138,8 @@ bool DeadLinker(uint8_t* base, uint32_t archive, uint32_t object) {
 
 uint64_t DeadLinkers() { return g_dead_linkers; }
 
+uint32_t Pending(const uint8_t* base) { return Load32(base, kAsyncPackagesNum); }
+
 bool InFlush() { return g_flush_depth > 0; }
 
 bool Enabled() { return REXCVAR_GET(mk9_flush_loads); }
@@ -174,6 +176,7 @@ void FlushPending(PPCContext& ctx, uint8_t* base) {
   if (ms > g_longest_ms) g_longest_ms = ms;
   REXLOG_INFO("[loading] {} package(s) finished at the frame's start in {:.1f} ms ({} flushes, {} packages, "
               "{:.0f} ms so far; longest {:.1f} ms)", pending, ms, g_flushes, g_packages, g_ms, g_longest_ms);
+  if (g_flush_depth == 0) mk9::netplay::PackagesIn();
 }
 
 }  // namespace mk9::loading
@@ -184,9 +187,10 @@ void FlushPending(PPCContext& ctx, uint8_t* base) {
 // UObject::FlushAsyncLoading, whoever calls it (the game, FlushPending, a collection's flush): counted, so a collection
 // started from inside a load (a package's completion callback) does not flush again from inside it (InFlush).
 REX_HOOK_RAW(sub_8272EC30) {
+  const uint32_t pending = mk9::loading::Pending(base);
   ++mk9::loading::g_flush_depth;
   __imp__sub_8272EC30(ctx, base);
-  --mk9::loading::g_flush_depth;
+  if (--mk9::loading::g_flush_depth == 0 && pending) mk9::netplay::PackagesIn();
 }
 
 extern "C" REX_FUNC(__imp__sub_827070D8);
@@ -203,6 +207,7 @@ REX_HOOK_RAW(sub_82730F70) {
     REXLOG_INFO("[loading] package '{}' asked for at frame {}", name, mk9::online::CurrentFrame());
   }
   if (!mk9::netplay::AboutToLoad(name.c_str())) return;
+  mk9::netplay::PackageAsked(base, name);
   mk9::snapshot::SyncTestStop(("a package load (" + name + ")").c_str());
   __imp__sub_82730F70(ctx, base);
 }

@@ -35,7 +35,7 @@ public class AwayService extends Service {
 
     private PowerManager.WakeLock awake;
     private final Runnable end = () -> {
-        Log.i(MK9Activity.TAG, "the longest time in the background is over");
+        Log.i(GameActivity.TAG, "the longest time in the background is over");
         wanted = false;
         stopSelf();
     };
@@ -57,7 +57,7 @@ public class AwayService extends Service {
                     app.startForegroundService(new Intent(app, AwayService.class));
                     starting = true;
                 } catch (RuntimeException e) {
-                    Log.w(MK9Activity.TAG, "Android does not let the game go on in the background", e);
+                    Log.w(GameActivity.TAG, "Android does not let the game go on in the background", e);
                 }
             }
         });
@@ -91,8 +91,7 @@ public class AwayService extends Service {
 
     private static Notification.Builder build(Context app, String channel, String withTitle, String withText) {
         // as the launcher's icon does: the game as it was
-        Intent open = new Intent(app, MK9Activity.class).setAction(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent open = StartActivity.asTheIcon(app);
         return new Notification.Builder(app, channel)
                 .setSmallIcon(R.drawable.ic_notice)
                 .setColor(0xFFC4972F)
@@ -128,7 +127,7 @@ public class AwayService extends Service {
         try {
             show();
         } catch (RuntimeException e) {
-            Log.w(MK9Activity.TAG, "no notification: the game cannot go on in the background", e);
+            Log.w(GameActivity.TAG, "no notification: the game cannot go on in the background", e);
             wanted = false;
         }
         if (!wanted) {
@@ -143,7 +142,7 @@ public class AwayService extends Service {
         awake.acquire(longestMs);
         MAIN.removeCallbacks(end);
         MAIN.postDelayed(end, longestMs);
-        Log.i(MK9Activity.TAG, "the game goes on in the background: " + title);
+        Log.i(GameActivity.TAG, "the game goes on in the background: " + title);
         return START_NOT_STICKY;  // ended by Android with the game: there is nothing to go on with
     }
 

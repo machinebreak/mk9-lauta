@@ -58,6 +58,9 @@ REXCVAR_DEFINE_INT32(mk9_async_compile_boost, 0x3A, "MK9/Renderer",
 #include <io.h>  // _commit
 #else
 #include <unistd.h>  // fsync
+#if defined(__ANDROID__)
+#include <sys/resource.h>  // setpriority
+#endif
 #endif
 
 #if defined(_WIN32)
@@ -70,6 +73,7 @@ REXCVAR_DEFINE_INT32(mk9_async_compile_boost, 0x3A, "MK9/Renderer",
 #include <windows.h>
 #endif
 
+#include "mk9_start_guard.h"  // mk9-lauta (2026-12-25)
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/render/draw_sets.h"  // mk9-lauta (2026-12-22)
 #include "renut_engine/gpu/render/format.h"
@@ -81,25 +85,42 @@ REXCVAR_DEFINE_INT32(mk9_async_compile_boost, 0x3A, "MK9/Renderer",
 #include <plume_deko3d.h>  // mk9-nx (2026-10-25): Deko3DSetCompileProbe
 #endif
 
-REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.bin", "Nuts&Bolts/Graphics",
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-26): under another name than the betas': a draw without the alpha test asks for another pipeline now
+// (OpaqueAlphaFunc), so what they noted is not asked for any more. (LoadList deletes theirs.)
+constexpr char kOwnList[] = "pipeline_list_2.bin", kOldList[] = "pipeline_list.bin";
+#else
+constexpr char kOwnList[] = "pipeline_list.bin";
+#endif
+REXCVAR_DEFINE_STRING(renut_pipeline_list, kOwnList, "Nuts&Bolts/Graphics",
                       "The pipelines the renderer has built, which it builds ahead of use at the "
                       "next start (delete it to start over)");
 REXCVAR_DEFINE_INT32(mk9_pipeline_workers, 0, "MK9/Renderer",
                      "How many threads prepare the graphics pipelines at once. 0: what the processor allows (up to 4), "
-                     "or one on a phone, whose drivers have crashed with several at once. 1: never two at once, on any "
-                     "thread. Takes effect after a restart")
+                     "or one on a phone, whose drivers have crashed with several at once (but Turnip's: up to 3). 1: never "
+                     "two at once, on any thread. Takes effect after a restart")
     .range(0, 8)
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_INT32(mk9_prebuild_keep, -1, "MK9/Renderer",
                      "The pipelines built ahead from the list: 1 = kept until a draw asks for them; 0 = let go once built "
                      "(Vulkan: the driver's cache keeps their code, so making one again takes little), which holds less "
                      "memory: of those a fight builds some are never drawn with. -1 = kept, but on a phone with less than "
-                     "6 GB of memory. Takes effect after a restart")
+                     "8 GB of memory. Takes effect after a restart")
     .range(-1, 1)
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+#if defined(__ANDROID__)
+constexpr bool kPipelinesGeneric = false;
+#else
+constexpr bool kPipelinesGeneric = true;
+#endif
+REXCVAR_DEFINE_BOOL(mk9_pipelines_generic, kPipelinesGeneric, "MK9/Renderer",
+                    "A draw whose specialised pipeline (banjo_gpu_bool_spec) is not made yet takes the generic one, made "
+                    "at once, until a worker makes its own; false: it makes its own at once, half the work for a phone, "
+                    "whose driver makes them one at a time")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_INT32(mk9_test_prebuild_sleep_ms, 0, "MK9/Renderer",
-                     "Tests: a listed pipeline's build first waits this many milliseconds (a first start with the "
-                     "driver's cache empty: a fight's start then waits for them, mk9_prebuild_wait_s). 0 = none")
+                     "Tests: each pipeline's build first waits this many milliseconds (a first start with the driver's "
+                     "cache empty: a fight's start then waits for the listed ones, mk9_prebuild_wait_s). 0 = none")
     .range(0, 1000);
 REXCVAR_DEFINE_STRING(mk9_pipeline_use_log, "", "MK9/Renderer",
                       "Tests: a file that gets each pipeline the draws ask for and, in <file>.shaders, each shader the "
@@ -336,8 +357,24 @@ uint32_t OutputTrimMask(const PipelineKey &key) {
 
 namespace {
 
+PipelineKey StoredKey(const PipelineKey &key);  // (the same in every run: below)
+
+// mk9-lauta (2026-12-26): how the key's draws use its pixel shader (shader_library.h).
+PixelShaderUse PixelUse(const PipelineKey &key) {
+  if (key.alpha_func == 8 && draw_sets::OpaqueShaders())
+    return PixelShaderUse::Opaque;
+  if (!draw_sets::LateStencil() || key.depth_format == plume::RenderFormat::UNKNOWN)
+    return PixelShaderUse::Whole;
+  // RB_DEPTHCONTROL: the stencil on (bit 0), with an operation other than keep on a face that is drawn (11-19; 23-31 with
+  // bit 7), and the depth tested and written (bits 1, 2)
+  const u32 dc = key.depth_control;
+  const bool stencil_writes = (dc & 1u) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0 &&
+                              (((dc >> 11) & 0x1FF) != 0 || ((dc & 0x80) && ((dc >> 23) & 0x1FF) != 0));
+  return stencil_writes && (dc & 6u) != 6u ? PixelShaderUse::LateTests : PixelShaderUse::Whole;
+}
+
 // Any thread: reads only what device creation set up.
-std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const PipelineInputs &inputs) {
+std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const PipelineInputs &inputs, bool again = false) {
   // banjo-nx (a test, banjo_renut_diag_build_delay_ms): console-slow compiles on the PC.
   if (const int delay = banjo::renut_gpu::DiagBuildDelayMs())
     std::this_thread::sleep_for(std::chrono::milliseconds(delay));
@@ -345,26 +382,50 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   auto &s = State();
   const HostVertexLayout &layout = *inputs.layout;
 
+  // mk9-lauta (2026-12-26): plume's barriers have the images ready for the pixel shaders (SetVulkanExactStages). No
+  // vertex shader of the phones' list reads one; 38 of the game's could.
+  if (static_cast<const ShaderCacheEntry *>(key.vertex_shader)->textureFetchMask && IsVulkan())
+    plume::SetVulkanExactStages(false);
+
   plume::RenderGraphicsPipelineDesc desc;
   desc.pipelineLayout = s.draw_layout.get();
   desc.vertexShader = inputs.vertex_shader;
   desc.pixelShader = inputs.pixel_shader;
-  // mk9-lauta (2026-12-22): on the GPUs that take fewer vectors between the two than the recompiled shaders have
-  std::unique_ptr<plume::RenderShader> fitted;
-  if (IsVulkan() && draw_sets::FitsShaders() && key.pixel_shader) {
-    const uint32_t read = ShaderInputLocations(*static_cast<const ShaderCacheEntry *>(key.pixel_shader));
-    if (read != 0) {  // (inputs.vertex_shader has none: as a depth-only draw takes it)
-      fitted = CreateCachedShader(s.device.get(), *static_cast<const ShaderCacheEntry *>(key.vertex_shader), read);
-      if (!fitted)
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): what a phone's driver is making, for the next start to know if it dies doing it: one that
+  // killed it is left out (mk9_start_guard.h). (2026-12-26: its shaders too: PowerVR's compiler starts with those)
+  const mk9::start_guard::Making making(HashKey(StoredKey(key)));
+  if (!making.allowed())
+    return nullptr;
+#endif
+  // mk9-lauta (2026-12-26): shaders of its own (draw_sets::OwnShaders): the pixel shader as these draws use it; and the
+  // vertex shader (2026-12-22) with the outputs that one reads, on the GPUs that take fewer vectors between the two than
+  // the recompiled shaders have, or do better with fewer.
+  std::unique_ptr<plume::RenderShader> own_vertex, own_pixel;
+  if (draw_sets::OwnShaders()) {
+    uint32_t read = 0;  // (none for a draw without a pixel shader)
+    if (const auto *ps = static_cast<const ShaderCacheEntry *>(key.pixel_shader)) {
+      own_pixel = CreateCachedShader(s.device.get(), *ps, 0, PixelUse(key));
+      if (!own_pixel)
         return nullptr;
-      desc.vertexShader = fitted.get();
+      desc.pixelShader = own_pixel.get();
+      read = ShaderInputLocations(*ps);
     }
+    own_vertex = CreateCachedShader(s.device.get(), *static_cast<const ShaderCacheEntry *>(key.vertex_shader), read);
+    if (!own_vertex)
+      return nullptr;
+    desc.vertexShader = own_vertex.get();
   }
   if (key.rectangle_list)
     desc.geometryShader = s.rectangle_list_gs.get();
   if (key.point_sprite)
     desc.geometryShader = s.point_sprite_gs.get();
   desc.primitiveTopology = key.topology;
+  // mk9-lauta (2026-12-26): no draw's indices hold a cut (PrepareGeometry, draw.cpp: they start at 0 and are of 32 bits
+  // when one is past 0xFFFE), and Dolphin leaves it off on Arm's and Qualcomm's drivers, where it does not work.
+#if defined(__ANDROID__)
+  desc.stripCuts = false;
+#endif
 
   // PA_SU_SC_MODE_CNTL: cull front 0, cull back 1, front face clockwise 2.
   // Points have no facing; their sprites are never culled.
@@ -454,7 +515,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
       spec[spec_count++] = plume::RenderSpecConstant(902, 1);  // the test: trimmed channels 60000
   }
   // banjo-nx (banjo_deko3d_alpha_spec, 2026-10-18): the alpha test's function (+1), constant 903 of the deko3d GLSL.
-  if (key.alpha_func)
+  // (mk9-lauta, 2026-12-26: the SPIR-V has none: PixelUse)
+  if (key.alpha_func && !IsVulkan())
     spec[spec_count++] = plume::RenderSpecConstant(903, key.alpha_func);
   // banjo-nx (banjo_deko3d_tess_spec, 2026-10-18): not a tessellated draw: the vertex shader's patch kind is 0
   // (SharedConstants.tessellation[0], constant 904 + 1). Decided by the key: no new pipelines.
@@ -554,6 +616,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
     desc.inputElementsCount = uint32_t(read.size());
   }
 
+  if (const int32_t sleep_ms = REXCVAR_GET(mk9_test_prebuild_sleep_ms); sleep_ms > 0 && !again)  // mk9-lauta: tests
+    std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
   auto pipeline = s.device->createGraphicsPipeline(desc);
   if (GraphicsPipelineCreated(pipeline.get())) {
     // Names the guest shaders in captures.
@@ -701,7 +765,9 @@ bool DecodeRecord(const char *data, size_t size, Job &job) {
     job.key.blend_skip = 0;
   if (!banjo::renut_gpu::OutputTrimOn())
     job.key.output_trim = 0;
-  if (!banjo::renut_gpu::AlphaSpecOn())
+  if (draw_sets::OpaqueShaders())  // mk9-lauta (2026-12-26): as MakeKey has it (draw.cpp)
+    job.key.alpha_func = OpaqueAlphaFunc(job.key, job.key.alpha_func);
+  else if (!banjo::renut_gpu::AlphaSpecOn())
     job.key.alpha_func = 0;
   if (!banjo::renut_gpu::BoolSpecOn()) {
     std::memset(job.key.bool_mask, 0, sizeof(job.key.bool_mask));
@@ -855,6 +921,10 @@ std::vector<std::unique_ptr<Job>> LoadList() {
   }
   g_list.listed = seen;
   const size_t packaged_jobs = jobs.size();
+  {
+    std::error_code ec;
+    std::filesystem::remove(banjo::renut_gpu::NextToExecutable(kOldList), ec);
+  }
 #endif
   const std::filesystem::path path = banjo::renut_gpu::NextToExecutable(REXCVAR_GET(renut_pipeline_list));
   std::ifstream in(path, std::ios::binary);
@@ -955,6 +1025,8 @@ struct Prebuild {
   bool stop = false;
   bool started = false;          // banjo-nx: the workers were started (StartWorkersLocked)
   size_t let_go = 0;             // mk9-lauta (2026-12-23): built and left to the driver's cache (KeepPrebuilt)
+  bool holding = false;          // mk9-lauta (2026-12-26): some to let go of, once no more are built for a while
+  bool hurry = false;            // mk9-lauta (2026-12-26): the game waits for them (WaitPrebuildIdle)
   // Host shaders for the queued jobs, shared by the workers; freed whenever the
   // queue runs dry (the pipelines keep their own compiled copies).
   std::unordered_map<const ShaderCacheEntry *, std::unique_ptr<plume::RenderShader>> shaders;
@@ -981,6 +1053,10 @@ plume::RenderShader *PrebuildShader(const ShaderCacheEntry *entry) {
 
 // mk9-lauta (2026-12-23, mk9_prebuild_keep): whether what is built ahead stays built until a draw asks for it. A phone
 // with little memory only leaves it in the driver's cache (cache/renut_pipelines.bin): the draw makes it again from there.
+// (2026-12-26) But not at once: a stage's are the ones its first picture asks for, moments after the wait for them
+// (netplay.cpp WaitForGraphics). What no draw has taken 30 seconds after the last one was built is let go of.
+constexpr auto kHoldPrebuilt = std::chrono::seconds(30);
+
 bool KeepPrebuilt() {
   static const bool keep = [] {
     if (!banjo::renut_gpu::DriverPipelineCacheOn())
@@ -988,8 +1064,9 @@ bool KeepPrebuilt() {
     if (const int32_t asked = REXCVAR_GET(mk9_prebuild_keep); asked >= 0)
       return asked != 0;
 #if defined(__ANDROID__)
-    // What the kernel holds back is not in it: a phone of 6 GB says some 5.5, one of 4 some 3.7
-    return uint64_t(sysconf(_SC_PHYS_PAGES)) * uint64_t(sysconf(_SC_PAGESIZE)) >= (uint64_t(9) << 29);
+    // What the kernel holds back is not in it: a phone of 8 GB says some 7.4, one of 6 some 5.5. mk9-lauta (2026-12-25):
+    // those of 6 too (4.5 GB before): a fight draws with a tenth of what its list builds
+    return uint64_t(sysconf(_SC_PHYS_PAGES)) * uint64_t(sysconf(_SC_PAGESIZE)) >= (uint64_t(13) << 29);
 #else
     return true;
 #endif
@@ -999,17 +1076,94 @@ bool KeepPrebuilt() {
 
 bool Specialised(const PipelineKey &key);
 
+// How a listed pipeline is, for a draw that asks for it.
+enum class ListedState { NotListed, NotStarted, Building, Done };
+
+// mk9-lauta (2026-12-26): where the driver makes one pipeline at a time, a draw that has to make its own (the first picture
+// of a stage asks for dozens) does not take turns with what is made ahead: the workers wait until no draw has made one for
+// a moment.
+std::atomic<int64_t> g_draws_until_ms{0};
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::atomic<uint32_t> g_draws_made{0}, g_draws_made_us{0};
+
+std::atomic<uint32_t> g_draws_unlisted{0}, g_draws_again{0};
+
+struct DrawMakesPipeline {
+  const std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+  explicit DrawMakesPipeline(ListedState listed) {
+    g_draws_until_ms.store(INT64_MAX, std::memory_order_relaxed);
+    g_draws_made.fetch_add(1, std::memory_order_relaxed);
+    if (listed == ListedState::NotListed)
+      g_draws_unlisted.fetch_add(1, std::memory_order_relaxed);
+    if (listed == ListedState::Done)
+      g_draws_again.fetch_add(1, std::memory_order_relaxed);
+  }
+  ~DrawMakesPipeline() {
+    g_draws_until_ms.store(NowMs() + 50, std::memory_order_relaxed);
+    g_draws_made_us.fetch_add(
+        u32(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - since).count()),
+        std::memory_order_relaxed);
+  }
+};
+
+// What was built ahead and no draw has taken goes, but for the specialised ones the draws ask for by themselves
+// (SpecialisedPipeline). Requires g_prebuild.mutex, which it leaves while the driver frees them.
+void LetGoLocked(std::unique_lock<std::mutex> &lock) {
+  const bool generic = REXCVAR_GET(mk9_pipelines_generic);
+  std::vector<std::unique_ptr<plume::RenderPipeline>> unused;
+  for (const auto &job : g_prebuild.jobs) {
+    if (job->pipeline && !(generic && Specialised(job->key)))
+      unused.push_back(std::move(job->pipeline));
+  }
+  g_prebuild.holding = false;
+  g_prebuild.let_go += unused.size();
+  lock.unlock();
+  unused.clear();
+  lock.lock();
+}
+
+// A worker is behind every thread of the game, but while the game does nothing else than wait for it: a phone would leave
+// it on a slow core.
+void Hurry(bool on) {
+#if defined(__ANDROID__)
+  thread_local bool now = false;
+  if (now != on)
+    setpriority(PRIO_PROCESS, 0, on ? -4 : 10);
+  now = on;
+#else
+  (void)on;
+#endif
+}
+
 void PrebuildWorker() {
 #if defined(_WIN32)
   SetThreadDescription(GetCurrentThread(), L"renut pipeline prebuild");
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
   banjo::renut_gpu::OnPrebuildWorkerStart();  // banjo-nx: its core and priority on the Switch
+  const bool draws_first = OnePipelineAtATime();
   std::unique_lock lock(g_prebuild.mutex);
   for (;;) {
-    g_prebuild.work.wait(lock, [] { return g_prebuild.stop || !g_prebuild.queue.empty() || !g_prebuild.urgent.empty(); });
+    const auto asked = [] { return g_prebuild.stop || !g_prebuild.queue.empty() || !g_prebuild.urgent.empty(); };
+    if (!g_prebuild.holding) {
+      g_prebuild.work.wait(lock, [&] { return asked() || g_prebuild.holding; });
+    } else if (!g_prebuild.work.wait_for(lock, kHoldPrebuilt, asked) && !g_prebuild.building) {
+      LetGoLocked(lock);
+    }
+    if (!asked())
+      continue;
     if (g_prebuild.stop)
       break;
+    if (draws_first && NowMs() < g_draws_until_ms.load(std::memory_order_relaxed)) {
+      lock.unlock();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      lock.lock();
+      continue;
+    }
     const bool urgent = !g_prebuild.urgent.empty();
     auto &from = urgent ? g_prebuild.urgent : g_prebuild.queue;
     Job &job = *from.front();
@@ -1023,20 +1177,19 @@ void PrebuildWorker() {
     g_prebuild.urgent_building += urgent ? 1 : 0;
     UpdateCompileBoostLocked();
     PipelineInputs inputs;
-    inputs.vertex_shader = PrebuildShader(static_cast<const ShaderCacheEntry *>(job.key.vertex_shader));
-    inputs.pixel_shader = PrebuildShader(static_cast<const ShaderCacheEntry *>(job.key.pixel_shader));
     inputs.layout = &job.layout;
-    const bool shaders = inputs.vertex_shader && (!job.key.pixel_shader || inputs.pixel_shader);
+    bool shaders = draw_sets::OwnShaders();  // mk9-lauta (2026-12-26): (Build makes them)
+    if (!shaders) {
+      inputs.vertex_shader = PrebuildShader(static_cast<const ShaderCacheEntry *>(job.key.vertex_shader));
+      inputs.pixel_shader = PrebuildShader(static_cast<const ShaderCacheEntry *>(job.key.pixel_shader));
+      shaders = inputs.vertex_shader && (!job.key.pixel_shader || inputs.pixel_shader);
+    }
+    const bool hurry = g_prebuild.hurry;
     lock.unlock();
-    if (const int32_t sleep_ms = REXCVAR_GET(mk9_test_prebuild_sleep_ms); sleep_ms > 0)  // mk9-lauta: tests
-      std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
+    Hurry(hurry);
     std::unique_ptr<plume::RenderPipeline> pipeline = shaders ? Build(job.key, inputs) : nullptr;
-    // (a specialised one is asked for by the draws that wait for it: SpecialisedPipeline)
-    const bool let_go = pipeline && !urgent && !KeepPrebuilt() && !Specialised(job.key);
-    if (let_go)
-      pipeline.reset();
     lock.lock();
-    g_prebuild.let_go += let_go ? 1 : 0;
+    g_prebuild.holding |= pipeline && !KeepPrebuilt();
     job.pipeline = std::move(pipeline);
     job.stage = Job::Stage::Done;
     g_prebuild.urgent_building -= urgent ? 1 : 0;
@@ -1088,9 +1241,14 @@ void StartWorkersLocked() {
   // Leave the render and game threads their cores.
   const u32 cores = std::max(1u, std::thread::hardware_concurrency());
   const u32 asked = u32(REXCVAR_GET(mk9_pipeline_workers));  // mk9-lauta (2026-12-23)
+#if defined(__ANDROID__)
+  const u32 most = std::clamp(cores / 2, 2u, 4u) - 1;  // (2026-12-26) three of a phone's eight: the game is loading
+#else
+  const u32 most = std::clamp(cores / 2, 1u, 4u);
+#endif
   const u32 workers = OnePipelineAtATime() ? 1u
                       : asked              ? asked
-                                           : banjo::renut_gpu::PrebuildWorkers(std::clamp(cores / 2, 1u, 4u));  // banjo-nx
+                                           : banjo::renut_gpu::PrebuildWorkers(most);  // banjo-nx
   g_prebuild.workers = workers;
   // banjo-nx: not std::thread::detach, which throws on the Switch (package 24's crash); a thread that is never
   // joined, with a stack of its own size there (banjo_renut_tuning.h). StopPipelinePrebuild waits for the workers.
@@ -1148,8 +1306,11 @@ std::unordered_set<uint64_t> g_spec_failed;
 // (waited for when one is building it), or nullptr with 'claimed' set when no
 // worker has started it, which the caller then builds itself. Render thread.
 plume::RenderPipeline *TakePrebuilt(const PipelineKey &key, uint64_t hash,
-                                    std::unique_ptr<plume::RenderPipeline> &out, bool &claimed) {
+                                    std::unique_ptr<plume::RenderPipeline> &out, bool &claimed,
+                                    ListedState *listed = nullptr) {  // as it was: Done and no pipeline: let go of
   claimed = false;
+  if (listed)
+    *listed = ListedState::NotListed;
   std::unique_lock lock(g_prebuild.mutex);
   auto it = g_prebuild.by_hash.find(hash);
   if (it == g_prebuild.by_hash.end())
@@ -1161,6 +1322,8 @@ plume::RenderPipeline *TakePrebuilt(const PipelineKey &key, uint64_t hash,
   }
   if (!job)
     return nullptr;
+  if (listed)
+    *listed = job->stage == Job::Stage::Pending ? ListedState::NotStarted : ListedState::Done;
   if (job->stage == Job::Stage::Pending) {
     job->stage = Job::Stage::Done;  // the render thread's now
     claimed = true;
@@ -1195,15 +1358,10 @@ bool BuildDrawLayout(VideoState &s) {
     layout.addDescriptorSet(samplers);  // space3 SamplerState[]
     layout.addDescriptorSet(textures);  // space4 Texture2DArray[] (stacked textures)
   }
-  plume::RenderDescriptorSetBuilder constants;
-  constants.begin();
-  constants.addConstantBufferDynamic(0);
-  constants.end();
   if (UsesVulkanBindings()) {  // banjo-nx: and deko3d
     // banjo-nx: the guest shaders' constants (ConstantsSet).
-    layout.addDescriptorSet(constants);
-    layout.addDescriptorSet(constants);
-    layout.addDescriptorSet(constants);
+    for (const uint32_t set : {kVertexConstantsSet, kPixelConstantsSet, kSharedConstantsSet})
+      layout.addDescriptorSet(draw_sets::ConstantsBuilder(set));
     // Geometry too: point_sprite_gs reads SharedConstants.
     layout.addPushConstant(0, 4, sizeof(DrawPushConstants),
                            plume::RenderShaderStageFlag::VERTEX | plume::RenderShaderStageFlag::GEOMETRY |
@@ -1331,7 +1489,6 @@ plume::RenderPipeline *GetPipelineLocked(const PipelineKey &key, const PipelineI
 
 namespace {
 // mk9-nx (2026-10-25, mk9_async_pipelines): the list's job for a key, without waiting for it.
-enum class ListedState { NotListed, NotStarted, Building, Done };
 Job *FindListedLocked(const PipelineKey &key, uint64_t hash) {
   auto it = g_prebuild.by_hash.find(hash);
   if (it == g_prebuild.by_hash.end())
@@ -1435,7 +1592,8 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
   }
   // banjo-nx (banjo_gpu_bool_spec): a specialised pipeline not built yet is built by a prebuild worker while the draws
   // take the generic one (every bool read at run time: the same result), from the first draw after it is done.
-  if (Specialised(key)) {
+  static const bool generic_meanwhile = REXCVAR_GET(mk9_pipelines_generic);  // mk9-lauta (2026-12-26)
+  if (generic_meanwhile && Specialised(key)) {
     const uint64_t epoch = g_prebuild_epoch.load(std::memory_order_acquire);
     if (auto pend = g_spec_pending.find(hash); pend != g_spec_pending.end() && pend->second.epoch == epoch &&
                                                pend->second.generic &&
@@ -1573,7 +1731,8 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     }
   }
 #endif
-  if (!TakePrebuilt(key, hash, pipeline, claimed)) {
+  ListedState listed_as = ListedState::NotListed;
+  if (!TakePrebuilt(key, hash, pipeline, claimed, &listed_as)) {
 #if defined(PLUME_DEKO3D)
     // mk9-nx (2026-10-25, diagnostic): a compile the render thread still waits for, and why.
     if (IsDeko3D() && REXCVAR_GET(mk9_async_pipelines)) {
@@ -1596,7 +1755,10 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     }
     if (!pipeline)
 #endif
-    pipeline = Build(key, inputs);
+    {
+      const DrawMakesPipeline now(listed_as);
+      pipeline = Build(key, inputs, listed_as == ListedState::Done);
+    }
     if (pipeline && !claimed)
       g_list.Append(key, hash, *inputs.layout);
   }
@@ -1624,6 +1786,17 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
   return result;
 }
 
+uint32_t OpaqueAlphaFunc(const PipelineKey &key, uint32_t alpha_func) {
+  const auto *ps = static_cast<const ShaderCacheEntry *>(key.pixel_shader);
+  if (alpha_func != 8 || !ps || (ps->shaderFlags & (kShaderFlagPixelKill | kShaderFlagPixelDepth)))
+    return 0;
+  for (uint32_t i = 0; i < key.color_count; ++i) {
+    if (BlendDesc(key.blend_control[i], 0xF).blendEnabled)
+      return 0;
+  }
+  return 8;
+}
+
 bool PassTwin(PipelineKey &key) {
   constexpr auto kColor = plume::RenderFormat::R8G8B8A8_UNORM;
   constexpr auto kDepth = plume::RenderFormat::D32_FLOAT_S8_UINT;
@@ -1648,8 +1821,10 @@ bool OnePipelineAtATime() {
     return asked == 1;
 #if defined(__ANDROID__)
   // mk9-lauta (2026-12-23): any phone. The shader compiler of the Adreno 7xx drivers crashes too with several threads in it
-  // (Epic's games as well: docs/android/gpus.md), and a Mali's driver has a lock of its own that lines them up anyway.
-  return true;
+  // (Epic's games as well: docs/android/gpus.md), and older Malis' drivers have a lock of their own that lines them up
+  // anyway. (2026-12-26) But Turnip: Mesa's compiler is made for it, and it is tested so (tools/android/turnip_sim).
+  static const bool turnip = State().device->getDescription().name.find("Turnip") != std::string::npos;
+  return !turnip;
 #else
   const plume::RenderDeviceVendor vendor = State().device->getDescription().vendor;
   return vendor == plume::RenderDeviceVendor::ARM || vendor == plume::RenderDeviceVendor::IMAGINATION;
@@ -1691,6 +1866,15 @@ size_t PrebuildBacklogLocked() {
 }
 } // namespace
 
+DrawsPipelines TakeDrawsPipelines() {
+  DrawsPipelines d;
+  d.made = g_draws_made.exchange(0, std::memory_order_relaxed);
+  d.unlisted = g_draws_unlisted.exchange(0, std::memory_order_relaxed);
+  d.again = g_draws_again.exchange(0, std::memory_order_relaxed);
+  d.ms = float(g_draws_made_us.exchange(0, std::memory_order_relaxed)) / 1000.0f;
+  return d;
+}
+
 size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start, void (*each)(size_t left)) {
   std::unique_lock lock(g_prebuild.mutex);
   const size_t start = PrebuildBacklogLocked();
@@ -1699,6 +1883,10 @@ size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start, void (*each)(size_t
   if (start == 0 || g_prebuild.workers == 0 || g_prebuild.stop || limit_ms == 0)
     return start;
   const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(limit_ms);
+  g_prebuild.hurry = true;
+  struct NoHurry {  // (with the mutex, as every return has it)
+    ~NoHurry() { g_prebuild.hurry = false; }
+  } no_hurry;
   for (;;) {
     const auto now = std::chrono::steady_clock::now();
     if (now >= until || g_prebuild.done.wait_until(lock, std::min(until, now + std::chrono::milliseconds(100)), [] {
@@ -1736,6 +1924,48 @@ void PipelineShaderLoaded(const ShaderCacheEntry *entry) {
   g_prebuild.waiting.erase(it);
   if (queued)
     g_prebuild.work.notify_all();
+}
+
+std::vector<ListedPipeline> ListedPipelines() {
+  std::lock_guard lock(g_prebuild.mutex);
+  std::vector<ListedPipeline> listed;
+  listed.reserve(g_prebuild.jobs.size());
+  std::unordered_set<uint64_t> twins;
+  // (2026-12-26: whichever shader the draws without the alpha test have: the same picture, and the same reference)
+  const auto hash_of = [](const PipelineKey &key) {
+    PipelineKey stored = StoredKey(key);
+    stored.alpha_func = 0;
+    return HashKey(stored);
+  };
+  for (const auto &job : g_prebuild.jobs) {
+    if (PipelineKey twin = job->key; PassTwin(twin))
+      twins.insert(hash_of(twin));
+  }
+  for (const auto &job : g_prebuild.jobs) {
+    const uint64_t hash = hash_of(job->key);
+    listed.push_back({job->key, hash, &job->layout, twins.contains(hash)});
+  }
+  return listed;
+}
+
+std::unique_ptr<plume::RenderPipeline> MakePipelineLocked(const PipelineKey &key, const HostVertexLayout &layout) {
+  if (draw_sets::OwnShaders())
+    return Build(key, {nullptr, nullptr, &layout});
+  // the vertex shaders kept: a hundred for thousands of pipelines
+  static std::unordered_map<const void *, std::unique_ptr<plume::RenderShader>> vertex_shaders;
+  auto &vertex_shader = vertex_shaders[key.vertex_shader];
+  if (!vertex_shader)
+    vertex_shader = CreateCachedShader(State().device.get(), *static_cast<const ShaderCacheEntry *>(key.vertex_shader));
+  std::unique_ptr<plume::RenderShader> pixel_shader;
+  if (key.pixel_shader)
+    pixel_shader = CreateCachedShader(State().device.get(), *static_cast<const ShaderCacheEntry *>(key.pixel_shader));
+  if (!vertex_shader || (key.pixel_shader && !pixel_shader))
+    return nullptr;
+  PipelineInputs inputs;
+  inputs.vertex_shader = vertex_shader.get();
+  inputs.pixel_shader = pixel_shader.get();
+  inputs.layout = &layout;
+  return Build(key, inputs);
 }
 
 PipelineCounts PipelineCountsLocked() {

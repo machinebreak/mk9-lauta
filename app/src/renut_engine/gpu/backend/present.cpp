@@ -12,13 +12,19 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include <plume_render_interface.h>
 
 #include <rex/cvar.h>
 
+#if defined(__ANDROID__)
+#include "mk9_platform.h"  // mk9-lauta (2026-12-26): PictureShown
+#endif
+#include "mk9_start_guard.h"  // mk9-lauta (2026-12-25)
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/native_window.h"
+#include "renut_engine/gpu/backend/output_turn.h"  // mk9-lauta (2026-12-25)
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/textures.h"
@@ -46,6 +52,17 @@ REXCVAR_DEFINE_BOOL(renut_capture_overlay, false, "Banjo/Renut",
 // banjo-nx (2026-10-18, the deko3d depth of field): one of the game's textures on screen and in the captures in place of
 // the frame, to compare a pass's inputs between the back ends (the [trace] resolve lines name the headers).
 // mk9-lauta (2026-12-23): the same frames of a paused fight drawn the two ways, to compare them pixel by pixel.
+#if defined(__ANDROID__)
+constexpr bool kOwnPresentList = true;
+#else
+constexpr bool kOwnPresentList = false;
+#endif
+REXCVAR_DEFINE_BOOL(renut_present_own_list, kOwnPresentList, "MK9/Renderer",
+                    "Vulkan: a frame's drawing is sent to the GPU before the display's image is asked for, and the output "
+                    "to the screen follows in a list of its own. The default on phones");
+REXCVAR_DEFINE_BOOL(mk9_picture_look, false, "MK9/Renderer",
+                    "Test: the game's picture looked at once a second, as a phone's start does until its graphics "
+                    "settings are known to be good (mk9_start_guard.h), and what it saw in the log");
 REXCVAR_DEFINE_DOUBLE(renut_vulkan_tile_passes_until_s, 0.0, "MK9/Renderer",
                       "Test: renut_vulkan_tile_passes goes off this many seconds after the first frame (0: it stays)");
 REXCVAR_DEFINE_STRING(banjo_renut_diag_show_texture, "", "Banjo/Renut",
@@ -202,6 +219,7 @@ struct GammaRamp {
   std::atomic<uint64_t> version{0};
   // Render thread, under State().mutex.
   uint64_t uploaded = 0;  // the version the texels below hold
+  uint32_t uploads = 0;   // the frames that have carried it
   float texels[256 * 4] = {};
   std::unique_ptr<plume::RenderTexture> texture;
   std::unique_ptr<plume::RenderTextureView> view;
@@ -209,7 +227,16 @@ struct GammaRamp {
 };
 GammaRamp g_gamma;
 
+// mk9-lauta (2026-12-25): on a phone in the output's own 8 bits a channel: the final pass reads it three times for each
+// pixel of the screen, and texels of four floats take Arm's GPUs four times as long. The same picture: these are the bytes
+// the output makes of the floats.
+#if defined(__ANDROID__)
+constexpr plume::RenderFormat kGammaRampFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+constexpr uint32_t kGammaRampTexel = 4;
+#else
 constexpr plume::RenderFormat kGammaRampFormat = plume::RenderFormat::R32G32B32A32_FLOAT;
+constexpr uint32_t kGammaRampTexel = 16;
+#endif
 
 // Before the frame's scan-out: the ramp goes to the texture. Every frame (4 KB), not only when the game changes it
 // (SA2: once, at boot): banjo-nx found a frame's command list can be dropped at start-up, and its one upload with it
@@ -234,12 +261,19 @@ void UpdateGammaRampLocked(VideoState &s) {
     }
     Video::SetTextureSlotLocked(g.slot, g.texture.get(), g.view.get());
   }
+  const bool changed = version != g.uploaded;
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): ten seconds of frames are enough for a dropped list: a copy a frame makes a phone's GPU wait
+  if (changed)
+    g.uploads = 0;
+  if (++g.uploads > 600)
+    return;
+#endif
   if (!Video::EnsureCommandListLocked())
     return;
-  UploadAllocation staging = s.uploads[s.frame].Allocate(256 * 16, 512);
+  UploadAllocation staging = s.uploads[s.frame].Allocate(256 * kGammaRampTexel, 512);
   if (!staging)
     return;
-  const bool changed = version != g.uploaded;
   if (changed) {
     uint8_t words[1536];
     {
@@ -256,7 +290,15 @@ void UpdateGammaRampLocked(VideoState &s) {
       g.texels[i * 4 + 3] = 1.0f;
     }
   }
+#if defined(__ANDROID__)
+  uint8_t bytes[256 * 4];
+  for (uint32_t i = 0; i < 256 * 4; ++i)
+    bytes[i] = uint8_t(g.texels[i] * 255.0f + 0.5f);
+  static_assert(sizeof(bytes) == 256 * kGammaRampTexel);
+  std::memcpy(staging.cpu, bytes, sizeof(bytes));
+#else
   std::memcpy(staging.cpu, g.texels, sizeof(g.texels));
+#endif
   const float *texels = g.texels;
   plume::RenderCommandList *cmd = s.command_list;
   cmd->barriers(plume::RenderBarrierStage::COPY,
@@ -273,7 +315,10 @@ void UpdateGammaRampLocked(VideoState &s) {
   g.uploaded = version;
 }
 
-void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uint32_t out_h) {
+// mk9-lauta (2026-12-25): turn: output_turn.h (out_w and out_h are the picture's as it is seen); window_w and window_h: the
+// window it goes to, whose pixels the overlay is laid out in (0: the output's own).
+void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uint32_t out_h, uint32_t turn = 0,
+                   uint32_t window_w = 0, uint32_t window_h = 0) {
   plume::RenderCommandList *cmd = s.command_list;
   if (image.layout && *image.layout != plume::RenderTextureLayout::SHADER_READ) {
     cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
@@ -284,17 +329,25 @@ void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uin
   const uint32_t src_w = image.source_width ? image.source_width : image.width;
   const uint32_t src_h = image.source_height ? image.source_height : image.height;
   const FrameFit fit = FitFrame(out_w, out_h, src_w, src_h);
-  const plume::RenderViewport &vp = fit.viewport;
   {
+    const float to_x = window_w ? float(window_w) / float(out_w) : 1.0f;
+    const float to_y = window_h ? float(window_h) / float(out_h) : 1.0f;
     std::lock_guard lock(g_placement_mutex);  // mk9-lauta: for overlay::FramePointToOutput
-    g_placement = {vp.x, vp.y, vp.width, vp.height, fit.visible[0], fit.visible[1], true};
+    g_placement = {fit.viewport.x * to_x,      fit.viewport.y * to_y, fit.viewport.width * to_x,
+                   fit.viewport.height * to_y, fit.visible[0],        fit.visible[1],
+                   true};
   }
+  const plume::RenderViewport vp = TurnViewport(turn, out_w, out_h, fit.viewport);
   cmd->setViewports(vp);
   cmd->setScissors(plume::RenderRect(int32_t(vp.x), int32_t(vp.y), int32_t(vp.x + vp.width),
                                      int32_t(vp.y + vp.height)));
 
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+#if defined(__ANDROID__)
+  cmd->setPipeline(turn ? s.present_turned_pipeline.get() : s.present_pipeline.get());
+#else
   cmd->setPipeline(s.present_pipeline.get());
+#endif
   Video::BindUtilityTablesLocked(cmd, UtilityReads::Present);
 
   UtilityPush push{};
@@ -315,6 +368,28 @@ void RecordScanOut(VideoState &s, const PresentImage &image, uint32_t out_w, uin
                                  ? g_gamma.slot
                                  : 0u;
   push.param1 = std::bit_cast<float>(ramp_slot);
+#if defined(__ANDROID__)
+  if (turn) {
+    // the triangle present_vs makes, each corner with its place in the frame, and the corners turned
+    float scale[2] = {1.0f, 1.0f}, translate[2] = {0.0f, 0.0f};
+    TurnScale(turn, scale, translate);
+    TurnedVertex corners[3];
+    for (uint32_t i = 0; i < 3; ++i) {
+      const float u = i == 1 ? 2.0f : 0.0f, v = i == 2 ? 2.0f : 0.0f;
+      const float x = u * 2.0f - 1.0f, y = 1.0f - v * 2.0f;
+      corners[i] = {(TurnSwaps(turn) ? y : x) * scale[0], (TurnSwaps(turn) ? x : y) * scale[1],
+                    u * push.scale[0] + push.translate[0], v * push.scale[1] + push.translate[1], ~0u};
+    }
+    push.scale[0] = push.scale[1] = 1.0f;
+    push.translate[0] = push.translate[1] = 0.0f;
+    static const plume::RenderInputSlot slot(0, sizeof(TurnedVertex));
+    const UploadAllocation vertices = Video::UploadsLocked().Upload(corners, sizeof(corners), 16);
+    if (!vertices)
+      return;
+    const plume::RenderVertexBufferView view(vertices.ref, vertices.size);
+    cmd->setVertexBuffers(0, &view, 1, &slot);
+  }
+#endif
   Video::PushUtilityLocked(cmd, push, UtilityReads::Present);
   cmd->drawInstanced(3, 1, 0, 0);
 }
@@ -338,14 +413,9 @@ struct FrameCapture {
 };
 FrameCapture g_capture;
 
-// The present pipeline's format (kSwapChainFormat in video.cpp).
-#if defined(__ANDROID__)
-constexpr plume::RenderFormat kCaptureFormat = plume::RenderFormat::R8G8B8A8_UNORM;
-constexpr bool kCaptureRgba = true;  // the readback's bytes are R G B A
-#else
-constexpr plume::RenderFormat kCaptureFormat = plume::RenderFormat::B8G8R8A8_UNORM;
-constexpr bool kCaptureRgba = false;
-#endif
+// The present pipeline's format.
+constexpr plume::RenderFormat kCaptureFormat = kSwapChainFormat;
+constexpr bool kCaptureRgba = kSwapChainFormat == plume::RenderFormat::R8G8B8A8_UNORM;  // the readback's bytes are R G B A
 
 bool CaptureFrameLocked(VideoState &s, const PresentImage &image, rex::ui::RawImage &out) {
   const uint32_t w = image.source_width ? image.source_width : image.width;
@@ -464,6 +534,89 @@ bool CaptureFrameLocked(VideoState &s, const PresentImage &image, rex::ui::RawIm
   return true;
 }
 
+// mk9-lauta (2026-12-25, mk9_start_guard.h): the game's picture looked at once a second, until a phone's graphics
+// settings are known to be good: the frame scanned out once more, into 64 x 36 pixels, and those read once the GPU has
+// finished with them. A picture that stays black while the game draws is a driver that does not draw it.
+struct PictureLook {
+  static constexpr uint32_t kWidth = 64, kHeight = 36;
+  std::unique_ptr<plume::RenderTexture> target;
+  std::unique_ptr<plume::RenderFramebuffer> framebuffer;
+  std::unique_ptr<plume::RenderBuffer> readback;
+  std::chrono::steady_clock::time_point last;
+  uint64_t presents = 0, taken_at = 0;  // taken_at: the present one is waited from (0: none)
+  uint64_t draws_before = 0;
+  uint32_t draws = 0;
+  bool failed = false;
+};
+PictureLook g_look;
+
+void LookLocked(VideoState &s, const PresentImage *image) {
+  static const bool test = REXCVAR_GET(mk9_picture_look);
+  if (!mk9::start_guard::Looks() && !test)
+    return;
+  PictureLook &l = g_look;
+  ++l.presents;
+  const uint32_t draws = uint32_t(g_draws_made - l.draws_before);
+  l.draws_before = g_draws_made;
+  if (l.failed || !image || !image->texture || image->descriptor == kInvalidDescriptor)
+    return;
+  if (l.taken_at && l.presents > l.taken_at + kFramesInFlight) {
+    l.taken_at = 0;
+    const auto *pixels = static_cast<const uint8_t *>(l.readback->map());
+    if (!pixels)
+      return;
+    uint32_t most = 0, lit = 0;
+    for (uint32_t i = 0; i < l.kWidth * l.kHeight; ++i) {
+      const uint32_t light = std::max({pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]});
+      most = std::max(most, light);
+      lit += light > 6 ? 1 : 0;
+    }
+    l.readback->unmap();
+    mk9::start_guard::Looked(lit < 4, l.draws);
+    if (test)
+      RGPU_INFO("[picture] {} draws, the lightest of {} points {}, {} not black", l.draws, l.kWidth * l.kHeight, most, lit);
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (l.taken_at || now - l.last < std::chrono::seconds(1) || !Video::EnsureCommandListLocked())
+    return;
+  l.last = now;
+  if (!l.target) {
+    plume::RenderTextureDesc desc = plume::RenderTextureDesc::Texture2D(l.kWidth, l.kHeight, 1, kCaptureFormat);
+    desc.flags |= plume::RenderTextureFlag::RENDER_TARGET;
+    l.target = s.device->createTexture(desc);
+    const plume::RenderTexture *attachment = l.target.get();
+    if (l.target)
+      l.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1));
+    l.readback = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(uint64_t(l.kWidth) * l.kHeight * 4));
+    l.failed = !l.target || !l.framebuffer || !l.readback;
+    if (l.failed)
+      return;
+  }
+  plume::RenderCommandList *cmd = s.command_list;
+  cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(l.target.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  cmd->setFramebuffer(l.framebuffer.get());
+  cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+  Placement window;
+  {
+    std::lock_guard lock(g_placement_mutex);
+    window = g_placement;
+  }
+  RecordScanOut(s, *image, l.kWidth, l.kHeight);
+  {
+    std::lock_guard lock(g_placement_mutex);
+    g_placement = window;
+  }
+  cmd->setFramebuffer(nullptr);
+  cmd->barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(l.target.get(), plume::RenderTextureLayout::COPY_SOURCE));
+  cmd->copyTextureRegion(plume::RenderTextureCopyLocation::PlacedFootprint(l.readback.get(), kCaptureFormat, l.kWidth,
+                                                                           l.kHeight, 1, l.kWidth),
+                         plume::RenderTextureCopyLocation::Subresource(l.target.get()));
+  l.draws = draws;
+  l.taken_at = l.presents;
+}
+
 // From PresentLocked: one relaxed load when nobody asked.
 void ServeCaptureLocked(VideoState &s, const PresentImage *image) {
   FrameCapture &c = g_capture;
@@ -550,6 +703,7 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     }
   }
   ServeCaptureLocked(s, image);  // banjo-nx: test captures (banjo_renut_capture.h)
+  LookLocked(s, image);
   if (s.swap_framebuffers.empty()) {
     // Minimized or failed resize: keep the frame ring moving without a present.
     if (s.list_open)
@@ -591,6 +745,11 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     }
   }
 #endif
+  // mk9-lauta (2026-12-25): the frame's own drawing starts on the GPU now, not once the display has an image to give; and
+  // the output to the screen is a list of its own, which on some of Arm's GPUs is what keeps the game's scissors out of
+  // it (another game's port, on this renderer: the picture cut at a corner until then).
+  if (IsVulkan() && REXCVAR_GET(renut_present_own_list))
+    detail::SubmitRecordedLocked(s);
   plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
   uint32_t image_index = 0;
   auto acquire_image = [&] {
@@ -640,8 +799,17 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   plume::RenderCommandList *cmd = s.command_list;
   plume::RenderTexture *back = s.swap_chain->getTexture(image_index);
   plume::RenderFramebuffer *back_fb = s.swap_framebuffers[image_index].get();
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): the picture's size as it is seen, how the panel has it turned, and the window it fills
+  uint32_t out_w = s.swap_chain->getWidth(), out_h = s.swap_chain->getHeight(), window_w = 0, window_h = 0;
+  const uint32_t turn = plume::VulkanSwapChainTurn(s.swap_chain.get(), window_w, window_h);
+  if (TurnSwaps(turn))
+    std::swap(out_w, out_h);
+#else
   const uint32_t out_w = s.swap_chain->getWidth();
   const uint32_t out_h = s.swap_chain->getHeight();
+  constexpr uint32_t turn = 0, window_w = 0, window_h = 0;
+#endif
 
   cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(back, plume::RenderTextureLayout::COLOR_WRITE));
@@ -661,14 +829,14 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
 
   if (scan_out)
-    RecordScanOut(s, *image, out_w, out_h);
+    RecordScanOut(s, *image, out_w, out_h, turn, window_w, window_h);
 
-  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h)));
-  cmd->setScissors(plume::RenderRect(0, 0, int32_t(out_w), int32_t(out_h)));
+  cmd->setViewports(TurnViewport(turn, out_w, out_h, plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h))));
+  cmd->setScissors(TurnRect(turn, out_w, out_h, plume::RenderRect(0, 0, int32_t(out_w), int32_t(out_h))));
   // The SDK's own menus, then reNut's overlay over them.
   if (s.overlay_hook)
-    s.overlay_hook(cmd, back_fb, out_w, out_h);
-  overlay::DrawLocked(cmd, out_w, out_h);
+    s.overlay_hook(cmd, back_fb, out_w, out_h, turn);
+  overlay::DrawLocked(cmd, out_w, out_h, turn);
 
   cmd->setFramebuffer(nullptr);
   cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
@@ -685,6 +853,16 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   }
   if (!presented)
     s.resize_requested.store(true, std::memory_order_release);
+  mk9::start_guard::Presented(scan_out);  // mk9-lauta (2026-12-25)
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-26): the logo over the screen goes with the first picture that has something in it (what the game
+  // gives before it is black), or after ten seconds of them
+  static uint32_t black = 600;
+  if (black && (--black == 0 || g_draws_made > 0 || overlay::HasPicture())) {
+    black = 0;
+    mk9::platform::PictureShown(true);
+  }
+#endif
 }
 
 } // namespace

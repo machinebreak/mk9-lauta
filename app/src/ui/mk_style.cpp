@@ -640,18 +640,28 @@ bool Switch(const char* id, bool* on, const ImVec2& size, bool ends) {
 
 bool Slider(const char* id, int* value, int lo, int hi, int step, const ImVec2& size, bool* done) {
   const ImVec2 at = ImGui::GetCursorScreenPos(), end(at.x + size.x, at.y + size.y);
-  Pressable(id, size);
+  const bool pressed = Pressable(id, size);
   const bool lit = ItemLit(), held = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
   if (ImGui::IsItemHovered() || held) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
   const int before = *value;
   static int from = 0;  // what it was when it was taken
-  if (ImGui::IsItemActivated()) from = before;
+  // mk9-lauta (2026-12-26): a finger moves it once it goes sideways, or takes it to where it tapped: up and down it is
+  // the page that moves, whose sliders changed under the thumb
+  static bool moves = true;
+  const ImGuiIO& io = ImGui::GetIO();
+  const bool finger = io.MouseSource == ImGuiMouseSource_TouchScreen;
+  if (ImGui::IsItemActivated()) {
+    from = before;
+    moves = !finger;
+  }
+  if (held && std::fabs(io.MousePos.x - io.MouseClickedPos[0].x) > renut::gpu::overlay::FingerSlop() * 0.6f) moves = true;
+  if (held && moves) renut::gpu::overlay::KeepDrag();
   // the value's room at the right, as wide as the widest, and the track in the rest
   const float text_size = std::round(size.y * 0.46f), room = TextWidth(Face::kStrong, text_size, "100 %");
   const float h = std::round(size.y * 0.62f), k = std::round(h * 0.62f);  // the knob
   const float x0 = at.x + k * 0.5f, x1 = end.x - room - size.y * 0.40f - k * 0.5f;
-  if (held) {
-    const float t = std::clamp((ImGui::GetIO().MousePos.x - x0) / std::max(1.0f, x1 - x0), 0.0f, 1.0f);
+  if ((held && moves) || (pressed && finger)) {
+    const float t = std::clamp((io.MousePos.x - x0) / std::max(1.0f, x1 - x0), 0.0f, 1.0f);
     *value = std::min(hi, lo + int(std::lround(t * float(hi - lo) / float(step))) * step);
   }
   const int way = Sideways();

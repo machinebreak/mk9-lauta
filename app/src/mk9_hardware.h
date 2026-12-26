@@ -41,6 +41,7 @@ void ApplyDefaults();
 
 #if defined(__ANDROID__)
 // Which phone, for the testers' logs: its maker, model, chip and Android.
+std::string PhoneName();
 void LogPhone();
 #endif
 

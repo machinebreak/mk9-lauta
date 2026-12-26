@@ -91,7 +91,7 @@ void Store32(uint8_t* base, uint32_t a, uint32_t v) { *reinterpret_cast<uint32_t
 }  // namespace
 
 extern "C" REX_FUNC(__imp__sub_825B2958);  // empties one of the lists (0, 1), its sets freed
-extern "C" REX_FUNC(__imp__sub_82360D20);  // FRingBuffer::FAllocationContext(out, queue, bytes): waits for room
+extern "C" REX_FUNC(sub_82360D20);  // FRingBuffer::FAllocationContext(out, queue, bytes): waits for room (mk9_ring_wait.cpp)
 
 static void EmptyLists(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = 0;
@@ -112,7 +112,7 @@ static void EnqueueEmptyLists(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = out;
   ctx.r4.u64 = queue;
   ctx.r5.u64 = 8;
-  __imp__sub_82360D20(ctx, base);
+  sub_82360D20(ctx, base);
   ctx.r1.u64 = sp;
   const uint32_t place = Load32(base, out + 4);
   if (!place) return;

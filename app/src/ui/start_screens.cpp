@@ -183,17 +183,27 @@ InstallPress DrawInstalling(const Installing& s, bool ask_first, const StartScre
   // Android's back leaves the page; a copy is only stopped by its button (the gesture is easy to make by mistake)
   const bool back = ImGui::IsKeyPressed(ImGuiKey_AppBack, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   InstallPress press = InstallPress::kNone;
+  using Repair = Installing::Repair;
   if (s.running || s.finished) {
-    Page page = Begin(s.finished ? T("¡Listo!") : T("Copiando el juego"), screen, false);
+    Page page = Begin(s.finished                      ? T("¡Listo!")
+                      : s.repair == Repair::kLooks  ? T("Revisando el juego")
+                      : s.repair == Repair::kCopies ? T("Reparando el juego")
+                                                    : T("Copiando el juego"),
+                      screen, false);
     Phone(page, s);
     page.a.y += U(6.0f);
     const float progress = s.finished ? 1.0f : s.total ? float(double(s.done) / double(s.total)) : 0.0f;
     const uint64_t total = (s.total + 500000) / 1000000, done = s.finished ? total : s.done / 1000000;
     Far(page, progress, s.finished || s.total, s.total ? Tf("{} de {} MB", done, total) : s.status, s.finished || !s.total ? "" : s.status);
     if (s.finished) {
+      if (s.repair == Repair::kLooks) Say(page, T("Todos los archivos del juego están bien."), 16.0f, color::kText, 6.0f);
       Say(page, T("Arrancando el juego..."), 16.0f, color::kText, 0);
     } else {
-      Say(page, T("Tarda unos minutos y se hace una sola vez. Mientras tanto podés usar otra app."), 15.5f, color::kMuted, 0);
+      Say(page,
+          s.repair == Repair::kLooks    ? T("Se mira cada archivo del juego por dentro, uno por uno. Tarda un minuto o dos.")
+          : s.repair == Repair::kCopies ? T("Se copian sólo los archivos que hacían falta. Tus partidas y tus opciones quedan como están.")
+                                        : T("Tarda unos minutos y se hace una sola vez. Mientras tanto podés usar otra app."),
+          15.5f, color::kMuted, 0);
       if (Foot(page, "##cancel", T("Cancelar"), ButtonKind::kNormal, false)) press = InstallPress::kCancel;
     }
     return press;
@@ -209,12 +219,19 @@ InstallPress DrawInstalling(const Installing& s, bool ask_first, const StartScre
     if (Foot(page, "##anyway", T("Instalarlo igual"), ButtonKind::kQuiet, false)) press = InstallPress::kAnyway;
     return press;
   }
-  Page page = Begin(T("Instalar el juego"), screen, false);
+  const bool repair = s.repair != Repair::kNo;
+  Page page = Begin(repair ? T("Reparar el juego") : T("Instalar el juego"), screen, false);
   Phone(page, s);
-  const bool stopped = !s.status.empty(), little_memory = s.memory && s.memory <= (3ull << 30);
-  Step(page, "1", T("Hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, guardada en el celular."));
-  Step(page, "2", T("Se revisa que sea la versión europea y se copian unos 7 GB, una sola vez."));
-  Step(page, "3", T("Cuando termina, el juego arranca solo y podés borrar la ISO."));
+  const bool stopped = !s.status.empty(), little_memory = !repair && s.memory && s.memory <= (3ull << 30);
+  if (repair) {
+    Say(page, s.wrong, 16.0f, color::kText, 12.0f);
+    Step(page, "1", T("Elegí la misma imagen .iso con la que lo instalaste."));
+    Step(page, "2", T("Se copian sólo los archivos que hacen falta. Tus partidas y tus opciones quedan como están."));
+  } else {
+    Step(page, "1", T("Hace falta tu copia de Mortal Kombat Komplete Edition de Xbox 360: la imagen .iso del disco, guardada en el celular."));
+    Step(page, "2", T("Se revisa que sea la versión europea y se copian unos 7 GB, una sola vez."));
+    Step(page, "3", T("Cuando termina, el juego arranca solo y podés borrar la ISO."));
+  }
   if (stopped) {
     // why the last try stopped, over the buttons
     const float size = U(14.5f), width = page.b.x - page.a.x;
@@ -225,7 +242,12 @@ InstallPress DrawInstalling(const Installing& s, bool ask_first, const StartScre
     Say(page, T("Con menos de 4 GB de memoria, Android puede cerrar el juego en medio de una pelea."), 14.5f, color::kWarn, 0);
   }
   if (Foot(page, "##choose", T("Elegir la ISO..."), ButtonKind::kPrimary, true)) press = InstallPress::kChoose;
-  if (Foot(page, "##leave", T("Salir"), ButtonKind::kNormal, false) || back) press = InstallPress::kLeave;
+  if (repair) {
+    if (Foot(page, "##anyway", T("Jugar igual"), ButtonKind::kQuiet, false)) press = InstallPress::kAnyway;
+    if (back) press = InstallPress::kLeave;
+  } else if (Foot(page, "##leave", T("Salir"), ButtonKind::kNormal, false) || back) {
+    press = InstallPress::kLeave;
+  }
   return press;
 }
 

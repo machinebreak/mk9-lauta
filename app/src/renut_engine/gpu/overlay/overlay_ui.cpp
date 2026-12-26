@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -23,6 +24,7 @@
 #include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/backend/video.h"
 
+#include "renut_engine/gpu/backend/output_turn.h"  // mk9-lauta (2026-12-25)
 #include "host_shaders/overlay_ps.spirv.h"
 #include "host_shaders/overlay_vs.spirv.h"
 #if defined(PLUME_DEKO3D)  // banjo-nx (2026-10-17): the deko3d back end's
@@ -293,6 +295,64 @@ void ApplyPad(ImGuiIO &io) {
   axis(ImGuiKey_GamepadLStickDown, -ly);
 }
 
+bool g_drag_kept = false;  // KeepDrag, in the last frame
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-26): a finger's scroll, as every phone's lists: whatever is under the finger, once it goes up or
+// down; let go while it moves, the list goes on and slows down. (2026-12-15: ImGui scrolls only with a wheel or its thin
+// scrollbar; that first one stayed still when the finger came down on a button, and the right half of the options is
+// buttons: where the thumb is.)
+void ScrollByFinger(ImGuiIO &io) {
+  static ImGuiID window = 0;    // the one that scrolls
+  static bool dragging = false;
+  static float speed = 0.0f;    // pixels a second, down the list
+  ImGuiContext &g = *GImGui;
+  const bool kept = std::exchange(g_drag_kept, false);
+  if (io.MouseSource != ImGuiMouseSource_TouchScreen) {
+    speed = 0.0f;
+    dragging = false;
+    return;
+  }
+  if (ImGui::IsMouseClicked(0)) {  // (a touch stops a list on its way)
+    speed = 0.0f;
+    dragging = false;
+    ImGuiWindow *w = g.HoveredWindow;
+    while (w && !(w->ScrollMax.y > 0.0f) && w->ParentWindow)
+      w = w->ParentWindow;  // a child that does not scroll: the window around it
+    window = w && w->ScrollMax.y > 0.0f ? w->ID : 0;
+  }
+  ImGuiWindow *const w = window ? ImGui::FindWindowByID(window) : nullptr;
+  if (!w || !w->WasActive) {
+    window = 0;
+    return;
+  }
+  const bool down = ImGui::IsMouseDown(0);
+  if (down && !dragging && !kept && g.ActiveId != ImGui::GetWindowScrollbarID(w, ImGuiAxis_Y)) {
+    const float dx = io.MousePos.x - io.MouseClickedPos[0].x, dy = io.MousePos.y - io.MouseClickedPos[0].y;
+    if (std::fabs(dy) > FingerSlop() && std::fabs(dy) > std::fabs(dx)) {
+      dragging = true;
+      // the button under the finger takes no press; a text field being written in stays so
+      if (g.ActiveId && g.ActiveId != g.InputTextState.ID)
+        ImGui::ClearActiveID();
+      g.MovingWindow = nullptr;
+    }
+  }
+  if (down && dragging) {
+    speed += (-io.MouseDelta.y / io.DeltaTime - speed) * std::min(1.0f, io.DeltaTime * 25.0f);
+    ImGui::SetScrollY(w, ImClamp(w->Scroll.y - io.MouseDelta.y, 0.0f, w->ScrollMax.y));
+  } else if (!down) {
+    dragging = false;
+    if (std::fabs(speed) < io.DisplaySize.y * 0.04f) {
+      speed = 0.0f;
+      return;
+    }
+    const float to = w->Scroll.y + speed * io.DeltaTime;
+    ImGui::SetScrollY(w, ImClamp(to, 0.0f, w->ScrollMax.y));
+    speed = to < 0.0f || to > w->ScrollMax.y ? 0.0f : speed * std::exp(-io.DeltaTime * 4.0f);
+  }
+}
+#endif
+
 // One overlay frame: the dialogs' widgets, turned into the frame the renderer
 // draws. On the UI thread.
 void BuildFrame(float width, float height) {
@@ -313,28 +373,7 @@ void BuildFrame(float width, float height) {
     g_leave_text_field = false;
   }
 #if defined(__ANDROID__)
-  // mk9-lauta (2026-12-15): a finger dragged over a window scrolls it, unless an item took it (a slider, a button held):
-  // ImGui scrolls only with a wheel or the thin scrollbar, and the first start's steps and the options are taller than
-  // a phone's screen. Dragging a movable window's empty part scrolls it instead of moving it.
-  if (io.MouseSource == ImGuiMouseSource_TouchScreen && ImGui::IsMouseDown(0) && io.MouseDelta.y != 0.0f) {
-    ImGuiContext &g = *GImGui;
-    ImGuiWindow *w = g.HoveredWindow;
-    while (w && !(w->ScrollMax.y > 0.0f) && w->ParentWindow)
-      w = w->ParentWindow;  // a child that does not scroll: the window around it
-    // a press on a window's empty part makes its move id the active one (a window that does not move too)
-    ImGuiWindow *hovered = g.HoveredWindow;
-    const bool background =
-        g.ActiveId != 0 && hovered &&
-        (g.ActiveId == hovered->MoveId || (hovered->RootWindow && g.ActiveId == hovered->RootWindow->MoveId) ||
-         (w && g.ActiveId == w->MoveId));
-    if (w && w->ScrollMax.y > 0.0f && (!ImGui::IsAnyItemActive() || background)) {
-      if (background) {
-        ImGui::ClearActiveID();
-        g.MovingWindow = nullptr;
-      }
-      ImGui::SetScrollY(w, ImClamp(w->Scroll.y - io.MouseDelta.y, 0.0f, w->ScrollMax.y));
-    }
-  }
+  ScrollByFinger(io);
 #endif
   {
     std::lock_guard lock(g_dialogs_mutex);
@@ -964,7 +1003,7 @@ bool EnsurePipeline() {
     desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
     desc.cullMode = plume::RenderCullMode::NONE;
     desc.renderTargetCount = 1;
-    desc.renderTargetFormat[0] = plume::RenderFormat::B8G8R8A8_UNORM;
+    desc.renderTargetFormat[0] = kSwapChainFormat;
     desc.renderTargetBlend[0] = plume::RenderBlendDesc::AlphaBlend();
     desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
     desc.inputSlots = &kVertexSlot;
@@ -1228,6 +1267,9 @@ void Stop() {
 #endif
 }
 
+float FingerSlop() { return std::max(12.0f, ImGui::GetIO().DisplaySize.y * 0.018f); }
+void KeepDrag() { g_drag_kept = true; }
+
 void SetFingerHandler(FingerHandler handler) {
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__)
   // the fingers are the handler's and the overlay's own mouse from now: SDL's touch-to-mouse would click under them
@@ -1243,7 +1285,12 @@ bool HasNews() {
   return g_frame.serial != g_drawn_serial || !g_texture_requests.empty();
 }
 
-void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) {
+bool HasPicture() {
+  std::lock_guard lock(g_frame_mutex);
+  return !g_frame.commands.empty();
+}
+
+void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height, uint32_t turn) {
   std::lock_guard lock(g_frame_mutex);
   g_drawn_serial = g_frame.serial;
   if (!g_texture_requests.empty())
@@ -1253,14 +1300,23 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
     return;
 
   UploadRing &uploads = Video::UploadsLocked();
-  const UploadAllocation vertices =
-      uploads.Upload(frame.vertices.data(), sizeof(ImDrawVert) * frame.vertices.size(), 16);
+  UploadAllocation vertices;
+  if (TurnSwaps(turn)) {
+    vertices = uploads.Allocate(sizeof(ImDrawVert) * frame.vertices.size(), 16);
+    if (vertices) {
+      auto *out = static_cast<ImDrawVert *>(vertices.cpu);
+      for (const ImDrawVert &v : frame.vertices)
+        *out++ = ImDrawVert{ImVec2(v.pos.y, v.pos.x), v.uv, v.col};
+    }
+  } else {
+    vertices = uploads.Upload(frame.vertices.data(), sizeof(ImDrawVert) * frame.vertices.size(), 16);
+  }
   const UploadAllocation indices =
       uploads.Upload(frame.indices.data(), sizeof(ImDrawIdx) * frame.indices.size(), 16);
   if (!vertices || !indices)
     return;
 
-  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+  cmd->setViewports(TurnViewport(turn, width, height, plume::RenderViewport(0.0f, 0.0f, float(width), float(height))));
   cmd->setGraphicsPipelineLayout(State().utility_layout.get());
   cmd->setPipeline(g_pipeline.get());
   Video::BindUtilityTablesLocked(cmd);
@@ -1278,6 +1334,7 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
   push.scale[1] = -2.0f / frame.height;
   push.translate[0] = -1.0f;
   push.translate[1] = 1.0f;
+  TurnScale(turn, push.scale, push.translate);
   push.sampler_index = kLinearClampSamplerSlot;
   const float to_x = float(width) / frame.width;
   const float to_y = float(height) / frame.height;
@@ -1291,13 +1348,13 @@ void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height) 
     const int32_t bottom = std::clamp(int32_t(command.clip.w * to_y + 0.5f), 0, int32_t(height));
     if (right <= left || bottom <= top)
       continue;
-    cmd->setScissors(plume::RenderRect(left, top, right, bottom));
+    cmd->setScissors(TurnRect(turn, width, height, plume::RenderRect(left, top, right, bottom)));
     push.texture_index = it->second.slot;
     Video::PushUtilityLocked(cmd, push);
     cmd->drawIndexedInstanced(command.index_count, 1, command.index_offset,
                               int32_t(command.vertex_offset), 0);
   }
-  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setScissors(TurnRect(turn, width, height, plume::RenderRect(0, 0, int32_t(width), int32_t(height))));
 }
 
 } // namespace renut::gpu::overlay

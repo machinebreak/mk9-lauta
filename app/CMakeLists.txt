@@ -55,6 +55,8 @@ set(MK9_SOURCES
     src/mk9_frame_counter.cpp
     src/mk9_frame_budget.cpp
     src/mk9_frame_hint.cpp
+    # mk9-lauta (2026-12-25): Android: the game's thread waiting for its rendering commands' ring without a core at full speed
+    src/mk9_ring_wait.cpp
     # mk9-lauta (2026-12-23): the game out of a phone's screen (mk9_background.h)
     src/mk9_background.cpp
     # The job system: a parent job waiting for its children keeps popping them (jobs.toml; the Krypt hang).
@@ -109,6 +111,8 @@ set(MK9_SOURCES
     src/mk9_gpu_driver_android.cpp
     # mk9-lauta (2026-12-22): how the game ended the last time, as Android tells it (mk9_last_exit.h)
     src/mk9_last_exit.cpp
+    # mk9-lauta (2026-12-25): a phone's start, watched: one that closes by itself goes on another way
+    src/mk9_start_guard.cpp
     # mk9-lauta (2026-12-23, issue #33): the logs folder keeps the last starts' (mk9_logs_keep)
     src/mk9_log_cleanup.cpp
     src/mk9_input_display.cpp
@@ -464,12 +468,12 @@ endif()
 # order for MK9 yet).
 # mk9_register.cpp is one generated function of ~40,000 SetFunction calls that runs once at startup: GCC -O3
 # spends many minutes on it for nothing measurable (sa2-nx, from sasrt-nx). macOS too: Apple clang took 20-45 minutes
-# on it at -O2.
-if(REXGLUE_PLATFORM_SWITCH OR APPLE)
+# on it at -O2; and Android's arm64, 12 of the build's 13.
+if(REXGLUE_PLATFORM_SWITCH OR APPLE OR ANDROID)
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/mk9_register.cpp" APPEND PROPERTY
                  COMPILE_OPTIONS -O0)
 endif()
-if(APPLE)
+if(APPLE OR ANDROID)
     # clang refuses a precompiled header built with optimisation in an -O0 file
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/generated/default/mk9_register.cpp" PROPERTIES
                                 SKIP_PRECOMPILE_HEADERS ON)
@@ -477,6 +481,8 @@ if(APPLE)
     # SelectionDAG's fast path compiles it in seconds
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/mk9_register.cpp" APPEND PROPERTY
                  COMPILE_OPTIONS -mllvm -global-isel=0)
+endif()
+if(APPLE)
     # The Switch's patched-Mesa hooks (me/native/sa2_native_draws.cpp) are weak references: null when absent, as on
     # Linux; Apple's linker wants to be told they may stay undefined
     target_link_options(mk9 PRIVATE -Wl,-U,_nvk_switch_draw -Wl,-U,_nvk_switch_dibujo -Wl,-U,_nvk_switch_set4
@@ -538,4 +544,47 @@ endif()
 option(MK9_RENUT_RENDERER "Link Renut's Direct3D-level renderer (sa2_renderer = renut)" ON)
 if(MK9_RENUT_RENDERER)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/mk9_renut_gpu.cmake")
+endif()
+
+# mk9-lauta (2026-12-26): the Android build laid out by how the game is really run (docs/android/building.md, "The
+# profile"): the translated code is tens of megabytes, and a phone's cores have small instruction caches. "make" builds the
+# one that counts (x86_64, played in the emulator), "use" the ones that are played. Arithmetic is not touched by it.
+if(ANDROID)
+    set(MK9_PGO "off" CACHE STRING "Profile-guided build: off, make or use (MK9_PGO_PROFILE)")
+    set(MK9_PGO_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/../out/pgo/mk9.profdata" CACHE FILEPATH "MK9_PGO=use: the profile")
+    if(MK9_PGO STREQUAL "make")
+        # (no inlining before the counters are put in: it goes by the processor, and the profile is for another)
+        set(MK9_PGO_FLAGS -fprofile-generate "SHELL:-mllvm -disable-preinline")
+        target_link_options(mk9 PRIVATE -fprofile-generate)
+        target_compile_definitions(mk9 PRIVATE MK9_PGO_MAKE=1)
+    elseif(MK9_PGO STREQUAL "use")
+        if(NOT EXISTS "${MK9_PGO_PROFILE}")
+            message(FATAL_ERROR "No ${MK9_PGO_PROFILE} (tools/android/pgo.py)")
+        endif()
+        # A copy named by what is in it: with another profile every object has another command, and is made again (ninja
+        # does not know that the compiler reads it).
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MK9_PGO_PROFILE}")
+        file(SHA256 "${MK9_PGO_PROFILE}" mk9_pgo_hash)
+        string(SUBSTRING "${mk9_pgo_hash}" 0 12 mk9_pgo_hash)
+        set(mk9_pgo_copy "${CMAKE_BINARY_DIR}/mk9_${mk9_pgo_hash}.profdata")
+        if(NOT EXISTS "${mk9_pgo_copy}")
+            file(GLOB mk9_pgo_old "${CMAKE_BINARY_DIR}/mk9_*.profdata")
+            if(mk9_pgo_old)
+                file(REMOVE ${mk9_pgo_old})
+            endif()
+            file(COPY_FILE "${MK9_PGO_PROFILE}" "${mk9_pgo_copy}")
+        endif()
+        set(MK9_PGO_FLAGS "-fprofile-use=${mk9_pgo_copy}" "SHELL:-mllvm -disable-preinline"
+            -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin)
+        # The busy functions in a section of their own: the linker leaves them where they come otherwise, all over the 55 MB.
+        target_link_options(mk9 PRIVATE -Wl,-z,keep-text-section-prefix)
+    endif()
+    if(MK9_PGO_FLAGS)
+        message(STATUS "mk9: profile-guided build: ${MK9_PGO}")
+        foreach(target mk9 mk9_recomp mk9_renut_gpu plume)
+            if(TARGET ${target})
+                target_compile_options(${target} PRIVATE ${MK9_PGO_FLAGS})
+            endif()
+        endforeach()
+    endif()
 endif()

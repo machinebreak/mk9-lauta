@@ -27,6 +27,15 @@
 namespace renut::gpu {
 
 constexpr uint32_t kFramesInFlight = 2;
+
+// The swapchain's format, which every pipeline that draws on it declares (the output to the screen, the overlay's).
+// mk9-lauta (2026-12-15): Android's surfaces offer R8G8B8A8 (and not the desktop's B8G8R8A8): plume takes the format as
+// asked. (2026-12-25: here for the overlay's pipelines, which declared the desktop's on phones too: not allowed.)
+#if defined(__ANDROID__)
+constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+#else
+constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_UNORM;
+#endif
 constexpr uint32_t kTextureDescriptorCount = 8192;
 constexpr uint32_t kSamplerDescriptorCount = 256;
 constexpr uint32_t kInvalidDescriptor = UINT32_MAX;
@@ -101,7 +110,7 @@ struct PresentImage {
 };
 
 using OverlayHook = std::function<void(plume::RenderCommandList *, plume::RenderFramebuffer *,
-                                       uint32_t width, uint32_t height)>;
+                                       uint32_t width, uint32_t height, uint32_t turn)>;  // turn: output_turn.h
 
 struct VideoState {
   std::unique_ptr<plume::RenderInterface> render_interface;
@@ -181,6 +190,11 @@ struct VideoState {
   std::unique_ptr<plume::RenderShader> present_vs;
   std::unique_ptr<plume::RenderShader> present_ps;
   std::unique_ptr<plume::RenderPipeline> present_pipeline;
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): the same picture through vertices of its own, turned for the phone's panel (output_turn.h)
+  std::unique_ptr<plume::RenderShader> turned_vs;
+  std::unique_ptr<plume::RenderPipeline> present_turned_pipeline;
+#endif
   float output_gamma = 1.0f;
   // The guest texture the last Swap scanned out; stall presents (the guest not
   // presenting for a while) show it again rather than a black frame.
@@ -196,6 +210,8 @@ struct VideoState {
   // read and a write of all of it. The depth only again, for a pass without the words target.
   bool tile_passes = false;
   std::unique_ptr<plume::RenderPipeline> depth_resolve_alone_pipeline[2];
+  // mk9-lauta (2026-12-26): the stencil's clear in the middle of the scene's pass, drawn (draw_sets::ClearsRace).
+  std::unique_ptr<plume::RenderPipeline> stencil_clear_pipeline;
   // Host mip levels of scaled resolve destinations (textures.cpp); null when
   // it failed to build, which leaves them single-level.
   std::unique_ptr<plume::RenderShader> texture_mip_ps;

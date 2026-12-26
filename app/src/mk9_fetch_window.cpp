@@ -2,6 +2,8 @@
 
 #include "mk9_fetch_window.h"
 
+#include "mk9_start_guard.h"
+
 #if defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && !defined(__SWITCH__))
 
 #include <algorithm>
@@ -181,7 +183,8 @@ bool Run(const Words& words, const std::function<bool(float& progress)>& downloa
         s.heading = words.heading;
         s.text = words.text;
         s.amount = Amount(s.progress, words.bytes);
-        s.closing = i18n::T("Si cerrás el juego, la descarga sigue la próxima vez que lo abras.");
+        s.closing = words.making ? words.closing
+                                 : i18n::T("Si cerrás el juego, la descarga sigue la próxima vez que lo abras.");
         ui::DrawDownloading(s, {look.scale, ImVec4(look.cut_left, look.cut_top, look.cut_right, look.cut_bottom)});
         return true;
       },
@@ -223,6 +226,7 @@ void CloseGame() {
 #if defined(_WIN32)
   TerminateProcess(GetCurrentProcess(), 0);
 #endif
+  start_guard::EndedWell();
   std::_Exit(0);
 }
 

@@ -16,6 +16,7 @@ struct Words {
   std::string text;
   std::string closing;  // what its X does
   uint64_t bytes = 0;   // the download's size, for "<n> de <m> MB"
+  bool making = false;  // Android: nothing downloads, the start makes something (closing: a phone's words, as they are)
 };
 
 // The window while downloading() says the download goes on (progress: 0-1). False: the player closed it (the caller

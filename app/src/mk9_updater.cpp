@@ -51,6 +51,7 @@ extern char** environ;
 #include <rex/logging.h>
 
 #include "mk9_platform.h"
+#include "mk9_start_guard.h"
 #include "online/i18n.h"
 #include "online/netplay.h"
 
@@ -800,6 +801,7 @@ static void StartAgain() {
   }
   if (platform::StartDetached(platform::LaunchPath(), args, ExeFolder())) {
     rex::FlushLogging();
+    start_guard::EndedWell();
     _exit(0);
   }
   return;
@@ -939,6 +941,32 @@ std::string LogsFolder() {
 bool UnpackZip(const std::filesystem::path& zip, const std::filesystem::path& to) { return Unpack(zip, to); }
 
 bool FileSha256(const std::filesystem::path& file, uint8_t out[32]) { return Sha256(file, out); }
+
+bool BytesSha256(const void* data, size_t size, uint8_t out[32]) {
+#if defined(_WIN32)
+  BCRYPT_ALG_HANDLE alg = nullptr;
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
+  bool ok = BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0;
+  const auto* p = static_cast<const uint8_t*>(data);
+  while (ok && size) {
+    const ULONG part = ULONG(std::min<size_t>(size, 1u << 30));
+    ok = BCryptHashData(hash, const_cast<PUCHAR>(p), part, 0) == 0;
+    p += part;
+    size -= part;
+  }
+  if (ok) ok = BCryptFinishHash(hash, out, 32, 0) == 0;
+  if (hash) BCryptDestroyHash(hash);
+  BCryptCloseAlgorithmProvider(alg, 0);
+  return ok;
+#else
+  mk9_sha256* hash = mk9_sha256_begin();
+  if (!hash) return false;
+  mk9_sha256_add(hash, data, size);
+  mk9_sha256_end(hash, out);
+  return true;
+#endif
+}
 
 bool DownloadTo(const std::string& url, const std::function<bool(const char*, size_t)>& sink, std::string* error,
                 uint64_t from) {

@@ -122,9 +122,11 @@ SDL_Window *FindGameSdlWindow() {
 // Android 11's (API 30): looked up, nothing on older ones.
 void PreferGameRefreshRate(ANativeWindow *window) {
   static ANativeWindow *last = nullptr;
-  if (!window || window == last)
+  if (window == last)
     return;
-  last = window;
+  last = window;  // (none while the app is in the background: one made after may be at the same address)
+  if (!window)
+    return;
   using SetFrameRate = int32_t (*)(ANativeWindow *, float, int8_t);
   static void *const android = dlopen("libandroid.so", RTLD_NOW);
   static const auto set_frame_rate =

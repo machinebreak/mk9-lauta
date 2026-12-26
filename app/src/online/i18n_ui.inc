@@ -16,6 +16,24 @@
         "cannot reach 60, one of every two frames is drawn (the game keeps its speed).",
         "Para aparelhos bem modestos (netbooks, celulares de entrada, 4 GB de RAM): 480p, tudo como no console e, se não "
         "chegar a 60, se desenha um a cada dois quadros (o jogo segue na sua velocidade)."}},
+      // (a phone's)
+      {"Para celulares de gama baja o con 4 GB de RAM: hasta 480p, con todo lo más liviano.",
+       {"For low-end phones or those with 4 GB of RAM: up to 480p, with everything at its lightest.",
+        "Para celulares de entrada ou com 4 GB de RAM: até 480p, com tudo no mais leve."}},
+      {"Para celulares de gama media: hasta 540p, con las sombras y los efectos de la consola.",
+       {"For mid-range phones: up to 540p, with the console's shadows and effects.",
+        "Para celulares intermediários: até 540p, com as sombras e os efeitos do console."}},
+      {"Para celulares de gama alta: hasta 720p, como en la Xbox 360.",
+       {"For high-end phones: up to 720p, as on the Xbox 360.",
+        "Para celulares de ponta: até 720p, como no Xbox 360."}},
+      {"Para los celulares más potentes: hasta 1080p, sombras nítidas, texturas filtradas. Calienta más y gasta más "
+       "batería.",
+       {"For the most powerful phones: up to 1080p, sharp shadows, filtered textures. It runs hotter and uses more battery.",
+        "Para os celulares mais potentes: até 1080p, sombras nítidas, texturas filtradas. Esquenta mais e gasta mais "
+        "bateria."}},
+      {"Hasta 1440p y todo al máximo: calienta mucho y gasta mucha batería.",
+       {"Up to 1440p and everything at its highest: it runs very hot and uses a lot of battery.",
+        "Até 1440p e tudo no máximo: esquenta muito e gasta muita bateria."}},
       {"Para equipos con poca placa de video: 480p, sombras y efectos como en la consola.",
        {"For machines with weak graphics: 480p, shadows and effects as on the console.",
         "Para aparelhos com vídeo fraco: 480p, sombras e efeitos como no console."}},
@@ -23,7 +41,11 @@
       // --- F2 > Gráficos
       {"Resolución interna", {"Internal resolution", "Resolução interna"}},
       {"480p (la más liviana)", {"480p (the lightest)", "480p (a mais leve)"}},
+      {"360p (la más liviana)", {"360p (the lightest)", "360p (a mais leve)"}},
       {"720p (la de la consola)", {"720p (the console's)", "720p (a do console)"}},
+      {"La resolución más alta a la que se dibuja el juego. Con la resolución dinámica baja sola cuando hace falta.",
+       {"The highest resolution the game is drawn at. With the dynamic resolution it goes down by itself when needed.",
+        "A resolução mais alta em que o jogo é desenhado. Com a resolução dinâmica ela baixa sozinha quando precisa."}},
       {"La resolución a la que se dibuja el juego. Bajarla es lo que más ayuda si no llega a 60.",
        {"The resolution the game is drawn at. Lowering it helps the most when it cannot reach 60.",
         "A resolução em que o jogo é desenhado. Baixá-la é o que mais ajuda quando não chega a 60."}},
@@ -71,6 +93,12 @@
       {"Resolución dinámica", {"Dynamic resolution", "Resolução dinâmica"}},
       {"Apagada", {"Off", "Desligada"}},
       {"Activada", {"On", "Ligada"}},
+      {"Para que la pelea vaya siempre a 60: si el celular no llega a dibujarla, baja la resolución (hasta 360p) y la "
+       "vuelve a subir cuando puede; nunca pasa de la que elegiste arriba.",
+       {"To keep the fight at 60: when the phone cannot draw it in time, the resolution goes down (to 360p at the lowest) "
+        "and back up when it can; it never goes above the one you chose above.",
+        "Para a luta ficar sempre em 60: se o celular não consegue desenhá-la a tempo, a resolução baixa (até 360p) e volta "
+        "a subir quando dá; nunca passa da que você escolheu acima."}},
       {"Si el juego no llega a 60 (un X-Ray, muchos efectos), baja la resolución interna un escalón (1080p, 720p, 480p) y "
        "la vuelve a subir cuando sobra tiempo; nunca pasa de la que elegiste arriba.",
        {"If the game cannot reach 60 (an X-Ray, many effects), it lowers the internal resolution one step (1080p, 720p, "
@@ -125,6 +153,9 @@
         "the desktop's scale (125 %, 150 %).",
         "O tamanho do texto destas janelas. Automático o aumenta em telas de mais de 1080 linhas (1440p, 4K) e segue a "
         "escala da área de trabalho (125 %, 150 %)."}},
+      {"El tamaño del texto de estos menús. Automático: según el tamaño y la forma de la pantalla.",
+       {"The text size of these menus. Automatic: by the screen's size and shape.",
+        "O tamanho do texto destes menus. Automático: conforme o tamanho e a forma da tela."}},
       {"Mostrar", {"Show", "Mostrar"}},
       {"Idioma del juego", {"Game language", "Idioma do jogo"}},
       {"Logos al iniciar", {"Startup logos", "Logos ao iniciar"}},
@@ -228,6 +259,12 @@
         "connected when the game opens, or the keys if there is none. Applies when the game is opened again.",
         "Os botões que o jogo mostra nos menus e na lista de golpes. Automático: os do primeiro controle conectado ao "
         "abrir o jogo, ou as teclas se não houver nenhum. Vale ao abrir o jogo de novo."}},
+      {"Los botones que muestra el juego en sus menús y en la lista de movimientos. Automático: los del mando con el que "
+       "jugás o, sin mando, los de la pantalla (A, B, X, Y).",
+       {"The buttons the game shows in its menus and in the move list. Automatic: those of the controller you play with "
+        "or, without one, those on the screen (A, B, X, Y).",
+        "Os botões que o jogo mostra nos menus e na lista de golpes. Automático: os do controle com que você joga ou, sem "
+        "controle, os da tela (A, B, X, Y)."}},
       {"Jugar con el teclado", {"Play with the keyboard", "Jogar com o teclado"}},
       {"Teclado activado", {"Keyboard on", "Teclado ligado"}},
       {"Teclado desactivado", {"Keyboard off", "Teclado desligado"}},
@@ -459,11 +496,37 @@
       {"Leyendo la imagen...", {"Reading the image...", "Lendo a imagem..."}},
       {"Revisando la carpeta...", {"Checking the folder...", "Verificando a pasta..."}},
       {"Cancelado.", {"Cancelled.", "Cancelado."}},
+      {"Guardando los archivos...", {"Saving the files...", "Salvando os arquivos..."}},
+      // (a phone's repair)
+      {"Reparar el juego", {"Repair the game", "Reparar o jogo"}},
+      {"Reparando el juego", {"Repairing the game", "Reparando o jogo"}},
+      {"Revisando el juego", {"Checking the game", "Verificando o jogo"}},
+      {"Un archivo del juego falta o está dañado: {}.",
+       {"One of the game's files is missing or damaged: {}.", "Um arquivo do jogo está faltando ou danificado: {}."}},
+      {"{} archivos del juego faltan o están dañados: {}.",
+       {"{} of the game's files are missing or damaged: {}.", "{} arquivos do jogo estão faltando ou danificados: {}."}},
+      {"Elegí la misma imagen .iso con la que lo instalaste.",
+       {"Choose the same .iso image you installed it with.", "Escolha a mesma imagem .iso com que você o instalou."}},
+      {"Se copian sólo los archivos que hacen falta. Tus partidas y tus opciones quedan como están.",
+       {"Only the files that are needed are copied. Your saves and your options stay as they are.",
+        "São copiados só os arquivos necessários. Seus saves e suas opções ficam como estão."}},
+      {"Se copian sólo los archivos que hacían falta. Tus partidas y tus opciones quedan como están.",
+       {"Only the files that were needed are copied. Your saves and your options stay as they are.",
+        "São copiados só os arquivos que faziam falta. Seus saves e suas opções ficam como estão."}},
+      {"Se mira cada archivo del juego por dentro, uno por uno. Tarda un minuto o dos.",
+       {"Every game file is checked inside, one by one. It takes a minute or two.",
+        "Cada arquivo do jogo é verificado por dentro, um por um. Leva um ou dois minutos."}},
+      {"Todos los archivos del juego están bien.",
+       {"All of the game's files are fine.", "Todos os arquivos do jogo estão certos."}},
+      {"Jugar igual", {"Play anyway", "Jogar assim mesmo"}},
+      {"El juego ya está reparado", {"The game is repaired", "O jogo já está reparado"}},
+      {"El juego tiene archivos dañados", {"The game has damaged files", "O jogo tem arquivos danificados"}},
+      {"Tocá para repararlo.", {"Tap to repair it.", "Toque para repará-lo."}},
       {"No se pudo abrir el archivo.", {"The file could not be opened.", "Não foi possível abrir o arquivo."}},
       {"No es una imagen de un disco de Xbox 360.", {"It is not an Xbox 360 disc image.", "Não é uma imagem de disco de Xbox 360."}},
       {"no es la versión que usa mk9-lauta (Mortal Kombat Komplete Edition de Xbox 360, la europea: En, Fr, De, Es, "
        "It, Pt).",
-       {"is not the version mk9-lauta uses (Mortal Kombat Komplete Edition for Xbox 360, the European one: En, Fr, De, "
+       {"it is not the version mk9-lauta uses (Mortal Kombat Komplete Edition for Xbox 360, the European one: En, Fr, De, "
         "Es, It, Pt).",
         "não é a versão que o mk9-lauta usa (Mortal Kombat Komplete Edition de Xbox 360, a europeia: En, Fr, De, Es, "
         "It, Pt)."}},
@@ -488,9 +551,12 @@
       {"la imagen está dañada.", {"the image is damaged.", "a imagem está danificada."}},
       {"No se pudo renombrar game_root.partial a game_root.",
        {"Could not rename game_root.partial to game_root.", "Não foi possível renomear game_root.partial para game_root."}},
+      {"El juego ya está copiado, pero otro programa está usando la carpeta game_root.partial: cerralo para terminar.",
+       {"The game is already copied, but another program is using the game_root.partial folder: close it to finish.",
+        "O jogo já está copiado, mas outro programa está usando a pasta game_root.partial: feche-o para terminar."}},
       {"{}: falta", {"{}: missing", "{}: faltando"}},
       {"{}: otro tamaño", {"{}: different size", "{}: outro tamanho"}},
-      {"El default.xex de esa carpeta {}", {"That folder's default.xex {}", "O default.xex dessa pasta {}"}},
+      {"El default.xex de esa carpeta {}", {"That folder's default.xex: {}", "O default.xex dessa pasta {}"}},
       {"{} archivo(s) del juego faltan o están incompletos en esa carpeta ({}{}). Elegí la carpeta donde está "
        "default.xex, o la ISO.",
        {"{} game file(s) missing or incomplete in that folder ({}{}). Choose the folder that has default.xex, or the "
@@ -574,6 +640,15 @@
         "Graphics API.",
         "O jogo não chegou a mostrar imagem nas últimas {} inicializações com {}: agora usa {}. Se quiser voltar, está em Opções > "
         "Sistema > API gráfica."}},
+      {"Tu celular no pudo arrancar el juego{}.\n\nEl driver de su GPU no tiene lo que el juego necesita: Vulkan 1.1 o más "
+       "nuevo. Si hay una actualización del sistema, instalala y probá de nuevo.\n\nMandá los logs (el ícono \"MK9 "
+       "logs\") en el Discord con el modelo del celular: así se puede ver si tiene arreglo.",
+       {"Your phone could not start the game{}.\n\nIts GPU's driver lacks what the game needs: Vulkan 1.1 or newer. If there "
+        "is a system update, install it and try again.\n\nSend the logs (the \"MK9 logs\" icon) on Discord with your "
+        "phone's model, to see whether it can be fixed.",
+        "Seu celular não conseguiu abrir o jogo{}.\n\nO driver da GPU não tem o que o jogo precisa: Vulkan 1.1 ou mais novo. "
+        "Se houver uma atualização do sistema, instale-a e tente de novo.\n\nMande os logs (o ícone \"MK9 logs\") no "
+        "Discord com o modelo do celular, para ver se tem conserto."}},
       {"El driver de tu placa de video no tiene lo que el juego necesita de Vulkan (Vulkan 1.2 con direcciones de buffer): "
        "ahora usa {}. Si actualizás el driver, Vulkan se puede volver a elegir en Opciones > Sistema > API gráfica.",
        {"Your graphics card's driver lacks what the game needs from Vulkan (Vulkan 1.2 with buffer device addresses): it now "
@@ -675,6 +750,13 @@
       {"Si cerrás el juego, la descarga sigue la próxima vez que lo abras.",
        {"If you close the game, the download goes on the next time you open it.",
         "Se você fechar o jogo, o download continua na próxima vez que você abrir."}},
+      {"Preparando los trajes de PS Vita", {"Preparing the PS Vita costumes", "Preparando os trajes de PS Vita"}},
+      {"Se arman con los archivos de tu juego, una sola vez. Cuando termine, el juego arranca con ellos.",
+       {"They are made from your game's files, only once. When it finishes, the game starts with them.",
+        "São feitos com os arquivos do seu jogo, uma única vez. Quando terminar, o jogo começa com eles."}},
+      {"Si cerrás el juego, sigue la próxima vez que lo abras.",
+       {"If you close the game, it goes on the next time you open it.",
+        "Se você fechar o jogo, continua na próxima vez que você abrir."}},
       // --- Android: the updater and F2 > Acerca de
       {"Instalar ahora", {"Install now", "Instalar agora"}},
       {"Mandar los logs", {"Send the logs", "Enviar os logs"}},
@@ -707,15 +789,46 @@
       {"Deslizar el dedo", {"Swipe", "Deslizar o dedo"}},
       {"Ver más en una ventana", {"See more of a window", "Ver mais de uma janela"}},
       // --- Android: an Adreno's driver (F2 > Gráficos)
-      {"Driver de la GPU", {"GPU driver", "Driver da GPU"}},
-      {"El del celular", {"The phone's", "O do celular"}},
+      {"Forma de dibujar", {"Way to draw", "Forma de desenhar"}},
+      {"El driver del celular", {"The phone's driver", "O driver do celular"}},
       {"Turnip (Mesa)", {"Turnip (Mesa)", "Turnip (Mesa)"}},
-      {"Automático usa el driver del celular y, si no le alcanza al juego, Turnip: un driver libre para los Adreno que "
-       "trae el juego. En algunos celulares uno anda mejor que el otro: probá los dos.",
-       {"Automatic uses the phone's driver and, if it is not enough for the game, Turnip: a free driver for Adreno GPUs "
-        "that comes with the game. On some phones one runs better than the other: try both.",
-        "Automático usa o driver do celular e, se não for suficiente para o jogo, o Turnip: um driver livre para os "
-        "Adreno que vem com o jogo. Em alguns celulares um roda melhor que o outro: teste os dois."}},
+      {"El driver del celular, modo cuidadoso", {"The phone's driver, careful mode", "O driver do celular, modo cuidadoso"}},
+      {"Turnip (Mesa), modo cuidadoso", {"Turnip (Mesa), careful mode", "Turnip (Mesa), modo cuidadoso"}},
+      {"Normal", {"Normal", "Normal"}},
+      {"Modo cuidadoso", {"Careful mode", "Modo cuidadoso"}},
+      {"Modo cuidadoso, segunda forma", {"Careful mode, second way", "Modo cuidadoso, segunda forma"}},
+      {"Automática usa la primera que ande bien en este celular: si el juego se cierra solo, la próxima vez prueba otra. El "
+       "modo cuidadoso le pide menos al driver y es un poco más lento: probalo si ves la imagen rota o con parpadeos. "
+       "Turnip es un driver libre para los Snapdragon que trae el juego.",
+       {"Automatic uses the first one that works on this phone: if the game closes by itself, it tries another one next "
+        "time. The careful mode asks less of the driver and is a little slower: try it if the picture is broken or "
+        "flickers. Turnip is a free driver for Snapdragon phones that comes with the game.",
+        "Automática usa a primeira que funcionar neste celular: se o jogo fechar sozinho, na próxima vez ele tenta outra. "
+        "O modo cuidadoso pede menos do driver e é um pouco mais lento: experimente se a imagem aparecer quebrada ou "
+        "piscando. Turnip é um driver livre para os Snapdragon que vem com o jogo."}},
+      {"Probando la GPU de este celular: tarda unos minutos. No cierres el juego.",
+       {"Testing this phone's GPU: it takes a few minutes. Do not close the game.",
+        "Testando a GPU deste celular: leva alguns minutos. Não feche o jogo."}},
+      {"El driver no puede con {} de los {} dibujos del juego.",
+       {"The driver cannot do {} of the game's {} drawings.", "O driver não consegue fazer {} dos {} desenhos do jogo."}},
+      {"{} de los {} dibujos del juego salen distintos que en una PC.",
+       {"{} of the game's {} drawings come out unlike a PC's.", "{} dos {} desenhos do jogo saem diferentes de um PC."}},
+      {"Tu GPU dibuja todo lo del juego igual que una PC.",
+       {"Your GPU draws all of the game as a PC does.", "Sua GPU desenha tudo do jogo igual a um PC."}},
+      {"El driver puede con todos los dibujos del juego.",
+       {"The driver can make all of the game's drawings.", "O driver consegue fazer todos os desenhos do jogo."}},
+      {"El driver gráfico del celular falló y el juego se cerró solo. Ahora usa otra forma de dibujar: {}. Si anda bien, "
+       "queda así; si no, prueba la que sigue.",
+       {"The phone's graphics driver failed and the game closed by itself. It draws another way now: {}. If that works, it "
+        "stays so; if not, it tries the next one.",
+        "O driver gráfico do celular falhou e o jogo fechou sozinho. Agora ele desenha de outra forma: {}. Se funcionar "
+        "bem, fica assim; se não, ele tenta a próxima."}},
+      {"Al celular le faltó memoria y Android cerró el juego: desde ahora usa menos. También ayuda cerrar las otras "
+       "aplicaciones antes de jugar.",
+       {"The phone ran out of memory and Android closed the game: from now on it uses less. Closing your other apps before "
+        "you play helps too.",
+        "Faltou memória no celular e o Android fechou o jogo: a partir de agora ele usa menos. Fechar os outros "
+        "aplicativos antes de jogar também ajuda."}},
       // --- Android: the game out of the screen (mk9_background.cpp): its notifications
       {"Tocá para volver al juego.", {"Tap to go back to the game.", "Toque para voltar ao jogo."}},
       {"Tu pelea online sigue", {"Your online fight goes on", "Sua luta online continua"}},

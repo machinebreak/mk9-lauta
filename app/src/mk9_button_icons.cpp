@@ -16,6 +16,7 @@
 
 #include "mk9_platform.h"
 #if MK9_PC
+#include "mk9_touch.h"
 #include <SDL3/SDL_gamepad.h>  // (the names of the kinds of controller only: see FirstGamepadType)
 
 namespace rex::input::sdl {
@@ -485,6 +486,8 @@ void DrawCell(Canvas &c, const Atlas &atlas, const Cell &cell, bool by_position,
 // asks again at each atlas for the game's first minute (the menus' atlases then take the controller's), and keeps
 // the first answer that has one. mk9-lauta (2026-12-23): the runtime's SDL is asked, not this program's: on Windows
 // they are two, and with this one "auto" had never seen a controller there (the keyboard's keys, always).
+// mk9-lauta (2026-12-26): the screen's controls come first, with the Xbox's letters, the ones under them: a phone without
+// a controller was shown a keyboard's keys (never seen in the emulator, whose own keyboard SDL takes for a controller).
 Style ChosenStyle() {
   const std::string value = REXCVAR_GET(mk9_button_icons);
   if (value == "xbox") return Style::kXbox;
@@ -504,9 +507,11 @@ Style ChosenStyle() {
   const auto now = std::chrono::steady_clock::now();
   if (said && now - asked < std::chrono::seconds(1)) return style;
   asked = now;
-  std::string name;
-  const int type = rex::input::sdl::FirstGamepadType(&name);
-  Style found = Style::kKeyboard;
+  std::string name = "no controller";
+  const bool finger = mk9::touch::Playing();
+  if (finger) name = "the screen's controls";
+  const int type = finger ? -1 : rex::input::sdl::FirstGamepadType(&name);
+  Style found = finger ? Style::kXbox : Style::kKeyboard;
   if (type >= 0) {
     switch (SDL_GamepadType(type)) {
       case SDL_GAMEPAD_TYPE_PS3:
@@ -521,7 +526,7 @@ Style ChosenStyle() {
   }
   if (!said || found != style || name != said_name) {
     static const char *const kNames[] = {"Xbox", "Switch", "PlayStation", "keyboard"};
-    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)], type >= 0 ? name : "no controller");
+    REXLOG_INFO("[icons] mk9_button_icons auto: {} ({})", kNames[int(found)], name);
   }
   said = true;
   said_name = name;

@@ -29,9 +29,14 @@ struct Installing {
   bool running = false, finished = false;
   uint64_t done = 0, total = 0;  // bytes; total 0: the image is being read
   std::string status;            // the file being copied, or why it stopped
+  // mk9-lauta (2026-12-26): the game is there already, and what is looked at is whether it is whole (mk9_installer.h
+  // Repair): asks for the image, which has what is missing; or each file is being looked at, or copied
+  enum class Repair { kNo, kAsks, kLooks, kCopies } repair = Repair::kNo;
+  std::string wrong;  // what is missing or damaged, as a sentence
 };
 enum class InstallPress { kNone, kChoose, kLeave, kCancel, kAnyway };
-// The installer. ask_first: the phone cannot run the game, and the player has not said to install it anyway.
+// The installer. ask_first: the phone cannot run the game, and the player has not said to install it anyway. (kAnyway of
+// a repair: to play with the files there are.)
 InstallPress DrawInstalling(const Installing& s, bool ask_first, const StartScreen& screen);
 
 // A download the start waits for.

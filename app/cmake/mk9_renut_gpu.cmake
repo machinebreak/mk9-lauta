@@ -160,6 +160,13 @@ if(COMMAND rexglue_apply_target_settings)
 endif()
 renut_gpu_setup(mk9_renut_gpu)
 target_compile_definitions(mk9_renut_gpu PRIVATE SA2_RENUT_RENDERER=1)
+if(TARGET mk9_miniz)
+    # mk9-lauta (2026-12-25): the GPU's test, on every PC build (miniz: its picture, a PNG)
+    target_sources(mk9_renut_gpu PRIVATE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/gpu_self_test.cpp")
+    target_link_libraries(mk9_renut_gpu PRIVATE mk9_miniz)
+    set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/gpu_self_test.cpp" APPEND PROPERTY
+        COMPILE_DEFINITIONS MK9_LAUTA_VERSION="${MK9_LAUTA_VERSION}" MK9_ANDROID_BUILD=${MK9_ANDROID_BUILD})
+endif()
 if(REXGLUE_PLATFORM_SWITCH AND REXGLUE_SWITCH_NO_NVK)
     # sa2-nx (2026-10-20): no Vulkan driver in this build: Renut on deko3d whatever sa2_renderer / renut_gpu_backend
     # say (per source, so nothing else recompiles).

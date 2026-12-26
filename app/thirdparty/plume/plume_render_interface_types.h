@@ -1338,6 +1338,8 @@ namespace plume {
         RenderMultisampling multisampling;
         bool alphaToCoverageEnabled = false;
         RenderPrimitiveTopology primitiveTopology = RenderPrimitiveTopology::TRIANGLE_LIST;
+        // mk9-lauta (2026-12-26): Vulkan: an index of all ones ends a strip.
+        bool stripCuts = true;
         RenderCullMode cullMode = RenderCullMode::NONE;
         RenderFrontFace frontFace = RenderFrontFace::CLOCKWISE;
         RenderFormat renderTargetFormat[MaxRenderTargets] = {};
@@ -1461,6 +1463,9 @@ namespace plume {
 
         // An optional immutable sampler to build in statically into the pipeline layout.
         const RenderSampler **immutableSampler = nullptr;
+
+        // mk9-lauta (2026-12-26): Vulkan: the shader stages that read it. 0: any of them may.
+        RenderShaderStageFlags stages = 0;
 
         RenderDescriptorRange() = default;
 

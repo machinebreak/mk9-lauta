@@ -1,7 +1,7 @@
 // mk9-lauta (2026-11-11): the renderer's start, watched (mk9_renderer_start.h).
 
 #include "mk9_renderer_start.h"
-#include "mk9_gpu_driver_android.h"
+#include "mk9_start_guard.h"
 
 #include "mk9_platform.h"
 
@@ -202,13 +202,16 @@ const char* FallbackAfterVulkan() {
 
 void FramesDone() {
   if (g_presented.load(std::memory_order_relaxed) || g_presented.exchange(true)) return;
-  mk9::gpu_driver::FramesDone();  // mk9-lauta (2026-12-16): a start on Turnip that got here counts as good
   std::lock_guard lock(g_mutex);
   if (!g_api.empty()) Write(g_api, 0, "ok", g_api);
 }
 
 void DeviceLost() {
   if (g_lost.exchange(true)) return;
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): a phone's game starts again by itself, with other settings
+  start_guard::DeviceLost();
+#else
   std::string api;
   int failed;
   {
@@ -243,6 +246,7 @@ void DeviceLost() {
       mk9::i18n::T("La placa de video dejó de responder (se perdió el dispositivo de Vulkan): el juego ya no puede "
                    "dibujar.\n\nCerralo y volvé a abrirlo. Si vuelve a pasar, actualizá el driver de la placa de video "
                    "(Mesa en AMD e Intel, el de NVIDIA en NVIDIA).\n\nEl detalle quedó en la carpeta logs."));
+#endif
 #endif
 }
 

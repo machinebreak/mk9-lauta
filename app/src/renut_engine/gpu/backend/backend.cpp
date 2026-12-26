@@ -376,7 +376,9 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
   const bool vulkan12 = api == 0 || major > 1 || minor >= 2;
   // tests: a driver without buffer device addresses, as a 2018 one (the start goes on with Direct3D 12 on Windows)
   static const bool test_unusable = REXCVAR_GET(renut_vulkan_test_unusable);
-  if (!device->getCapabilities().bufferDeviceAddress || test_unusable) {
+  // (2026-12-25: no addresses are needed where the shaders' indexed vertices come from a buffer: on phones,
+  // renut_vulkan_fetch_buffer)
+  if ((!device->getCapabilities().bufferDeviceAddress && !draw_sets::WantsFetchBuffer()) || test_unusable) {
     if (why)
       *why = "Vulkan " + std::to_string(major) + "." + std::to_string(minor) +
              " without buffer device addresses (VK_KHR_buffer_device_address)";
@@ -389,8 +391,13 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
   // Phones of 2019-2021 ship such drivers (an Adreno 618's 1.1.128). (2026-12-22: descriptor indexing too was asked for
   // here: without it each draw binds its own textures, render/draw_sets.h)
   if (!vulkan12) {
-    RGPU_INFO("Vulkan {}.{}: used as it is (its buffer device addresses are an extension; descriptor indexing: {})", major,
-              minor, device->getCapabilities().descriptorIndexing ? "yes" : "no");
+    if (major == 1 && minor == 0) {
+      if (why)
+        *why = "Vulkan 1.0";
+      return false;
+    }
+    RGPU_INFO("Vulkan {}.{}: used as it is (descriptor indexing: {})", major, minor,
+              device->getCapabilities().descriptorIndexing ? "yes" : "no");
     return true;
   }
 #endif
@@ -401,6 +408,21 @@ bool VulkanCanDraw(plume::RenderDevice *device, std::string *why) {
     return false;
   }
   return true;
+}
+
+// mk9-lauta (2026-12-25): Arm's GPUs from the G310, G510, G610 and G710 on (2021), whose passes a command stream drives:
+// three digits, Immortalis, and the G1 (2025).
+bool MaliWithCommandStream(const std::string &name) {
+  if (name.find("Immortalis") != std::string::npos || name.find("Mali-G1 ") != std::string::npos ||
+      name.find("Mali-G1-") != std::string::npos || name.ends_with("Mali-G1"))
+    return true;
+  const size_t g = name.find("Mali-G");
+  if (g == std::string::npos)
+    return false;
+  size_t digits = 0;
+  while (g + 6 + digits < name.size() && name[g + 6 + digits] >= '0' && name[g + 6 + digits] <= '9')
+    ++digits;
+  return digits >= 3;
 }
 
 bool FiltersUnorm16(plume::RenderDevice *device) {
@@ -444,6 +466,30 @@ bool TextureCreated(const plume::RenderTexture *texture) {
   return static_cast<const plume::VulkanTexture *>(texture)->vk != VK_NULL_HANDLE;
 }
 
+bool VulkanHasAddresses(plume::RenderDevice *device) {
+  auto *vulkan = static_cast<plume::VulkanDevice *>(device);
+  if (vulkan->physicalDeviceProperties.apiVersion < VK_API_VERSION_1_1)
+    return false;
+  bool there = vulkan->physicalDeviceProperties.apiVersion >= VK_API_VERSION_1_2;
+  if (!there) {
+    uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(vulkan->physicalDevice, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> list(count);
+    vkEnumerateDeviceExtensionProperties(vulkan->physicalDevice, nullptr, &count, list.data());
+    for (const VkExtensionProperties &e : list)
+      there |= std::strcmp(e.extensionName, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) == 0;
+  }
+  if (!there)
+    return false;
+  VkPhysicalDeviceBufferDeviceAddressFeatures addresses{};
+  addresses.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+  VkPhysicalDeviceFeatures2 features{};
+  features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  features.pNext = &addresses;
+  vkGetPhysicalDeviceFeatures2(vulkan->physicalDevice, &features);
+  return addresses.bufferDeviceAddress;
+}
+
 namespace {
 
 // Vulkan has no device-removed query: a fence's status reports a lost
@@ -464,6 +510,8 @@ bool VulkanDeviceLost(plume::RenderDevice *device) {
 }
 
 } // namespace
+
+bool DeviceLost(plume::RenderDevice *device) { return device && IsVulkan() && VulkanDeviceLost(device); }
 
 bool ReportDeviceLost(plume::RenderDevice *device) {
   static std::atomic<bool> lost{false};

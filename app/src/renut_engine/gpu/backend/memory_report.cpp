@@ -37,6 +37,8 @@ extern "C" size_t __nx_heap_size;  // libnx; the SDK's runtime_switch.cpp sets i
 REXCVAR_DEFINE_DOUBLE(renut_memory_report, 30.0, "Nuts&Bolts/Debug",
                       "Seconds between memory reports in the log (process, GPU and the "
                       "renderer's pools); 0 turns them off.");
+REXCVAR_DEFINE_BOOL(renut_memory_report_textures, false, "MK9/Diagnostics",
+                    "The memory report also says which textures there are: by the game's format and size");
 
 namespace renut::gpu {
 
@@ -146,6 +148,8 @@ void MaybeReportMemory() {
             "which {} resolve targets {:.0f} MB), memexport {:.0f} MB",
             targets, Mb(target_bytes), ResolutionScale().Factor(), textures.textures, Mb(textures.bytes),
             textures.resolve_targets, Mb(textures.resolve_bytes), Mb(memexport));
+  if (REXCVAR_GET(renut_memory_report_textures))
+    RGPU_INFO("Memory: textures (guest format, largest side): {}", TextureGroupsLocked());
   RGPU_INFO("Memory: host: upload rings {:.0f} MB, stream cache {:.0f} MB in a {:.0f} MB pool "
             "({} streams, {} index ranges), memexport readback {:.0f} MB, command buffers "
             "{:.0f} MB in {} ({} live) + {:.0f} MB in {} spare, shader cache {:.0f} MB, "

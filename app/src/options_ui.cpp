@@ -1,7 +1,7 @@
 // mk9-nx (2026-11-08): the game's options for the players (options_ui.h).
 
 #include "options_ui.h"
-#include "mk9_gpu_driver_android.h"
+#include "mk9_start_guard.h"
 #include "mk9_touch.h"
 
 #include "mk9_platform.h"
@@ -113,22 +113,38 @@ struct Option {
 };
 
 #if defined(__ANDROID__)
-// mk9-lauta (2026-12-16): an Adreno's Vulkan driver (mk9_gpu_driver_android.h), F2 > Gráficos on such a phone
-const Option kGpuDriverOption = {
-    "mk9_gpu_driver",
-    "Driver de la GPU",
-    {{"auto", "Automático"}, {"system", "El del celular"}, {"turnip", "Turnip (Mesa)"}},
-    "Automático usa el driver del celular y, si no le alcanza al juego, Turnip: un driver libre para los Adreno que trae "
-    "el juego. En algunos celulares uno anda mejor que el otro: probá los dos.",
-    true};
+// mk9-lauta (2026-12-25): the ways to use this phone's GPU (mk9_start_guard.h), F2 > Gráficos: before, an Adreno's
+// driver alone (mk9_gpu_driver)
+const Option& GraphicsWayOption() {
+  static const std::vector<std::pair<std::string, std::string>> ways = mk9::start_guard::Ways();
+  static const Option option = [] {
+    Option o{"mk9_graphics_config",
+             "Forma de dibujar",
+             {},
+             "Automática usa la primera que ande bien en este celular: si el juego se cierra solo, la próxima vez prueba "
+             "otra. El modo cuidadoso le pide menos al driver y es un poco más lento: probalo si ves la imagen rota o con "
+             "parpadeos. Turnip es un driver libre para los Snapdragon que trae el juego.",
+             true};
+    for (const auto& [value, name] : ways) o.choices.push_back({value.c_str(), name.c_str()});
+    return o;
+  }();
+  return option;
+}
 #endif
 
 const std::vector<Option>& GraphicsOptions() {
   static const std::vector<Option> options = {
+#if defined(__ANDROID__)
+      {"renut_resolution", "Resolución interna",
+       {{"360p", "360p (la más liviana)"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p (la de la consola)"},
+        {"1080p", "1080p"}, {"1440p", "1440p"}},
+       "La resolución más alta a la que se dibuja el juego. Con la resolución dinámica baja sola cuando hace falta."},
+#else
       {"renut_resolution", "Resolución interna",
        {{"480p", "480p (la más liviana)"}, {"720p", "720p (la de la consola)"}, {"1080p", "1080p"}, {"1440p", "1440p"},
         {"4K", "4K"}},
        "La resolución a la que se dibuja el juego. Bajarla es lo que más ayuda si no llega a 60."},
+#endif
       {"renut_shadow_resolution", "Sombras",
        {{"Resolution", "Según la resolución"}, {"1x", "Consola (1x)"}, {"2x", "Nítidas (2x)"}, {"3x", "Muy nítidas (3x)"},
         {"4x", "Máximas (4x)"}},
@@ -150,10 +166,17 @@ const std::vector<Option>& GraphicsOptions() {
       {"renut_vsync", "Sincronización vertical",
        {{"true", "Activada (sin cortes de imagen)"}, {"false", "Desactivada"}},
        "Activada, la imagen no se corta. Desactivada puede bajar un poco la latencia en monitores de más de 60 Hz.", false, true},
+#if defined(__ANDROID__)
+      {"mk9_dynamic_resolution", "Resolución dinámica",
+       {{"false", "Apagada"}, {"true", "Activada"}},
+       "Para que la pelea vaya siempre a 60: si el celular no llega a dibujarla, baja la resolución (hasta 360p) y la "
+       "vuelve a subir cuando puede; nunca pasa de la que elegiste arriba.", false, true},
+#else
       {"mk9_dynamic_resolution", "Resolución dinámica",
        {{"false", "Apagada"}, {"true", "Activada"}},
        "Si el juego no llega a 60 (un X-Ray, muchos efectos), baja la resolución interna un escalón (1080p, 720p, "
        "480p) y la vuelve a subir cuando sobra tiempo; nunca pasa de la que elegiste arriba.", false, true},
+#endif
       {"banjo_renut_memory_policy", "Ahorro de memoria",
        {{"false", "Apagado"}, {"true", "Activado (con 4-6 GB de RAM)"}},
        "Suelta las texturas que no se usan y guarda menos copias: menos memoria a cambio de volver a armarlas cuando "
@@ -206,6 +229,8 @@ const std::vector<Option>& DisplayOptions() {
 #if defined(_WIN32)
        "El tamaño del texto de estas ventanas. Automático lo agranda en pantallas de más de 1080 líneas (1440p, 4K) y "
        "sigue la escala de Windows (125 %, 150 %)."},
+#elif defined(__ANDROID__)
+       "El tamaño del texto de estos menús. Automático: según el tamaño y la forma de la pantalla."},
 #else
        "El tamaño del texto de estas ventanas. Automático lo agranda en pantallas de más de 1080 líneas (1440p, 4K) y "
        "sigue la escala del escritorio (125 %, 150 %)."},
@@ -255,8 +280,13 @@ const Option kButtonIconsOption = {
     "mk9_button_icons", "Íconos de los botones",
     {{"auto", "Automático (según el mando)"}, {"xbox", "Xbox"}, {"playstation", "PlayStation"}, {"switch", "Switch"},
      {"keyboard", "Teclado"}},
+#if defined(__ANDROID__)
+    "Los botones que muestra el juego en sus menús y en la lista de movimientos. Automático: los del mando con el que "
+    "jugás o, sin mando, los de la pantalla (A, B, X, Y).",
+#else
     "Los botones que muestra el juego en sus menús y en la lista de movimientos. Automático: los del primer mando "
     "conectado al abrir el juego, o las teclas si no hay ninguno. Se aplica al volver a abrir el juego.",
+#endif
     true};
 
 // mk9-lauta (2026-11-23): player 1's fighter while the opponent is recorded in Practice (mk9_practice_record.cpp)
@@ -359,7 +389,35 @@ struct Preset {
 
 // (app/recomplauncher.json has them too, for a launcher's page of the game: changed together)
 const std::vector<Preset>& Presets() {
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): a phone's are the most each may draw: the resolution goes down from there, and one of every
+  // two frames is drawn when the lowest is still too much (phone_quality.h). The game itself always runs at 60.
   static const std::vector<Preset> presets = {
+      {"Muy baja", "Para celulares de gama baja o con 4 GB de RAM: hasta 480p, con todo lo más liviano.",
+       {{"renut_resolution", "480p"}, {"renut_shadow_resolution", "Resolution"}, {"renut_ambient_occlusion", "Half"},
+        {"renut_anisotropic_filtering", "Game"}, {"renut_post_process_precision", "Game"},
+        {"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "true"}}},
+      {"Baja", "Para celulares de gama media: hasta 540p, con las sombras y los efectos de la consola.",
+       {{"renut_resolution", "540p"}, {"renut_shadow_resolution", "1x"}, {"renut_ambient_occlusion", "Half"},
+        {"renut_anisotropic_filtering", "Game"}, {"renut_post_process_precision", "Game"},
+        {"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "true"}}},
+      {"Consola", "Para celulares de gama alta: hasta 720p, como en la Xbox 360.",
+       {{"renut_resolution", "720p"}, {"renut_shadow_resolution", "1x"}, {"renut_ambient_occlusion", "Half"},
+        {"renut_anisotropic_filtering", "Game"}, {"renut_post_process_precision", "Game"},
+        {"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "true"}}},
+      {"Alta", "Para los celulares más potentes: hasta 1080p, sombras nítidas, texturas filtradas. Calienta más y gasta más "
+               "batería.",
+       {{"renut_resolution", "1080p"}, {"renut_shadow_resolution", "2x"}, {"renut_ambient_occlusion", "Full"},
+        {"renut_anisotropic_filtering", "8x"}, {"renut_post_process_precision", "High"},
+        {"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "true"}}},
+      {"Ultra", "Hasta 1440p y todo al máximo: calienta mucho y gasta mucha batería.",
+       {{"renut_resolution", "1440p"}, {"renut_shadow_resolution", "4x"}, {"renut_ambient_occlusion", "Full"},
+        {"renut_anisotropic_filtering", "16x"}, {"renut_post_process_precision", "High"},
+        {"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "true"}}},
+  };
+  return presets;
+#endif
+  static const std::vector<Preset> presets_pc = {
       {"Muy baja",
        "Para equipos muy modestos (netbooks, celulares de gama baja, 4 GB de RAM): 480p, todo como en la consola y, si no "
        "llega a 60, se dibuja uno de cada dos cuadros (el juego sigue a su velocidad).",
@@ -383,7 +441,7 @@ const std::vector<Preset>& Presets() {
         {"renut_anisotropic_filtering", "16x"}, {"renut_post_process_precision", "High"},
         {"mk9_draw_mode", "all"}, {"mk9_dynamic_resolution", "true"}}},
   };
-  return presets;
+  return presets_pc;
 }
 
 // A key's value in the PC build's compiled-in defaults (app/mk9_pc_defaults.toml), else the cvar's own default.
@@ -470,6 +528,13 @@ float UiScale() {
   return factor >= 0.5f && factor <= 3.0f ? factor : 1.0f;
 }
 
+const char* PresetHelp(const std::string& name) {
+  for (const Preset& p : Presets()) {
+    if (name == p.label) return p.help;
+  }
+  return "";
+}
+
 const std::vector<std::pair<const char*, const char*>>* PresetValues(const std::string& name) {
   for (const Preset& p : Presets()) {
     if (name == p.label) return &p.values;
@@ -478,6 +543,8 @@ const std::vector<std::pair<const char*, const char*>>* PresetValues(const std::
 }
 
 bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values) {
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
   const std::filesystem::path path = ConfigPath();
   std::vector<std::string> lines;
   {
@@ -725,8 +792,6 @@ class Options : public renut::gpu::overlay::Dialog {
     Row(o.key, T(o.label), T(o.help), o.restart, [&](const ImVec2& size) {
       if (!Selector("##value", labels, &index, size) || index >= int(o.choices.size())) return;
       Set({{o.key, o.choices[size_t(index)].value}}, Tf("{}: {}", T(o.label), labels[size_t(index)]));
-      // mk9-lauta (2026-12-16): a driver chosen by hand gets Turnip's crash guard back to zero
-      if (std::string_view(o.key) == "mk9_gpu_driver") mk9::gpu_driver::ResetFailedStarts();
     });
   }
 
@@ -768,7 +833,7 @@ class Options : public renut::gpu::overlay::Dialog {
     ImGui::Dummy(ImVec2(0, U(8.0f)));
     for (const Option& o : GraphicsOptions()) DrawOption(o);
 #if defined(__ANDROID__)
-    if (mk9::gpu_driver::IsAdreno()) DrawOption(kGpuDriverOption);
+    DrawOption(GraphicsWayOption());
 #endif
   }
 
@@ -909,7 +974,9 @@ class Options : public renut::gpu::overlay::Dialog {
       ImGui::Dummy(ImVec2(w, h));
     }
     Section("Mensajes y avisos");
-    for (const Option& o : NoticeOptions()) DrawOption(o);
+    for (const Option& o : NoticeOptions()) {
+      if (KeysThere() || std::strcmp(o.key, "mk9_chat_key")) DrawOption(o);
+    }
     Section("En Práctica");
     ToggleRow("mk9_frame_data", "Frame data", "Arriba, al medio: el arranque de cada golpe y la ventaja que deja al golpear o al bloquear.");
     DrawOption(kRecordPanelOption);
@@ -944,7 +1011,7 @@ class Options : public renut::gpu::overlay::Dialog {
     slider("Tamaño", "mk9_touch_scale", 60, 150, "El tamaño de todos los botones. Cada uno tiene el suyo en Mover los botones.");
     slider("Opacidad", "mk9_touch_opacity", 20, 100, "Cuánto se ven los botones sobre la pelea.");
     ToggleRow("mk9_touch_vibration", "Vibrar al tocar un botón", "Una vibración corta en cada toque.");
-    ToggleRow("mk9_touch_labels", "Nombres debajo de los botones", "Qué hace cada botón, escrito debajo.");
+    ToggleRow("mk9_touch_labels", "Nombres debajo de los botones", "Qué botón del mando es cada uno (A, B, X, Y) y, en la pelea, qué hace.");
     Row("touch_layout", T("Posición de los botones"), T("Arrastrá cada botón a donde te quede cómodo y cambiá su tamaño."), false,
         [&](const ImVec2& size) {
           if (Button("##move", T("Mover los botones"), size)) {
@@ -955,13 +1022,17 @@ class Options : public renut::gpu::overlay::Dialog {
 #endif
   }
 
-  void DrawControls() {
-    DrawTouch();
-    // mk9-lauta (2026-12-23): mk9_release_check.h
-    Section("Movimientos especiales");
-    ToggleRow("mk9_release_check", "También al soltar el botón",
-              "El juego prueba el movimiento dos veces: al apretar el botón y al soltarlo. Apagado, sólo cuenta apretar. Online cada uno "
-              "juega con lo suyo, si los dos tienen esta versión o una más nueva.");
+  // mk9-lauta (2026-12-26): a phone, unless a keyboard is plugged or paired, does without the thirty rows about its keys
+  static bool KeysThere() {
+#if defined(__ANDROID__)
+    return mk9::platform::HasKeyboard();
+#else
+    return true;
+#endif
+  }
+
+  void DrawKeyboard() {
+    if (!KeysThere()) return;
     Section("Teclado");
     bool keyboard = rex::cvar::GetFlagByName("mnk_mode") == "true";
     Row("mnk_mode", T("Jugar con el teclado"), T("El teclado aprieta los botones de un mando: cada tecla, el que dice la tabla."), false,
@@ -1005,6 +1076,16 @@ class Options : public renut::gpu::overlay::Dialog {
         DrawKeys(kSecondBase);
       }
     }
+  }
+
+  void DrawControls() {
+    DrawTouch();
+    // mk9-lauta (2026-12-23): mk9_release_check.h
+    Section("Movimientos especiales");
+    ToggleRow("mk9_release_check", "También al soltar el botón",
+              "El juego prueba el movimiento dos veces: al apretar el botón y al soltarlo. Apagado, sólo cuenta apretar. Online cada uno "
+              "juega con lo suyo, si los dos tienen esta versión o una más nueva.");
+    DrawKeyboard();
     Section("Mandos");
     for (const controls::Device& d : controls::Devices()) {
       if (d.keyboard) continue;
@@ -1403,7 +1484,7 @@ class Options : public renut::gpu::overlay::Dialog {
         for (const Option& o : *list) later |= o.restart && key == o.key;
       }
       later |= key == "renut_gpu_adapter" || key == "monitor" || key == "window_width";
-      later |= key == kButtonIconsOption.key || key == "mk9_vita_costumes" || key == "mk9_gpu_driver";
+      later |= key == kButtonIconsOption.key || key == "mk9_vita_costumes" || key == "mk9_graphics_config";
       // mk9-lauta (2026-11-17): F1, F2 and the other windows change language at once (the game, at its next start)
       if (key == "user_language") i18n::FollowGame(value.c_str());
     }

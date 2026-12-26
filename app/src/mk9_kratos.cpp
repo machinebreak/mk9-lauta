@@ -849,6 +849,80 @@ void StartFetch() {
   StartFetchLocked();
 }
 
+bool PortsFile(const fs::path& game_root, std::string_view path) {
+  if (path == "Config/Coalesced.ini") return ShaOf(game_root / "Config" / "Coalesced.ini") == kKratosCoalescedSha;
+  if (path != "Xbox360TOC.txt") return false;
+  // the disc's with his lines, made again from the copy kept of it
+  std::string disc, there, made, why;
+  if (ShaOf(game_root / "kratos_backup" / "Xbox360TOC.txt") != kDiscTocSha ||
+      !ReadAll(game_root / "kratos_backup" / "Xbox360TOC.txt", disc) || !ReadAll(game_root / "Xbox360TOC.txt", there)) {
+    return false;
+  }
+  std::vector<uint64_t> sizes;
+  for (size_t i = 0; i < kTocPackages; ++i) {
+    std::error_code ec;
+    sizes.push_back(fs::file_size(game_root / "Asset" / kPackages[i], ec));
+    if (ec) return false;
+  }
+  return PatchToc(disc, kCoalescedSize, sizes, made, why) && made == there;
+}
+
+bool Whole(const fs::path& game_root) {
+  // his files once installed (the port's v1.0): in Asset/, then in his DLC's folder
+  static constexpr struct {
+    const char *name, *sha;
+  } kAssets[] = {
+      {"CHAR_Kratos.xxx", "bfa4f63343fd45af551f0a7dedf01c24dd564860955a087c8ea551aaa874d3dc"},
+      {"CHAR_Kratos_B.xxx", "1c5285a9a64732122bedea72984f09e4d6499fe58f8c6325dbe3086c8b6b7d0f"},
+      {"Kratos_CharIntro.xxx", "697aae1d9aa6c22d5eea8f22dfac1765e64ae37af4bca29999a2533f16c19207"},
+      {"Kratos_Fatality1.xxx", "29b8b831c19b132d3248b36b3e5658aa0c30253e05a8e3daa81540323b333f6b"},
+      {"Kratos_Fatality2.xxx", "fadfc1849e6035d99fc65b2951f1dd0ab97c94162d181d03ee295000ed344aec"},
+      {"Kratos_Ladder.xxx", "2502c48f11c8d52b10e96be0e1d4a8560d889661bf3a0581fb980a9d7c60b3a5"},
+      {"Kratos_Victory.xxx", "f94af4488b8c9e579603b11a99eef85060e87b102d871581e2a13582e1e186fe"},
+      {"Kratos_ui.xxx", "9a3ef6432d5c413fd33c61796810ecb4d3ad01edf03e2c552d5eaa9162774ee8"},
+      {"Kratos_ui_n.xxx", "566f963a0972d9faade8eb296c871a0a58fa4f48e085b22561aefdbe32b23e5f"},
+      {"NPC_Kratos_Baby.xxx", "649291082e99e40913c99bc437edffa54a5049929a12f39c83d50442cbcb94c5"},
+      {"NPC_Kratos_B_Baby.xxx", "e90c92e5bed13f16e2dd0134d4f45d2e1e7cdb59a7d1d5e0a7258964bcdcc8cf"},
+      {"ui_e_Kratos.xxx", "781ee119e53aad3ae15a2459b480da5fb0826b715b6ae384cbc107cf07be6839"},
+      {"SND_SFX_Kratos.xxx", "bf5dc48e03c45df70f5d800acde78fd416d14dde44d67dfb4654d270e4cb5ea2"},
+      {"SND_VO_Kratos.xxx", "3b1da41a7417f9d7c9bcd9acba78ca473a4bf383a77169fc4571355aad0b37cb"},
+      {"SND_VO_Announcer_Kratos.xxx", "3a2159d65250cc86cfca167509db0061c9b5b88d13876ecdae95dc20fc7dd682"},
+  };
+  static constexpr const char* kDlcAssets[] = {
+      "CHAR_Kratos.xxx",   "Kratos_CharIntro.xxx", "Kratos_Fatality1.xxx", "Kratos_Fatality2.xxx", "Kratos_Ladder.xxx",
+      "Kratos_Victory.xxx", "Kratos_ui.xxx",       "Kratos_ui_n.xxx",      "NPC_Kratos_Baby.xxx",  "ui_e_Kratos.xxx"};
+  constexpr const char* kDlcTextSha = "bfe9598e8781f0541ec68db9d1111bb9e3b0fc1e3ac1694d4fb09a06311851a7";
+  constexpr const char* kDlcIniSha = "da814be35c0794c11938e87637bd8e0ba77969281dd939c89c0813d2a63fc932";
+  std::error_code ec;
+  size_t there = 0;
+  for (const auto& a : kAssets) there += fs::is_regular_file(game_root / "Asset" / a.name, ec);
+  if (!there) return true;
+  const auto right = [](const fs::path& file, const char* sha) {
+    if (ShaOf(file) == sha) return true;
+    REXLOG_WARN("[kratos] {} is not as it was installed", rex::path_to_utf8(file));
+    return false;
+  };
+  bool whole = true;
+  for (const auto& a : kAssets) whole = right(game_root / "Asset" / a.name, a.sha) && whole;
+  const fs::path dlc = PackageFolder(game_root);
+  for (const char* name : kDlcAssets) {
+    const auto same = std::find_if(std::begin(kAssets), std::end(kAssets),
+                                   [name](const auto& a) { return std::string_view(a.name) == name; });
+    whole = right(dlc / name, same->sha) && whole;
+  }
+  for (const char* language : {"eng", "fra", "ger", "ita", "por", "spa"}) {
+    whole = right(dlc / (std::string("Kratos__MK9Game.") + language), kDlcTextSha) && whole;
+  }
+  return right(dlc / "Kratos__Xe-MK9Game.ini", kDlcIniSha) && whole;
+}
+
+void InstallAgain(const fs::path& game_root) {
+  // without his DLC's INI he is not in (InGameRoot): his zip comes again, and is installed over what is there
+  std::error_code ec;
+  fs::remove(PackageFolder(game_root) / "Kratos__Xe-MK9Game.ini", ec);
+  REXLOG_INFO("[kratos] he is to be installed again at the next start");
+}
+
 Fetch FetchStatus() {
   std::lock_guard<std::mutex> lock(g_fetch_mutex);
   return g_fetch;
@@ -865,6 +939,9 @@ void InstallDownloaded() {}
 }  // namespace
 void StartFetch() {}
 Fetch FetchStatus() { return {}; }
+bool PortsFile(const std::filesystem::path&, std::string_view) { return false; }
+bool Whole(const std::filesystem::path&) { return true; }
+void InstallAgain(const std::filesystem::path&) {}
 }  // namespace mk9::kratos
 
 #endif

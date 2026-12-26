@@ -62,11 +62,15 @@ std::unique_ptr<plume::RenderInterface> CreateRenderInterface();
 // mk9-lauta (2026-11-15): a Vulkan device this renderer can draw with (buffer device addresses, Vulkan 1.2); why: the
 // reason when it cannot.
 bool VulkanCanDraw(plume::RenderDevice *device, std::string *why);
+// mk9-lauta (2026-12-25): whether the GPU has buffer addresses, asked for or not (renut_vulkan_slim_device).
+bool VulkanHasAddresses(plume::RenderDevice *device);
 
 // mk9-lauta (2026-12-22): what phones' Vulkan devices differ in (docs/android/gpus.md); true on the other back ends.
 // Whether 16-bit unorm textures can be filtered (no Mali, Xclipse or Adreno 500 does it), and whether a geometry
 // shader may read that many components (a Mali, 64).
 bool FiltersUnorm16(plume::RenderDevice *device);
+// mk9-lauta (2026-12-25): by its name, one of Arm's GPUs whose passes a command stream drives (2021 on).
+bool MaliWithCommandStream(const std::string &name);
 bool GeometryReads(plume::RenderDevice *device, uint32_t components);
 
 // Buffer flags for how the renderer uses a buffer, per backend. plume's
@@ -90,6 +94,8 @@ bool TextureCreated(const plume::RenderTexture *texture);
 // sees it logs the reason and, on D3D12, what DRED recorded: the command list
 // and operation the GPU was executing and any page fault address.
 bool ReportDeviceLost(plume::RenderDevice *device);
+// mk9-lauta (2026-12-25, gpu_self_test.h): the same (Vulkan), without the report and what follows it.
+bool DeviceLost(plume::RenderDevice *device);
 
 // Video memory the process uses: 'local' the GPU's own (dedicated) memory,
 // 'shared' system memory the GPU reaches (upload and readback heaps, and what

@@ -98,6 +98,7 @@ struct ChainHint {
   uint64_t changed[2] = {};
 };
 extern ChainHint g_chain_hint;
+extern uint64_t g_draws_made;  // mk9-lauta (2026-12-25): the game's draws so far (render thread)
 constexpr u32 kChainHeadChunks = 30;
 constexpr u32 kChainTailBegin = 10112;
 // The chain chunk of a device byte outside the float constants.

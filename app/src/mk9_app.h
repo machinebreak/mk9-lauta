@@ -36,6 +36,7 @@
 #include "mk9_snapshot.h"
 #include "mk9_hang_watch.h"
 #include "mk9_last_exit.h"
+#include "mk9_start_guard.h"
 #include "mk9_log_cleanup.h"
 #include "mk9_file_check.h"
 #include "mk9_movie.h"
@@ -52,6 +53,7 @@
 #include "renut_engine/gpu/banjo_renut_select.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
+#include "renut_engine/gpu/render/gpu_self_test.h"
 #endif
 
 #if defined(MK9_BUILTIN_CONFIG)
@@ -90,6 +92,8 @@ class Mk9App : public rex::ReXApp {
 #if MK9_PC
     if (!mk9::platform::PortableNote().empty()) REXLOG_INFO("[paths] {}", mk9::platform::PortableNote());
 #endif
+    // mk9-lauta (2026-12-25): a phone: what the last start left, and the graphics settings of this one
+    mk9::start_guard::Started();
     // The runtime defaults to no GPU plugin: select ReXGlue's Xenos implementation (stage 3, emulated GPU), keeping
     // an explicit command-line or config-file choice.
     if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
@@ -123,6 +127,10 @@ class Mk9App : public rex::ReXApp {
                   : session ? "no (an online session's game: only player 1)"
                             : "no (mk9_profile_every_controller: only player 1)");
     }
+#if SA2_RENUT_RENDERER && MK9_PC
+    // mk9-lauta (2026-12-25): the GPU's test (mk9_gpu_test), with this device's settings: it ends the process
+    if (renut::gpu::SelfTestAsked()) renut::gpu::RunSelfTest();
+#endif
   }
 
   // Without --game_data_root, use a game_root/ folder next to the executable, and on a PC build tree the
@@ -135,6 +143,10 @@ class Mk9App : public rex::ReXApp {
       mk9::platform::ApplyPortable(paths.user_data_root, paths.cache_root,
                                    !rex::cvar::GetFlagByName("cache_root").empty());
     }
+#if SA2_RENUT_RENDERER
+    // mk9-lauta (2026-12-25): the GPU's test needs no game: it is all there is of this start (OnPostInitLogging)
+    if (renut::gpu::SelfTestAsked()) return;
+#endif
     // mk9-lauta (2026-11-09): the folder the installer kept in mk9.toml (read here: the SDK loads mk9.toml later)
     if (paths.game_data_root.empty()) {
       paths.game_data_root = mk9::installer::ConfiguredRoot(paths.config_path);
@@ -179,6 +191,7 @@ class Mk9App : public rex::ReXApp {
     // or a folder, mk9_installer.h); closed without one, the game ends
     const std::filesystem::path chosen = mk9::installer::Run(folder);
     if (chosen.empty()) {
+      mk9::start_guard::EndedWell();
       std::_Exit(0);
     }
     paths.game_data_root = chosen;
@@ -202,7 +215,7 @@ class Mk9App : public rex::ReXApp {
     mk9::file_check::AtStart(game_data_root());
     // mk9-lauta (2026-11-22): the pack of the PS Vita costumes made of the Vita's own data, downloaded now when it is
     // not here yet, with a window as Kratos' (mk9_vita_costumes.h): its costumes are in from this start
-    mk9::vita_costumes::AtStart();
+    mk9::vita_costumes::AtStart(game_data_root());
     // The Thorhax intro video, while the game boots behind it (nothing has the window or the audio device yet).
     thorhax::intro::Start();
     mk9::file_check::TestAfterIntroStarted();
@@ -300,6 +313,8 @@ class Mk9App : public rex::ReXApp {
     (void)thread;
     mk9::plugins::Load();
   }
+
+  void OnProcessEnd() override { mk9::start_guard::EndedWell(); }
 
   void OnShutdown() override {
     mk9::plugins::Shutdown();

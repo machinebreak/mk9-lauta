@@ -19,12 +19,21 @@ uint64_t HashShaderContainer(const uint8_t *container);
 
 const ShaderCacheEntry *FindShaderEntry(uint64_t hash);
 
+// mk9-lauta (2026-12-26): a pixel shader as a pipeline's draws use it, where each pipeline has shaders of its own
+// (draw_sets::OwnShaders).
+enum class PixelShaderUse {
+  Whole,      // as the cache has it
+  Opaque,     // without the alpha test: nothing in it leaves a pixel out (draw_sets::OpaqueShaders)
+  LateTests,  // it gives its pixels' depth itself: the depth and stencil tests after it (draw_sets::LateStencil)
+};
+
 // Builds the active backend's shader from a cache entry (decompressing the
 // cache on first use). nullptr on failure.
 // mk9-lauta (2026-12-22): 'outputs': the ones a vertex shader has where the pipelines' shaders are fitted to each
 // other (draw_sets::FitsShaders), the input locations of the pixel shader it goes with.
-std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *device,
-                                                        const ShaderCacheEntry &entry, uint32_t outputs = 0);
+std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *device, const ShaderCacheEntry &entry,
+                                                        uint32_t outputs = 0,
+                                                        PixelShaderUse use = PixelShaderUse::Whole);
 
 // mk9-lauta (2026-12-22): Vulkan: the input locations of a shader CreateCachedShader made, bit i = location i: a vertex
 // shader's as the declarations' layouts name them (vertex_format.h); its pipeline takes those alone, at InputLocation

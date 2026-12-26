@@ -9,7 +9,7 @@ void Install(rex::filesystem::VirtualFileSystem*, const std::filesystem::path&) 
 bool Installed() { return false; }
 uint32_t Signature() { return 0; }
 std::string Summary() { return {}; }
-void AtStart() {}
+void AtStart(const std::filesystem::path&) {}
 bool PackIn() { return false; }
 bool PackMissing() { return false; }
 }  // namespace mk9::vita_costumes
@@ -22,10 +22,19 @@ bool PackMissing() { return false; }
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#if defined(__ANDROID__)
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/sysinfo.h>
+#include <unistd.h>
+#endif
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -223,23 +232,62 @@ fs::path OnDisk(const fs::path& root, const std::string& relative) {
 }
 
 bool ReadAll(const fs::path& file, std::string& out) {
-  std::ifstream in(file, std::ios::binary);
+  std::error_code ec;
+  const uintmax_t size = fs::file_size(file, ec);
+  if (ec) return false;
+  // (a stream's own 4 KB at a time are 7,000 calls a package, through FUSE on a phone)
+  std::vector<char> buffer(size_t(std::min<uintmax_t>(size + 1, 1u << 20)));
+  std::ifstream in;
+  in.rdbuf()->pubsetbuf(buffer.data(), std::streamsize(buffer.size()));
+  in.open(file, std::ios::binary);
   if (!in) return false;
-  out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  return true;
+  out.resize(size_t(size));
+  in.read(out.data(), std::streamsize(size));
+  return uintmax_t(in.gcount()) == size;
 }
 
+// What the start's window shows: a package counts half once it is made and the rest as it is written (or left out).
+struct Progress {
+  std::atomic<uint64_t>& done;
+  uint64_t left;
+  void Add(uint64_t bytes) {
+    bytes = std::min(bytes, left);
+    left -= bytes;
+    done += bytes;
+  }
+  ~Progress() { done += left; }
+};
+
 // A file written beside its place, then renamed over it: a half-written one never takes the place of a whole one.
-bool WriteNew(const fs::path& file, std::string_view data) {
+bool WriteNew(const fs::path& file, std::string_view data, Progress* progress = nullptr) {
   std::error_code ec;
   fs::create_directories(file.parent_path(), ec);
   const fs::path part = fs::path(file).concat(".part");
+#if defined(__ANDROID__)
+  const int to = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
+  if (to < 0) return false;
+  bool written = true;
+  for (size_t at = 0; written && at < data.size();) {
+    const ssize_t n = write(to, data.data() + at, std::min<size_t>(data.size() - at, 4u << 20));
+    if (n < 0 && errno == EINTR) continue;
+    written = n > 0;
+    if (written) at += size_t(n);
+    if (written && progress) progress->Add(uint64_t(n) / 2);
+  }
+  if (written) fsync(to);  // (a phone turned off now would keep the name and the size with nothing inside)
+  close(to);
+  if (!written) {
+    fs::remove(part, ec);
+    return false;
+  }
+#else
   {
     std::ofstream out(part, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(data.data(), std::streamsize(data.size()));
     if (!out) return false;
   }
+#endif
   fs::rename(part, file, ec);
   if (ec) {
     fs::remove(file, ec);
@@ -273,23 +321,41 @@ uint64_t ReadVarint(const uint8_t*& p, const uint8_t* end, bool& ok) {
   return ok = false, 0;
 }
 
-// One package: its sources' images (decompressed once for all the costumes that use them), the patch's operations,
-// the file checked against its SHA-256 and written.
-bool Make(const Patch& patch, const fs::path& game_root, std::map<std::string, std::vector<uint8_t>>& images,
-          const fs::path& file, std::string& why) {
+// A package of the game's decompressed (some 30 MB), the same for every patch that copies from it: made by the first
+// thread that asks for it, gone after the last one.
+struct Image {
+  std::once_flag once;
+  std::vector<uint8_t> bytes;
+  std::string why;            // it could not be made
+  std::atomic<int> uses{0};  // the patches that still want it
+};
+using Images = std::map<std::string, Image>;  // all of them there before the threads start
+
+const std::vector<uint8_t>* ImageOf(const Source& s, const fs::path& game_root, Images& images, std::string& why) {
+  Image& image = images.at(s.path);
+  std::call_once(image.once, [&] {
+    const fs::path path = OnDisk(game_root, s.path);
+    std::error_code ec;
+    if (fs::file_size(path, ec) != s.size || ec) {
+      image.why = s.path + " no es el del juego de Xbox 360";
+      return;
+    }
+    std::string raw, reason;
+    if (!ReadAll(path, raw) || !PackageImage(raw, image.bytes, reason)) image.why = s.path + ": " + reason;
+  });
+  if (image.why.empty()) return &image.bytes;
+  why = image.why;
+  return nullptr;
+}
+
+// One package: its sources' images, the patch's operations, the file checked against its SHA-256 and written.
+bool Make(const Patch& patch, const fs::path& game_root, Images& images, const fs::path& file, Progress& progress,
+          std::string& why) {
   std::vector<const std::vector<uint8_t>*> sources;
   for (const Source& s : patch.sources) {
-    auto it = images.find(s.path);
-    if (it == images.end()) {
-      const fs::path path = OnDisk(game_root, s.path);
-      std::error_code ec;
-      if (fs::file_size(path, ec) != s.size || ec) return why = s.path + " no es el del juego de Xbox 360", false;
-      std::string raw;
-      std::vector<uint8_t> img;
-      if (!ReadAll(path, raw) || !PackageImage(raw, img, why)) return why = s.path + ": " + why, false;
-      it = images.emplace(s.path, std::move(img)).first;
-    }
-    sources.push_back(&it->second);
+    const std::vector<uint8_t>* const image = ImageOf(s, game_root, images, why);
+    if (!image) return false;
+    sources.push_back(image);
   }
   // the operations
   std::vector<uint8_t> ops(4u << 20);
@@ -324,13 +390,12 @@ bool Make(const Patch& patch, const fs::path& game_root, std::map<std::string, s
     if (out.size() > patch.size) return why = "parche roto", false;
   }
   if (!ok || out.size() != patch.size) return why = "parche roto", false;
-  if (!WriteNew(file, out)) return why = "no se pudo escribir " + rex::path_to_utf8(file), false;
   uint8_t sha[32];
-  if (!mk9::updater::FileSha256(file, sha) || std::memcmp(sha, patch.sha, 32) != 0) {
-    std::error_code ec;
-    fs::remove(file, ec);
+  if (!mk9::updater::BytesSha256(out.data(), out.size(), sha) || std::memcmp(sha, patch.sha, 32) != 0) {
     return why = "el traje armado no coincide (¿archivos del juego de otra versión?)", false;
   }
+  progress.Add(patch.size / 2);
+  if (!WriteNew(file, out, &progress)) return why = "no se pudo escribir " + rex::path_to_utf8(file), false;
   WriteNew(Mark(file), Hex(patch.sha, 32));
   return true;
 }
@@ -341,6 +406,89 @@ bool Made(const fs::path& file, const Patch& patch) {
   if (fs::file_size(file, ec) != patch.size || ec) return false;
   std::string mark;
   return ReadAll(Mark(file), mark) && mark == Hex(patch.sha, 32);
+}
+
+fs::path Folder() { return mk9::platform::ExeDir() / "cache" / "costumes"; }
+
+// The size of the packages missing here: the first start's, the pack's, or a release's with other patches.
+uint64_t Missing(const std::vector<Costume>& costumes) {
+  uint64_t bytes = 0;
+  for (const Costume& c : costumes) {
+    for (const Patch& p : c.patches) bytes += Made(Folder() / rex::to_path(p.target), p) ? 0 : p.size;
+  }
+  return bytes;
+}
+
+// How many threads make them. Each holds some 150 MB (a package and the three it is made of): fewer on a small phone.
+int Makers() {
+  int makers = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 4);
+#if defined(__ANDROID__)
+  struct sysinfo memory {};
+  if (sysinfo(&memory) == 0) {
+    const uint64_t ram = uint64_t(memory.totalram) * memory.mem_unit;
+    makers = std::min(makers, ram < (uint64_t(13) << 28) ? 1 : ram < (uint64_t(9) << 29) ? 2 : 4);  // 3.25 GB, 4.5 GB
+  }
+#endif
+  return makers;
+}
+
+int g_made = 0;  // at this start
+
+// The missing packages made; done: their bytes, as they are.
+// mk9-lauta (2026-12-26): by several threads (they were one's: 10 s of a fast PC for the 32 of the two sets, a minute of
+// a phone's).
+void MakeMissing(const std::vector<Costume>& costumes, const fs::path& game_root, std::atomic<uint64_t>& done) {
+  struct Job {
+    const Costume* costume;
+    const Patch* patch;
+  };
+  std::vector<Job> jobs;
+  Images images;
+  for (const Costume& c : costumes) {
+    for (const Patch& p : c.patches) {
+      if (Made(Folder() / rex::to_path(p.target), p)) continue;
+      jobs.push_back({&c, &p});
+      for (const Source& s : p.sources) ++images[s.path].uses;
+    }
+  }
+  if (jobs.empty()) return;
+  const auto start = std::chrono::steady_clock::now();
+  std::atomic<size_t> next{0};
+  std::atomic<int> made{0};
+  const auto work = [&] {
+    for (size_t i; (i = next.fetch_add(1)) < jobs.size();) {
+      const auto& [costume, patch] = jobs[i];
+      Progress progress{done, patch->size};
+      std::string why;
+      bool ok = false;
+      std::error_code ec;
+      const fs::space_info space = fs::space(Folder().parent_path(), ec);
+      try {
+        // no room for it: said before the work, which every start would do again for nothing
+        if (!ec && space.available < patch->size + (uint64_t(64) << 20)) throw std::runtime_error("no hay lugar en el disco");
+        ok = Make(*patch, game_root, images, Folder() / rex::to_path(patch->target), progress, why);
+      } catch (const std::exception& e) {
+        why = e.what();  // no memory for it
+      }
+      for (const Source& s : patch->sources) {
+        Image& image = images.at(s.path);
+        if (image.uses.fetch_sub(1) == 1) std::vector<uint8_t>().swap(image.bytes);
+      }
+      if (ok) {
+        ++made;
+      } else {
+        REXLOG_WARN("[costumes] {}: {} not made ({}): left out", costume->key, patch->target, why);
+      }
+    }
+  };
+  std::vector<std::thread> threads;
+  for (int i = std::min(Makers(), int(jobs.size())); i > 1; --i) threads.emplace_back(work);
+  work();
+  for (std::thread& t : threads) t.join();
+  g_made += made;
+  REXLOG_INFO("[costumes] {} of {} packages made ({} MB) in {:.1f} s by {} threads", made.load(), jobs.size(),
+              done.load() / 1000000, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
+              threads.size() + 1);
 }
 
 // mk9-lauta (2026-12-23): a slip in a published patch, corrected in the package it made. The pack stays the same: its
@@ -674,6 +822,20 @@ void LoadPack(std::vector<Costume>& costumes) {
   }
 }
 
+// Every costume: the ones built in and, when it is here, the pack's.
+const std::vector<Costume>& All() {
+  static const std::vector<Costume> all = [] {
+    std::vector<Costume> costumes;
+    if (!ParseBundle(kVitaCostumes, kVitaCostumesSize, costumes)) {
+      REXLOG_ERROR("[costumes] the built-in costume patches are damaged: none");
+      return std::vector<Costume>();
+    }
+    LoadPack(costumes);
+    return costumes;
+  }();
+  return all;
+}
+
 // Downloaded at the start when it is published and not here; not in an online session's game (started again joined
 // to a room, watching, or a replay: its content was what the room compared) nor in a test (no lobby, a scripted pad,
 // an online test, a test's pack).
@@ -736,9 +898,7 @@ void DownloadPack() {
   REXLOG_INFO("[costumes] the PS Vita costumes' pack downloaded: its costumes are in from this start");
 }
 
-}  // namespace
-
-void AtStart() {
+void FetchPack() {
   if (!PackWanted()) return;
   const fs::path file = PackPath();
   std::error_code ec;
@@ -774,66 +934,68 @@ void AtStart() {
   REXLOG_INFO("[costumes] the start's window: {}", g_pack_checked ? "the pack downloaded" : "no pack this time");
 }
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-26): the packages made before the renderer has the screen, with a window that says how far it is: in
+// Install, behind a black picture, the first start of a slow phone took a minute that looked like a hang.
+void MakeWithWindow(const fs::path& game_root) {
+  if (game_root.empty() || !REXCVAR_GET(mk9_vita_costumes)) return;
+  const std::vector<Costume>& costumes = All();
+  const uint64_t bytes = Missing(costumes);
+  if (!bytes) return;
+  std::atomic<uint64_t> done{0};
+  std::atomic<bool> making{true};
+  std::thread maker([&] {
+    MakeMissing(costumes, game_root, done);
+    making = false;
+  });
+  fetch_window::Words words{"MK9 Online by Lauta - PS Vita", i18n::T("Preparando los trajes de PS Vita"),
+                            i18n::T("Se arman con los archivos de tu juego, una sola vez. Cuando termine, el juego arranca "
+                                    "con ellos."),
+                            i18n::T("Si cerrás el juego, sigue la próxima vez que lo abras."), bytes};
+  words.making = true;
+  const bool stayed = fetch_window::Run(words, [&](float& progress) {
+    progress = float(double(done.load(std::memory_order_relaxed)) / double(bytes));
+    return making.load(std::memory_order_relaxed);
+  });
+  if (!stayed) {
+    REXLOG_INFO("[costumes] the start's window was closed while the costumes were made: the game closes (the rest at the "
+                "next start)");
+    fetch_window::CloseGame();
+  }
+  maker.join();
+}
+#endif
+
+}  // namespace
+
+void AtStart(const std::filesystem::path& game_root) {
+  FetchPack();
+#if defined(__ANDROID__)
+  MakeWithWindow(game_root);
+#endif
+}
+
 void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& game_root) {
   if (!vfs || game_root.empty() || !REXCVAR_GET(mk9_vita_costumes)) return;
   const auto start = std::chrono::steady_clock::now();
-  std::vector<Costume> costumes;
-  if (!ParseBundle(kVitaCostumes, kVitaCostumesSize, costumes)) {
-    REXLOG_ERROR("[costumes] the built-in costume patches are damaged: none");
-    return;
-  }
-  LoadPack(costumes);
-  const fs::path folder = mk9::platform::ExeDir() / "cache" / "costumes";
-  // the packages to make (the first start, or a release with other patches) and how many of them each source package
-  // of the game is for: its decompressed image (tens of MB) goes after its last one
-  std::vector<std::vector<bool>> todo(costumes.size());
-  std::map<std::string, int> uses;
-  for (size_t i = 0; i < costumes.size(); ++i) {
-    for (const Patch& p : costumes[i].patches) {
-      todo[i].push_back(!Made(folder / rex::to_path(p.target), p));
-      if (todo[i].back()) {
-        for (const Source& s : p.sources) ++uses[s.path];
-      }
-    }
-  }
-  std::map<std::string, std::vector<uint8_t>> images;
-  auto done_with = [&](const Patch& p) {
-    for (const Source& s : p.sources) {
-      if (--uses[s.path] <= 0) images.erase(s.path);
-    }
-  };
+  const std::vector<Costume>& costumes = All();
+  const fs::path folder = Folder();
+  std::atomic<uint64_t> done{0};
+  MakeMissing(costumes, game_root, done);
   std::vector<const Costume*> ready;
   std::vector<std::pair<std::string, uint64_t>> files;
-  int made = 0;
-  for (size_t i = 0; i < costumes.size(); ++i) {
-    const Costume& c = costumes[i];
-    bool ok = true;
-    std::vector<std::pair<std::string, uint64_t>> mine;
-    for (size_t k = 0; k < c.patches.size(); ++k) {
-      const Patch& p = c.patches[k];
-      if (todo[i][k]) {
-        if (!ok) {  // the costume is left out already
-          done_with(p);
-          continue;
-        }
-        std::string why;
-        const bool built = Make(p, game_root, images, folder / rex::to_path(p.target), why);
-        done_with(p);
-        if (!built) {
-          REXLOG_WARN("[costumes] {}: {} not made ({}): left out", c.key, p.target, why);
-          ok = false;
-          continue;
-        }
-        ++made;
-      }
-      Correct(folder / rex::to_path(p.target));
-      mine.emplace_back(p.target.substr(p.target.rfind('/') + 1), p.size);
+  for (const Costume& c : costumes) {
+    // a costume with a package that could not be made is left out
+    if (!std::all_of(c.patches.begin(), c.patches.end(),
+                     [&](const Patch& p) { return Made(folder / rex::to_path(p.target), p); })) {
+      continue;
     }
-    if (!ok) continue;
+    for (const Patch& p : c.patches) {
+      Correct(folder / rex::to_path(p.target));
+      files.emplace_back(p.target.substr(p.target.rfind('/') + 1), p.size);
+    }
     ready.push_back(&c);
-    files.insert(files.end(), mine.begin(), mine.end());
   }
-  images.clear();
   if (ready.empty()) return;
   // the registration: the game's own Coalesced.ini and TOC (as they are now: the disc's, or Kratos') with the lines
   std::string coalesced, toc, coalesced_out;
@@ -890,7 +1052,7 @@ void Install(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::pat
   g_pack_in = std::any_of(ready.begin(), ready.end(), [](const Costume* c) { return c->from_pack; });
   g_installed = true;
   REXLOG_INFO("[costumes] {} PS Vita costumes ({}; {} packages made now) in {}, over the game's files, in {:.1f} s",
-              ready.size(), keys, made, rex::path_to_utf8(folder),
+              ready.size(), keys, g_made, rex::path_to_utf8(folder),
               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 }
 

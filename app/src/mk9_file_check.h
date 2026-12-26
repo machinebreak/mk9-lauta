@@ -12,6 +12,8 @@ namespace mk9::file_check {
 // file: a few milliseconds), and after a crash in the game's code (the marker Start leaves for it) the SHA-256 of the
 // files the game had opened last. A missing or wrong file: the system's error dialog names it and the process ends
 // (this does not return). PC: the sizes, with the message in Spanish. Without the compiled-in list it does nothing.
+// Android (2026-12-26): the sizes, and what is wrong copied again from the player's image (mk9_installer.h Repair);
+// mk9_repair: the player asked for every file to be looked at ("MK9 logs").
 void AtStart(const std::filesystem::path& game_root);
 
 // Tests only (mk9_file_check_test): right after the intro started. Nothing by default.

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <unordered_map>
@@ -18,6 +19,8 @@
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/log.h"
+#include "renut_engine/gpu/render/pipeline.h"
+#include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 
 REXCVAR_DEFINE_BOOL(renut_vulkan_descriptor_indexing, true, "MK9/Renderer",
@@ -29,10 +32,58 @@ REXCVAR_DEFINE_BOOL(renut_vulkan_int64, true, "MK9/Renderer",
                     "Vulkan: 64-bit integers in the shaders that read by address, where the GPU has them. Off: pairs of "
                     "32-bit ones, as on the phones' GPUs without them (for tests). Takes effect after a restart")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-REXCVAR_DEFINE_BOOL(renut_vulkan_fit_shaders, false, "MK9/Renderer",
-                    "Vulkan: each pipeline's vertex shader gives its pixel shader what that one reads alone, as where "
-                    "the GPU takes fewer than the 27 vectors they all have (PowerVR BXM). On: on any GPU (for tests). "
-                    "Takes effect after a restart")
+
+#if defined(__ANDROID__)
+constexpr bool kPhone = true;
+#else
+constexpr bool kPhone = false;
+#endif
+// (2026-12-25: on every phone: a GPU that draws by tiles writes to memory what each vertex gives, 28 vectors of it, used
+// or not, and reads it back; and Arm's compiler counts between two and four times fewer cycles in a fitted shader)
+REXCVAR_DEFINE_BOOL(renut_vulkan_fit_shaders, kPhone, "MK9/Renderer",
+                    "Vulkan: each pipeline's vertex shader gives its pixel shader what that one reads alone, and not the "
+                    "27 vectors they all have. The default on phones; off, only where the GPU takes fewer than those "
+                    "(PowerVR BXM). Takes effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(renut_vulkan_number_safe, kPhone, "MK9/Renderer",
+                    "Vulkan: a minimum, a maximum or a clamp of something that is not a number gives the other operand, "
+                    "as the console's GPU does, and not whatever the driver likes. The default on phones. Takes effect "
+                    "after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(renut_vulkan_fetch_buffer, kPhone, "MK9/Renderer",
+                    "Vulkan: the vertices the shaders index themselves come from a storage buffer instead of by their "
+                    "address in memory: a read out of place is no fault then, and the GPU needs no buffer addresses. The "
+                    "default on phones. Takes effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+// mk9-lauta (2026-12-26): docs/android/gpus.md, "What the drivers get wrong"
+REXCVAR_DEFINE_BOOL(renut_vulkan_opaque_shaders, kPhone, "MK9/Renderer",
+                    "Vulkan: a draw without the alpha test has a pixel shader without it, which cannot leave a pixel out: "
+                    "a GPU that draws by tiles then leaves out what something else covers before it runs the shader. The "
+                    "same picture. The default on phones. Takes effect after a restart")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(renut_vulkan_depth_range, -1, "MK9/Renderer",
+                     "Vulkan: who turns the depth round (the game draws its fights with 1 near and 0 far): 0 the "
+                     "viewport, 1 the vertex shaders, -1 the shaders on the drivers that do not follow such a viewport "
+                     "(Qualcomm's before 2023). The same picture. Takes effect after a restart")
+    .range(-1, 1)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(renut_vulkan_late_stencil, -1, "MK9/Renderer",
+                     "Vulkan: a draw that writes the stencil and no depth, with a pixel shader that leaves pixels out, "
+                     "has the tests after the shader: 0 no, 1 yes, -1 on the GPUs that count those pixels too (Arm's, and "
+                     "Qualcomm's 5xx, 7xx and 8xx). The same picture. Takes effect after a restart")
+    .range(-1, 1)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(renut_vulkan_draw_clears, -1, "MK9/Renderer",
+                     "Vulkan: a clear in the middle of a pass is drawn: 0 no, 1 yes, -1 with Qualcomm's drivers from "
+                     "before 2024, which may clear before the draws that came first. The same picture. Takes effect after a "
+                     "restart")
+    .range(-1, 1)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(renut_vulkan_read_all, -1, "MK9/Renderer",
+                     "Vulkan: every shader reads all of the constants its draw binds: 0 no, 1 yes, -1 on PowerVR, whose "
+                     "driver writes past the end of its table for one that does not. The same picture. Takes effect after a "
+                     "restart")
+    .range(-1, 1)
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 namespace renut::gpu::draw_sets {
@@ -40,8 +91,46 @@ namespace renut::gpu::draw_sets {
 namespace {
 
 bool g_per_draw = false;
+bool g_fetch_buffer = false;
 bool g_int64 = true;
 bool g_fits_shaders = false;
+bool g_opaque_shaders = false;
+bool g_depth_range = false;
+float g_depth_nudge = 0.0f;
+bool g_late_stencil = false;
+bool g_clears_race = false;
+bool g_read_all = false;
+
+// mk9-lauta (2026-12-26): what the drivers get wrong, by the GPU and the driver's version. Mesa's Turnip, whose versions
+// are Mesa's own small numbers, has none of Qualcomm's.
+void SurveyDriver(const VkPhysicalDeviceProperties &p) {
+  constexpr uint32_t kQualcomm = 0x5143, kArm = 0x13B5, kImagination = 0x1010;
+  constexpr uint32_t kVersion512_384 = 0x80180000u, kVersion512_676 = 0x802A4000u, kVersion512_762_12 = 0x802FA00Cu;
+  const bool qualcomm = p.vendorID == kQualcomm && p.driverVersion >= 0x80000000u;
+  // "Adreno (TM) 740"; the numbers of the new ones' devices are no longer the model's
+  uint32_t adreno = 0;
+  bool laptop = false;  // "Adreno(TM) X1-85"
+  if (const char *digits = qualcomm ? std::strpbrk(p.deviceName, "0123456789") : nullptr) {
+    laptop = digits != p.deviceName && digits[-1] == 'X';
+    adreno = laptop ? 0 : uint32_t(std::strtoul(digits, nullptr, 10));
+  }
+  const bool adreno5 = adreno >= 500 && adreno < 600;
+  const auto asked = [](int32_t choice, bool by_itself) { return choice < 0 ? by_itself : choice != 0; };
+  g_depth_range = asked(REXCVAR_GET(renut_vulkan_depth_range), adreno5 || (qualcomm && p.driverVersion < kVersion512_676));
+  g_depth_nudge = g_depth_range && adreno5 ? 1.0f / float(1 << 20) : 0.0f;
+  g_late_stencil = asked(REXCVAR_GET(renut_vulkan_late_stencil),
+                         p.vendorID == kArm || laptop || (adreno >= 700 && adreno < 1000) ||
+                             (adreno5 && p.driverVersion < kVersion512_384));
+  g_clears_race = asked(REXCVAR_GET(renut_vulkan_draw_clears), qualcomm && p.driverVersion < kVersion512_762_12);
+  g_read_all = asked(REXCVAR_GET(renut_vulkan_read_all), p.vendorID == kImagination);
+  g_opaque_shaders = REXCVAR_GET(renut_vulkan_opaque_shaders);
+  RGPU_INFO("Vulkan driver {:X}:{:X} version {:X}: the depth range in the {}{}{}{}{}{}", p.vendorID, p.deviceID,
+            p.driverVersion, g_depth_range ? "vertex shaders" : "viewport",
+            g_depth_nudge != 0.0f ? ", nearer for the passes after the first" : "",
+            g_opaque_shaders ? ", no alpha test in the shaders of the draws without one" : "",
+            g_late_stencil ? ", late tests for the stencil" : "", g_clears_race ? ", clears drawn" : "",
+            g_read_all ? ", every constants' buffer read" : "");
+}
 
 // What the recompiled vertex shaders give (shader_recompiler.cpp): 25 interpolators, the point sprites' coordinate and
 // size, and the position; their pixel shaders can read all but the size, and the pixel's position and face.
@@ -231,18 +320,22 @@ void Start(VideoState &s) {
   const plume::RenderDeviceCapabilities &capabilities = s.device->getCapabilities();
   g_int64 = capabilities.shaderInt64 && REXCVAR_GET(renut_vulkan_int64);
   g_per_draw = !capabilities.descriptorIndexing || !REXCVAR_GET(renut_vulkan_descriptor_indexing);
+  g_fetch_buffer = WantsFetchBuffer();
   auto *device = static_cast<plume::VulkanDevice *>(s.device.get());
   const VkPhysicalDeviceLimits &limits = device->physicalDeviceProperties.limits;
   g_fits_shaders = limits.maxVertexOutputComponents < kVertexOutputs ||
                    limits.maxFragmentInputComponents < kPixelInputs || REXCVAR_GET(renut_vulkan_fit_shaders);
-  RGPU_INFO("Vulkan draws: {}, addresses in the shaders as {}{}",
+  RGPU_INFO("Vulkan draws: {}, {}{}",
             !g_per_draw                          ? "one table of textures"
             : capabilities.descriptorIndexing ? "a descriptor set each (renut_vulkan_descriptor_indexing is off)"
                                               : "a descriptor set each (the GPU has no descriptor indexing)",
-            g_int64 ? "64-bit integers" : "pairs of 32-bit ones",
+            g_fetch_buffer ? "indexed vertices from a buffer"
+            : g_int64      ? "indexed vertices by address, in 64-bit integers"
+                           : "indexed vertices by address, in pairs of 32-bit integers",
             g_fits_shaders ? fmt::format(", each vertex shader made for its pixel shader (the GPU takes {} components "
                                          "between them)", limits.maxVertexOutputComponents)
                            : "");
+  SurveyDriver(device->physicalDeviceProperties);
   if (!g_per_draw)
     return;
   g_slots = std::make_unique<Slots>();
@@ -253,16 +346,56 @@ void Start(VideoState &s) {
 }
 
 bool PerDraw() { return g_per_draw; }
+bool FetchesFromBuffer() { return g_fetch_buffer; }
+bool WantsFetchBuffer() { return REXCVAR_GET(renut_vulkan_fetch_buffer); }
 bool FitsShaders() { return g_fits_shaders; }
+bool OwnShaders() { return g_fits_shaders || g_opaque_shaders || g_late_stencil; }
+bool OpaqueShaders() { return g_opaque_shaders; }
+bool DepthRangeInShaders() { return g_depth_range; }
+float DepthNudge() { return g_depth_nudge; }
+bool LateStencil() { return g_late_stencil; }
+bool ClearsRace() { return g_clears_race; }
+
+plume::RenderDescriptorSetBuilder ConstantsBuilder(uint32_t shader_set) {
+  // The stages that read each, on phones (and wherever they are imitated): PowerVR's driver counts those of the set
+  // for a stage that has none of them. Elsewhere any stage, as they were.
+  plume::RenderShaderStageFlags stages = 0, fetching = 0;
+  if (IsVulkan() && (kPhone || g_fetch_buffer || g_read_all)) {
+    using Stage = plume::RenderShaderStageFlag::Bits;
+    fetching = Stage::VERTEX;
+    stages = shader_set == kVertexConstantsSet   ? plume::RenderShaderStageFlags(Stage::VERTEX)
+             : shader_set == kPixelConstantsSet ? plume::RenderShaderStageFlags(Stage::PIXEL)
+                                                 : Stage::VERTEX | Stage::PIXEL;  // (point_sprite_gs reads by address)
+  }
+  plume::RenderDescriptorSetBuilder set;
+  set.begin();
+  set.addConstantBufferDynamic(0, 1, stages);
+  if (shader_set == kSharedConstantsSet && g_fetch_buffer) {  // the vertex data after SharedConstants
+    static_assert(kFetchPlace.set == kDrawConstantsSet + 2 && kFetchPlace.binding == 1);
+    set.addByteAddressBuffer(kFetchPlace.binding, 1, fetching);
+  }
+  set.end();
+  return set;
+}
 
 SpirvTarget GuestShaderTarget() {
   SpirvTarget target;
   target.places = kDrawPlaces;
   target.place_count = kShaderSets;
   target.bounded = g_per_draw;
+  target.place_of = DrawPlaceOf;
   target.int64 = g_int64;
+  if (g_fetch_buffer) {
+    target.fetch = kFetchPlace;
+    target.fetch_word = kFetchAddressWord;
+  }
   target.compact_inputs = true;
   target.compact_outputs = g_fits_shaders;
+  target.depth_range_word = g_depth_range ? kDepthRemapWord : 0;
+  target.reads_all = g_read_all;
+  target.number_safe = REXCVAR_GET(renut_vulkan_number_safe);
+  ResolutionLevels();  // (it settles RenderScale::with_small)
+  target.small_scales = RenderScale::with_small;
   return target;
 }
 
@@ -273,11 +406,15 @@ SpirvTarget HostShaderTarget(bool utility) {
     target.place_count = kUtilitySets;
   }
   target.bounded = g_per_draw;
+  target.place_of = UtilityPlaceOf;
   target.int64 = g_int64;
+  target.number_safe = REXCVAR_GET(renut_vulkan_number_safe);
   return target;
 }
 
-bool AdaptsHostShaders() { return IsVulkan() && (g_per_draw || !g_int64); }
+bool AdaptsHostShaders() {
+  return IsVulkan() && (g_per_draw || !g_int64 || REXCVAR_GET(renut_vulkan_number_safe));
+}
 
 plume::RenderDescriptorSetBuilder TableBuilder() {
   plume::RenderDescriptorSetBuilder table;
@@ -322,9 +459,9 @@ void SetSampler(uint32_t slot, const plume::RenderSampler *sampler) {
 
 plume::RenderDescriptorSet *ForDraw(uint32_t fetch_mask, uint32_t (&textures)[3][32], uint32_t (&samplers)[32]) {
   constexpr uint32_t kSlotMask = (1u << kResolutionScaleShift) - 1;
-  constexpr uint32_t kNullPlace = kPerDrawTexturesOther - 1;
   // The words of the fetch constants the shaders do not read are the same in every draw: the shared constants of draws
-  // that differ in nothing else stay equal.
+  // that differ in nothing else stay equal. (The places in the others say nothing to the shaders, which have them as
+  // constants, DrawPlaceOf: what they read of these words is the resolution scale over them.)
   struct Words {
     uint32_t textures[3][32];
     uint32_t samplers[32];
@@ -333,7 +470,7 @@ plume::RenderDescriptorSet *ForDraw(uint32_t fetch_mask, uint32_t (&textures)[3]
     Words w{};
     for (uint32_t r = 0; r < 32; ++r) {
       w.textures[0][r] = w.samplers[r] = r % kPerDrawTextures2D;
-      w.textures[1][r] = w.textures[2][r] = kNullPlace;
+      w.textures[1][r] = w.textures[2][r] = 0;
     }
     return w;
   }();
@@ -343,23 +480,24 @@ plume::RenderDescriptorSet *ForDraw(uint32_t fetch_mask, uint32_t (&textures)[3]
     slots[i] = kNullTextureSlot;
   uint32_t *volumes = slots + kPerDrawTextures2D, *cubes = volumes + kPerDrawTexturesOther,
            *stacks = cubes + kPerDrawTexturesOther;
-  volumes[0] = volumes[1] = kNullTexture3DSlot;
-  cubes[0] = cubes[1] = kNullTextureCubeSlot;
+  volumes[0] = kNullTexture3DSlot;
+  cubes[0] = kNullTextureCubeSlot;
   for (uint32_t &sampler : set_samplers)
     sampler = kLinearClampSamplerSlot;
 
   Words words = kWords;
-  // The one texture of an array of the others: the place of the one 'word' names, or the null's (array[1]).
-  auto place = [&](uint32_t word, uint32_t null_slot, uint32_t *array) {
+  // The one texture of an array of the others: the one 'word' names, or the null one the array starts with. The word
+  // keeps its scale.
+  auto place = [&](uint32_t word, uint32_t null_slot, uint32_t *array) -> uint32_t {
     const uint32_t slot = word & kSlotMask;
     if (slot == null_slot || slot >= kTextureDescriptorCount)
-      return kNullPlace;
-    if (array[0] != array[1] && array[0] != slot) {
+      return 0;
+    if (array[0] != null_slot && array[0] != kNullTextureSlot && array[0] != slot) {
       static bool logged = false;
       if (!logged)
         RGPU_WARN("A draw samples two 3D, cube or stacked textures: the second one is left out");
       logged = true;
-      return kNullPlace;
+      return 0;
     }
     array[0] = slot;
     return word & ~kSlotMask;

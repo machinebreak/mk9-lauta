@@ -61,7 +61,10 @@ void Stop();
 
 // Present, State().mutex held, the back buffer's framebuffer set: draws the
 // latest overlay frame over it.
-void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height);
+// turn: output_turn.h; width and height are the picture's as it is seen.
+// mk9-lauta (2026-12-26): whether it has something on the screen.
+bool HasPicture();
+void DrawLocked(plume::RenderCommandList *cmd, uint32_t width, uint32_t height, uint32_t turn = 0);
 
 // mk9-lauta (2026-12-22): whether the overlay's latest frame is not the one the last present drew (any thread): the
 // game stopped (an online fight waiting for the other player) and a window opened, a countdown going down.
@@ -96,5 +99,11 @@ float FrameHeightInOutput();
 // the handler leaves is the overlay's mouse (its windows are touched as clicked): SDL's own touch-to-mouse is off there.
 using FingerHandler = bool (*)(const SDL_Event &event);
 void SetFingerHandler(FingerHandler handler);
+
+// mk9-lauta (2026-12-26): a finger that moves up or down over a window scrolls it, on a button too (which then takes no
+// press). FingerSlop: how far it goes before that, in pixels (less is a tap). KeepDrag: the widget being drawn moves with
+// the finger itself (a slider), the window does not; said in each frame it does. The UI thread, inside a dialog's Draw.
+float FingerSlop();
+void KeepDrag();
 
 } // namespace renut::gpu::overlay

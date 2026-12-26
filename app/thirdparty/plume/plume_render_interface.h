@@ -57,6 +57,13 @@ namespace plume {
     // Off by default; can be switched at any time.
     void SetVulkanPreciseBarriers(bool enabled);
 
+    // mk9-lauta (2026-12-26): the stages of a barrier are those that use the image or the buffer, by its layout or its
+    // kind, not every one a graphics pipeline has. A GPU that draws by tiles prepares the next pass's vertices while it
+    // paints the last one's pixels, unless a barrier has the vertices wait for them, as those all did. Images are taken
+    // to be read by pixel shaders alone: turn it off once a vertex shader reads one. And the passes say themselves that
+    // their attachments wait for what earlier ones wrote. Given true before the device is made, or never.
+    void SetVulkanExactStages(bool enabled);
+
     // banjo-nx (2026-10-17): graphics pipelines created from now on get VK_EXT_pipeline_robustness with buffer and
     // image robustness disabled (vertex input as the device has it), where the device has the extension: the device
     // enables robustBufferAccess and robustness2 whenever the driver offers them, and NVK then clamps every descriptor
@@ -64,12 +71,42 @@ namespace plume {
     // Off by default.
     void SetVulkanPipelineRobustnessOff(bool enabled);
     // mk9-lauta (2026-12-23): Vulkan: no two pipelines made at once, whatever the threads that ask for them.
-    void SetVulkanSerialPipelines(bool enabled);
+    // (2026-12-26) 'shaders': nor a shader module meanwhile. PowerVR's compiler is in both, and dies of either (PPSSPP
+    // found it: libufwriter, on a BXM-8-256 and a GE8320).
+    void SetVulkanSerialPipelines(bool enabled, bool shaders = false);
     // mk9-lauta (2026-12-23): Vulkan: for GPUs that draw by tiles (the phones'), which read a pass's images from memory
     // at its start and write them back at its end unless the pass says they need not: an image cleared whole before
     // the first draw, or one given to discardTexture, is cleared as the pass begins, not read. The same picture. Off
     // by default.
     void SetVulkanTilePasses(bool enabled);
+
+    // mk9-lauta (2026-12-25), before the device is created: only what the renderer uses of a phone's driver is turned on:
+    // no ray tracing, no VK_EXT_robustness2 and, unless 'addresses', no buffer device addresses (robustBufferAccess, the
+    // core feature, stays on). Drivers of phones are used as games use them; the rest is where they fail.
+    void SetVulkanSlimDevice(bool enabled, bool addresses);
+
+    // mk9-lauta (2026-12-25): a scissor that leaves out part of the targets is a pass of its own, whose area is the
+    // scissor's, widened to whole tiles. For Arm's GPUs with a command stream frontend (three digits, Immortalis, G1):
+    // with this same renderer, a scissor set in the middle of a pass was not followed on them (another game's port:
+    // a minimap's 180x180 frame drawn on the whole screen of a Mali-G720), and a pass's own area is.
+    void SetVulkanScissorPasses(bool enabled);
+
+    // mk9-lauta (2026-12-26): of the two depths with stencil Vulkan asks of a driver one, whichever: the Adreno 5xx and the
+    // PowerVR GE8320 have no VK_FORMAT_D32_SFLOAT_S8_UINT, and D32_FLOAT_S8_UINT is VK_FORMAT_D24_UNORM_S8_UINT on them.
+    // 'always', before the device is created: wherever there is that one.
+    void SetVulkanDepth24(bool always);
+    // Whether the device's is the one of 24 bits (after it is created).
+    bool VulkanDepth24();
+#if defined(__ANDROID__)
+    struct RenderSwapChain;
+    // mk9-lauta (2026-12-25): the images of an Android window's swapchain. lines: at most this many on the window's short
+    // side, and the display makes them its size (0: the window's own); turned: in the panel's own direction, which spares
+    // Android a pass of the GPU over each one (VkSwapchainCreateInfoKHR::preTransform), what is drawn being turned by the
+    // caller. needsResize() says when a swapchain is not as asked, or the phone was turned over.
+    void SetVulkanSwapChainOutput(uint32_t lines, bool turned);
+    // How a swapchain's images are turned (quarter turns, clockwise), and its window's size as it was made.
+    uint32_t VulkanSwapChainTurn(const RenderSwapChain *swapChain, uint32_t &windowWidth, uint32_t &windowHeight);
+#endif
     // Whether the device has VK_EXT_pipeline_robustness (after the device is created).
     struct RenderDevice;
     bool VulkanPipelineRobustnessAvailable(const RenderDevice *device);
@@ -182,6 +219,8 @@ namespace plume {
         // mk9-lauta (2026-12-23): goes up with each barrier, copy or change of targets: what ends a render pass (Vulkan,
         // and the lists that are recorded to be played on one).
         uint64_t passBreaks = 0;
+        // mk9-lauta (2026-12-26): the draws in the render pass that is open, 0 with none (Vulkan alone).
+        uint32_t passDraws = 0;
 
         virtual ~RenderCommandList() { }
         virtual void begin() = 0;

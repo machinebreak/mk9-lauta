@@ -6,7 +6,7 @@ import android.os.Bundle;
 import android.util.Log;
 
 /**
- * Starts the game again in a new process (MK9Activity.restartWith): it runs in its own process (":restart"), ends the
+ * Starts the game again in a new process (GameActivity.restartWith): it runs in its own process (":restart"), ends the
  * game's, then starts the game with its new arguments and ends itself. The PC's games do the same with a new process
  * of their own (an online room's fight starts from a clean game).
  */
@@ -26,7 +26,7 @@ public class RestartActivity extends Activity {
             try {
                 startActivity(next);
             } catch (RuntimeException e) {
-                Log.e(MK9Activity.TAG, "the game could not start again", e);
+                Log.e(GameActivity.TAG, "the game could not start again", e);
             }
         }
         finish();

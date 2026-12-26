@@ -10,6 +10,7 @@
 #include <plume_render_interface.h>
 
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/backend/output_turn.h"  // mk9-lauta (2026-12-25)
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/video.h"
 
@@ -112,7 +113,7 @@ std::unique_ptr<plume::RenderPipeline> CreateOverlayPipeline(plume::RenderDevice
   desc.primitiveTopology = topology;
   desc.cullMode = plume::RenderCullMode::NONE;
   desc.renderTargetCount = 1;
-  desc.renderTargetFormat[0] = plume::RenderFormat::B8G8R8A8_UNORM;
+  desc.renderTargetFormat[0] = kSwapChainFormat;
   desc.renderTargetBlend[0] = plume::RenderBlendDesc::AlphaBlend();
   desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
   desc.inputSlots = &kVertexSlot;
@@ -330,7 +331,7 @@ void OverlayDrawer::ClearLatest() {
 
 void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
                                      plume::RenderFramebuffer *framebuffer, uint32_t width,
-                                     uint32_t height) {
+                                     uint32_t height, uint32_t turn) {
   ReleaseTexturesLocked();
   std::shared_ptr<const Frame> frame;
   {
@@ -343,7 +344,7 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
   Resources &r = GetResources();
 
   cmd->setFramebuffer(framebuffer);
-  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+  cmd->setViewports(TurnViewport(turn, width, height, plume::RenderViewport(0.0f, 0.0f, float(width), float(height))));
   cmd->setGraphicsPipelineLayout(State().utility_layout.get());
   Video::BindUtilityTablesLocked(cmd);
 
@@ -361,9 +362,19 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
       const Frame::Batch &b = frame->batches[call.batch];
       batch_ok = false;
       indexed = b.index_count > 0;
-      const UploadAllocation vertices =
-          uploads.Upload(frame->vertices.data() + b.first_vertex,
-                         sizeof(rex::ui::ImmediateVertex) * uint64_t(b.vertex_count), 16);
+      UploadAllocation vertices;
+      if (TurnSwaps(turn)) {
+        vertices = uploads.Allocate(sizeof(rex::ui::ImmediateVertex) * uint64_t(b.vertex_count), 16);
+        auto *out = vertices ? static_cast<rex::ui::ImmediateVertex *>(vertices.cpu) : nullptr;
+        for (uint32_t i = 0; out && i < uint32_t(b.vertex_count); ++i) {
+          rex::ui::ImmediateVertex v = frame->vertices[b.first_vertex + i];
+          std::swap(v.x, v.y);
+          *out++ = v;
+        }
+      } else {
+        vertices = uploads.Upload(frame->vertices.data() + b.first_vertex,
+                                  sizeof(rex::ui::ImmediateVertex) * uint64_t(b.vertex_count), 16);
+      }
       if (!vertices)
         continue;
       const plume::RenderVertexBufferView vertex_view(vertices.ref, vertices.size);
@@ -390,7 +401,7 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
         std::clamp(int32_t(float(call.scissor.bottom) * to_y + 0.5f), top, int32_t(height));
     if (right <= left || bottom <= top)
       continue;
-    cmd->setScissors(plume::RenderRect(left, top, right, bottom));
+    cmd->setScissors(TurnRect(turn, width, height, plume::RenderRect(left, top, right, bottom)));
     cmd->setPipeline(call.lines ? r.lines.get() : r.triangles.get());
 
     UtilityPush push{};
@@ -398,6 +409,7 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
     push.scale[1] = frame->scale[1];
     push.translate[0] = frame->translate[0];
     push.translate[1] = frame->translate[1];
+    TurnScale(turn, push.scale, push.translate);
     push.texture_index = TextureSlotLocked(call.texture.get());
     push.sampler_index = call.texture ? call.texture->sampler_slot : kLinearClampSamplerSlot;
     Video::PushUtilityLocked(cmd, push);
@@ -406,7 +418,7 @@ void OverlayDrawer::DrawLatestLocked(plume::RenderCommandList *cmd,
     else
       cmd->drawInstanced(call.count, 1, uint32_t(call.base_vertex), 0);
   }
-  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setScissors(TurnRect(turn, width, height, plume::RenderRect(0, 0, int32_t(width), int32_t(height))));
 }
 
 } // namespace renut::gpu

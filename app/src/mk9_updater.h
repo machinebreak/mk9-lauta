@@ -49,6 +49,7 @@ std::string LogsFolder();
 // tar, else PowerShell), and a file's SHA-256.
 bool UnpackZip(const std::filesystem::path& zip, const std::filesystem::path& to);
 bool FileSha256(const std::filesystem::path& file, uint8_t out[32]);
+bool BytesSha256(const void* data, size_t size, uint8_t out[32]);
 // A GET over HTTPS (redirects followed), its body to 'sink' as it comes (false from it stops); error: why it failed.
 // from: the body from that byte on (a download that goes on where it stopped).
 bool DownloadTo(const std::string& url, const std::function<bool(const char*, size_t)>& sink, std::string* error,

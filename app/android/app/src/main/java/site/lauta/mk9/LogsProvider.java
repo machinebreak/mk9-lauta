@@ -14,7 +14,7 @@ import java.io.FileNotFoundException;
 /**
  * The game's logs, read-only, for the apps the player shares them with (LogsActivity): content://<package>.logs/<name>
  * serves files/logs/<name> of the app's folder on the shared storage, and content://<package>.logs/update/<name> the
- * downloaded update (files/update/<name>) for Android's installer (MK9Activity.installUpdate). Only plain names in
+ * downloaded update (files/update/<name>) for Android's installer (GameActivity.installUpdate). Only plain names in
  * those folders: no paths.
  */
 public class LogsProvider extends ContentProvider {

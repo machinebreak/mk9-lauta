@@ -62,6 +62,9 @@ const char* const kPresets[] = {"Muy baja", "Baja", "Consola", "Alta", "Ultra"};
 
 // What each preset is, for the players (the options window's texts, shorter).
 const char* PresetHelp(const std::string& name) {
+#if defined(__ANDROID__)
+  return T(options_ui::PresetHelp(name));
+#endif
   if (name == "Muy baja") return T("Para equipos muy modestos o con 4 GB de RAM: 480p, y si no llega a 60 se dibuja uno de cada dos "
                                    "cuadros.");
   if (name == "Baja") return T("Para equipos con poca placa de video: 480p, como en la consola.");

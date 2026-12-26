@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -21,6 +23,12 @@ import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import android.view.DisplayCutout;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
@@ -30,15 +38,23 @@ import org.libsdl.app.SDLSurface;
  * libmain.so, started through SDL_main; this class grows the Android-only pieces as the port needs them: the game's
  * arguments and its start again with new ones (an online room's fight, back from it: the PC starts a new process,
  * here RestartActivity does it), the Wi-Fi low-latency lock during an online session.
+ *
+ * (2026-12-25: the app's icon opens StartActivity, which starts this one and stays below it: what there is on the screen
+ * when the game's process ends by itself.)
  */
-public class MK9Activity extends SDLActivity {
+public class GameActivity extends SDLActivity {
     static final String TAG = "mk9";
     static final String EXTRA_ARGS = "site.lauta.mk9.ARGS";
     private static final int REQUEST_NOTIFICATIONS = 9009;  // (SDL's own count from 1)
 
     private String[] arguments;
     private String[] pendingRestart;
+    private boolean restartAfterFailure;  // the pending one is startAgain's
     private boolean resumed;
+    private boolean madeAgain;  // by Android, in a new process: it had ended the game's while the player was elsewhere
+    private static boolean made;  // one of this process's: SDL lives once in each
+    private boolean pickingDisc;  // the picker of the disc's image is in front
+    private String pickedBefore;  // its answer, for a game that Android ended behind it
     private WifiManager.WifiLock wifiLock;
 
     @Override
@@ -60,7 +76,7 @@ public class MK9Activity extends SDLActivity {
             String[] given = intent != null ? intent.getStringArrayExtra(EXTRA_ARGS) : null;
             boolean fromHistory =
                 intent != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-            arguments = given != null && !fromHistory ? given : new String[0];
+            arguments = given != null && !fromHistory && !madeAgain ? given : new String[0];
         }
         return arguments;
     }
@@ -73,8 +89,25 @@ public class MK9Activity extends SDLActivity {
     public boolean restartWith(String[] args) {
         synchronized (this) {
             pendingRestart = args;
+            restartAfterFailure = false;
         }
         runOnUiThread(this::restartIfResumed);
+        return true;
+    }
+
+    /**
+     * mk9-lauta (2026-12-25): the same after a failure of the renderer (mk9_start_guard.cpp): the next start finds what
+     * this one left there and goes on with other graphics settings.
+     */
+    public boolean startAgain(String[] args) {
+        synchronized (this) {
+            pendingRestart = args;
+            restartAfterFailure = true;
+        }
+        runOnUiThread(() -> {
+            Toast.makeText(this, R.string.starts_again, Toast.LENGTH_LONG).show();
+            restartIfResumed();
+        });
         return true;
     }
 
@@ -87,12 +120,53 @@ public class MK9Activity extends SDLActivity {
         if (Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction())) {
             String[] types = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
             String type = types != null && types.length > 0 ? types[0] : intent.getType();
-            if (type == null || !type.startsWith("image/")) {
+            pickingDisc = type == null || !type.startsWith("image/");
+            if (pickingDisc) {
                 intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
                         "com.android.externalstorage.documents", "primary:" + Environment.DIRECTORY_DOWNLOADS));
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             }
         }
         super.startActivityForResult(intent, requestCode);
+    }
+
+    /**
+     * mk9-lauta (2026-12-25): the picker's answer. A phone short of memory (or told not to keep activities) ends the
+     * game while its player looks for the file; Android makes this activity again to give it the answer, in a process
+     * where SDL asked for nothing: it is kept for the installer, which starts with it (mk9_installer.cpp).
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (madeAgain && pickingDisc) {
+            Uri chosen = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (chosen != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(chosen, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "the disc's image can be read only for now", e);
+                }
+                synchronized (this) {
+                    pickedBefore = chosen.toString();
+                }
+                Log.i(TAG, "the disc's image was chosen for a game Android had ended meanwhile");
+            }
+        }
+        pickingDisc = false;
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /** That answer, once ("" when there is none): called by the installer, any thread. */
+    public synchronized String pickedBefore() {
+        String picked = pickedBefore;
+        pickedBefore = null;
+        return picked != null ? picked : "";
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("pickingDisc", pickingDisc);
     }
 
     /** The start again is still to come: the game is not in front (called by the game, any thread). */
@@ -102,21 +176,30 @@ public class MK9Activity extends SDLActivity {
 
     private void restartIfResumed() {
         String[] args;
+        boolean failure;
         synchronized (this) {
             if (!resumed || pendingRestart == null) {
                 return;
             }
             args = pendingRestart;
+            failure = restartAfterFailure;
             pendingRestart = null;
         }
-        Intent next = new Intent(this, MK9Activity.class);
+        startInAnotherProcess(args, failure);
+    }
+
+    private void startInAnotherProcess(String[] args, boolean failure) {
+        Intent next = StartActivity.asTheIcon(this);
         next.putExtra(EXTRA_ARGS, args);
-        next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        next.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         Intent restart = new Intent(this, RestartActivity.class);
         restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         restart.putExtra(RestartActivity.EXTRA_NEXT, next);
         restart.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
         LastExit.restarting(this);
+        if (!failure) {
+            StartGuard.endedWell(this);
+        }
         try {
             startActivity(restart);
             Log.i(TAG, "the game starts again (" + args.length + " arguments)");
@@ -156,7 +239,8 @@ public class MK9Activity extends SDLActivity {
     /** The "MK9 logs" menu (LogsActivity) from inside the game (F2 > Acerca de). */
     public boolean shareLogs() {
         try {
-            startActivity(new Intent(this, LogsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            startActivity(new Intent(this, LogsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(LogsActivity.EXTRA_SHARE, true));
             return true;
         } catch (RuntimeException e) {
             Log.e(TAG, "no logs menu", e);
@@ -231,9 +315,24 @@ public class MK9Activity extends SDLActivity {
         }
     }
 
+    /**
+     * mk9-lauta (2026-12-25): the kind of the last end of the game's process that Android knows of ("ok", "memory",
+     * "freeze", "crash"; empty: not known), for the choice of this start's graphics settings (mk9_start_guard.cpp).
+     */
+    public String lastExitKind() {
+        String kind = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? LastExit.of(this, StartGuard.lastPid(this)) : null;
+        return kind != null ? kind : "";
+    }
+
     /** mk9-lauta (2026-12-22): how the game ended since the last start that asked (LastExit): a thread of the game's own. */
     public String lastExits() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? LastExit.read(this) : "";
+    }
+
+    /** mk9-lauta (2026-12-26): whether there is a keyboard with letters, plugged or paired (mk9_platform.cpp). */
+    public boolean hasKeyboard() {
+        return getResources().getConfiguration().keyboard == Configuration.KEYBOARD_QWERTY;
     }
 
     /**
@@ -326,9 +425,62 @@ public class MK9Activity extends SDLActivity {
         return surface;
     }
 
+    // --- until there is a picture ----------------------------------------------------------------------------------
+    // mk9-lauta (2026-12-26): the program takes seconds to begin on a slow phone, and a black screen looks like a game
+    // that does not open: the logo, and a wheel that turns, over the game's surface.
+
+    private View cover;
+
+    private void putCover() {
+        if (cover != null || mLayout == null || isFinishing()) {
+            return;
+        }
+        final float dp = getResources().getDisplayMetrics().density;
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundResource(R.drawable.start);
+        ProgressBar wheel = new ProgressBar(this);
+        wheel.setIndeterminateTintList(ColorStateList.valueOf(StartActivity.GOLD));
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(Math.round(34 * dp), Math.round(34 * dp),
+                Gravity.CENTER);
+        at.topMargin = Math.round(96 * dp);
+        box.addView(wheel, at);
+        mLayout.addView(box, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        cover = box;
+    }
+
+    /** There is a picture on the surface: the game's first, or that of a window before it (the installer's). */
+    public boolean pictureShown() {
+        runOnUiThread(() -> {
+            if (cover != null) {
+                mLayout.removeView(cover);
+                cover = null;
+            }
+        });
+        return true;
+    }
+
+    /** That window closed: the next picture takes a while. */
+    public boolean pictureGone() {
+        runOnUiThread(this::putCover);
+        return true;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        madeAgain = savedInstanceState != null;
+        pickingDisc = madeAgain && savedInstanceState.getBoolean("pickingDisc");
+        if (made) {
+            // Android made it again in the same process (a change of the phone's that the manifest does not name), where
+            // SDL ends the program: another one is started first
+            Log.w(TAG, "made again in the same process: the game starts again");
+            startInAnotherProcess(new String[0], false);
+        }
+        made = true;
+        StartGuard.begins(this);
         super.onCreate(savedInstanceState);
+        setWindowStyle(true);  // without Android's bars from the start (SDL hides them with its first window)
+        putCover();
         // an online session's process: the Wi-Fi without its power saving while it runs (no lock elsewhere)
         for (String a : getArguments()) {
             if (a.startsWith("--mk9_net_room=") || a.startsWith("--mk9_net_role=")) {
@@ -344,6 +496,7 @@ public class MK9Activity extends SDLActivity {
         synchronized (this) {
             resumed = true;
         }
+        StartGuard.away(this, false);
         AwayService.forgetNews(this);
         restartIfResumed();
     }
@@ -353,6 +506,7 @@ public class MK9Activity extends SDLActivity {
         synchronized (this) {
             resumed = false;
         }
+        StartGuard.away(this, true);
         super.onPause();
     }
 
@@ -361,7 +515,13 @@ public class MK9Activity extends SDLActivity {
         if (wifiLock != null && wifiLock.isHeld()) {
             wifiLock.release();
         }
+        final boolean takenApart = !isFinishing() && !isChangingConfigurations();
         super.onDestroy();
+        if (takenApart) {
+            // Android takes it apart behind another app, to make it again when the player comes back: that will be in
+            // another process, since SDL cannot begin twice in one
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     private void lockWifi() {

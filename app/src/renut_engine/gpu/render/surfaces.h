@@ -104,10 +104,16 @@ struct HostSurface {
 // and resolve destinations of another scale are rebuilt on their next use.
 RenderScale ResolutionScale();
 void LatchResolutionScaleLocked();
-// mk9-lauta: the dynamic resolution's cap, by level (0 480p, 1 720p, 2 1080p, 3 1440p, 4 4K; any thread): the frames
-// draw at the lower of it and renut_resolution. ResolutionLevel: renut_resolution's level.
+// mk9-lauta: the resolutions there are, by level, the lowest first (480p, 720p, 1080p, 1440p, 4K; a phone's: 360p, 480p,
+// 540p, 720p, 1080p, 1440p), and the pixels of each, in millions.
+int ResolutionLevels();
+const char *ResolutionLevelName(int level);
+const double *ResolutionLevelPixels();
+// The dynamic resolution's cap, by level (any thread): the frames draw at the lower of it and renut_resolution.
+// ResolutionLevel: renut_resolution's level.
 void SetResolutionCap(int level);
 int ResolutionLevel();
+int ResolutionLevelOf(const std::string &name);
 
 // The host target for the D3DSurface at 'surface_va', created or rebuilt as
 // needed. nullptr for 0 or when the target cannot be created.

@@ -28,6 +28,17 @@ void SetPaceHidden(bool paced);
 // the frame the game runs live now, on the grid.
 void ShiftGrid(double ms);
 uint64_t LastReleaseUs();
+// mk9-lauta (2026-12-26): a fight online keeps in step with the other machines (netplay.cpp, KeepInStep). ShiftGrid with
+// a negative time moves the grid sooner; a frame is left undrawn for each refresh gained, as the screen shows no more
+// than one a refresh. MakeUpLate, at each live frame's boundary: a late frame's time, let go otherwise, is made up, 8
+// frames of it at most, by the frames after it, which go at once and are left undrawn two out of three while they would
+// still be late; ahead_ms: what this machine is ahead by, let go all the same. TakeTimeLost: the ms let go since the
+// last call. FreeTimeMs: what a frame leaves free, on average.
+void MakeUpLate(double ahead_ms);
+double TakeTimeLost();
+double FreeTimeMs();
+// The late frames' time made up so far (ms) and the frames left undrawn for it.
+std::pair<double, uint64_t> TimeMadeUp();
 
 // mk9-lauta (2026-11-09): the performance mode (mk9_draw_mode): frames that are not drawn but still take their 1/60 s,
 // so the game keeps its speed while the GPU draws every other frame. Read by the thread that makes the Direct3D calls
@@ -41,6 +52,12 @@ bool LastSwapShown();
 // mk9-lauta (2026-11-10): a presented frame's GPU time, from its timestamps (renut_engine/perf/frame_stats.cpp, the
 // render thread): what the dynamic resolution goes by.
 void NoteGpuFrame(double ms);
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-25): the images a phone's screen is given: how many lines, and whether they are turned by the game
+// (output_turn.h). Before the swapchain is made; turned: the renderer can.
+void ChooseOutput(bool turned);
+#endif
 
 // mk9-nx online (2026-11-08): the guest words of the title D3D device that count the GPU's progress (the current fence
 // tag, the fence completion word, the Swap's counters and tags, the kick flag, the ring stub's pointers: [start, end)

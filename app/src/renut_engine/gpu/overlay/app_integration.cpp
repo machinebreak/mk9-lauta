@@ -111,8 +111,8 @@ bool StartRenderer(rex::ui::WindowedAppContext &app_context,
   // The SDK's own menus: recorded on the UI thread by the pump, drawn here
   // from the latest recording, so Present never waits for the UI thread.
   Video::SetOverlayHook([](plume::RenderCommandList *cmd, plume::RenderFramebuffer *framebuffer,
-                           uint32_t width, uint32_t height) {
-    OverlayDrawer::DrawLatestLocked(cmd, framebuffer, width, height);
+                           uint32_t width, uint32_t height, uint32_t turn) {
+    OverlayDrawer::DrawLatestLocked(cmd, framebuffer, width, height, turn);
   });
 
   g_pump.Start(app_context, std::move(imgui_drawer));

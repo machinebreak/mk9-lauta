@@ -11,9 +11,11 @@ namespace mk9::crash_log {
 // Windows: nothing (its handlers are in place before main).
 void AfterRuntime();
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__ANDROID__)
 // mk9-lauta (2026-12-11): logs\hang_<date>.dmp, a minidump of every thread while the game goes on (a hang's evidence,
 // mk9_hang_watch.cpp). False when it could not be written; path: where (UTF-8).
+// mk9-lauta (2026-12-25): on Android logs/hang_<date>.txt, every thread's stack as text (module and offset of each frame,
+// for llvm-symbolizer). One in two minutes at most: a freeze is seen by more than one watch.
 bool WriteHangDump(std::string* path);
 #endif
 

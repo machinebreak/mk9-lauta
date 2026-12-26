@@ -26,8 +26,13 @@
 
 REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
                       "Internal render resolution, by its height: 480p, 720p (the game's own), "
-                      "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
-    .allowed({"480p", "720p", "1080p", "1440p", "4K"});
+                      "1080p, 1440p or 4K (2160 lines); on a phone also 360p and 540p, and 1440p at most. "
+                      "Applies from the next frame.")
+    .allowed({"360p", "480p", "540p", "720p", "1080p", "1440p", "4K"});
+// mk9-lauta (2026-12-25)
+REXCVAR_DEFINE_BOOL(renut_small_scales, renut::gpu::RenderScale::kSmallDefault, "Nuts&Bolts/Graphics",
+                    "A phone's resolutions (360p and 540p, and no 4K) instead of a PC's; tests, with Vulkan alone")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // sa2-nx (2026-10-20, the user's request: MSAA for the final build, 2x): SA2 makes every render target single-sample,
 // so Renut's multisampling (N&B's targets are multisampled: banjo-nx's resolves, depth resolves and readbacks of them)
 // never ran. The game's single-sample targets get this many samples on the host, as the native renderer's sa2_msaa did;
@@ -270,24 +275,54 @@ RenderScale ResolutionScale() {
 }
 
 namespace {
-// mk9-lauta: the dynamic resolution's cap (SetResolutionCap), and the levels' RenderScale codes.
-std::atomic<int> g_resolution_cap{4};
-constexpr uint32_t kLevelCodes[5] = {1u, 0u, 2u, 3u, 4u};  // 480p, 720p, 1080p, 1440p, 4K
-int LevelOf(const std::string &resolution) {
-  return resolution == "480p" ? 0 : resolution == "1080p" ? 2 : resolution == "1440p" ? 3 : resolution == "4K" ? 4 : 1;
+// mk9-lauta: the dynamic resolution's cap (SetResolutionCap), and the levels with their RenderScale codes.
+std::atomic<int> g_resolution_cap{99};
+struct Levels {
+  int count;
+  const char *names[6];
+  uint32_t codes[6];
+  double pixels[6];
+};
+constexpr Levels kLevels[2] = {
+    {5, {"480p", "720p", "1080p", "1440p", "4K"}, {1u, 0u, 2u, 3u, 4u}, {0.4096, 0.9216, 2.0736, 3.6864, 8.2944}},
+    {6,
+     {"360p", "480p", "540p", "720p", "1080p", "1440p"},
+     {4u, 1u, 6u, 0u, 2u, 3u},
+     {0.2304, 0.4096, 0.5184, 0.9216, 2.0736, 3.6864}},
+};
+const Levels &TheLevels() {
+  static const bool with_small = [] {
+    if (REXCVAR_GET(renut_small_scales) && !IsVulkan())
+      RGPU_WARN("renut_small_scales is for Vulkan alone: the shaders of this one have the PC's");
+    return RenderScale::with_small = REXCVAR_GET(renut_small_scales) && IsVulkan();
+  }();
+  return kLevels[with_small];
 }
 } // namespace
 
-void SetResolutionCap(int level) { g_resolution_cap.store(std::clamp(level, 0, 4), std::memory_order_relaxed); }
+int ResolutionLevels() { return TheLevels().count; }
+const char *ResolutionLevelName(int level) { return TheLevels().names[std::clamp(level, 0, TheLevels().count - 1)]; }
+const double *ResolutionLevelPixels() { return TheLevels().pixels; }
 
-int ResolutionLevel() { return LevelOf(REXCVAR_GET(renut_resolution)); }
+int ResolutionLevelOf(const std::string &name) {
+  const Levels &levels = TheLevels();
+  for (int i = 0; i < levels.count; ++i)
+    if (name == levels.names[i])
+      return i;
+  // the ones of a phone on a PC, and of a PC on a phone
+  return name == "360p" || name == "540p" ? 0 : name == "4K" ? levels.count - 1 : ResolutionLevelOf("720p");
+}
+
+void SetResolutionCap(int level) { g_resolution_cap.store(std::max(level, 0), std::memory_order_relaxed); }
+
+int ResolutionLevel() { return ResolutionLevelOf(REXCVAR_GET(renut_resolution)); }
 
 void LatchResolutionScaleLocked() {
   LatchGraphicsOptionsLocked();
   const std::string resolution = REXCVAR_GET(renut_resolution);
   // Codes of RenderScale; mk9-lauta: no finer than the dynamic resolution's cap
-  const int level = std::min(LevelOf(resolution), g_resolution_cap.load(std::memory_order_relaxed));
-  RenderScale scale{kLevelCodes[level]};
+  const int level = std::min(ResolutionLevelOf(resolution), g_resolution_cap.load(std::memory_order_relaxed));
+  RenderScale scale{TheLevels().codes[level]};
   // banjo-nx (2026-10-18): the deko3d renderer draws at the console's resolution only; its shaders are made for it
   // (tools/deko3d_glsl_opt.py, pass scale1: no per-texture scale divisor, resolution_scale 1).
   if (IsDeko3D() && scale.code != 0) {

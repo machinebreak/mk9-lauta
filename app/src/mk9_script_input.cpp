@@ -37,6 +37,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__ANDROID__)
+#include <SDL3/SDL_hints.h>
+#endif
+
 #include <rex/cvar.h>
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
@@ -60,6 +64,10 @@ REXCVAR_DEFINE_BOOL(mk9_input_script_frames, false, "MK9",
                     "instead of wall-clock seconds: with vblank_per_swap two runs press at the same frames");
 REXCVAR_DEFINE_STRING(mk9_input_script_file, "", "MK9",
                       "File with scripted gamepad events, one per line (same format as mk9_input_script)");
+#if defined(__ANDROID__)
+REXCVAR_DEFINE_BOOL(mk9_test_no_controllers, false, "MK9",
+                    "Tests: no controller is taken, as on most phones (the emulator lists its keyboard as one)");
+#endif
 REXCVAR_DEFINE_INT32(mk9_test_chaos, 0, "MK9",
                      "Tests: a seed: player 1's pad plays by itself once the first fight is in play (fights, the Finish "
                      "Him, the select screen, rematches; MK9_TEST_CHAOS too); 0 = off");
@@ -685,6 +693,9 @@ void OnFrame(uint8_t* base) {
 
 std::unique_ptr<rex::system::IInputSystem> CreateInputSystem(bool tool_mode) {
   mk9::controls::FindMappingsFile();  // before SDL starts and reads it
+#if defined(__ANDROID__)
+  if (REXCVAR_GET(mk9_test_no_controllers)) SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x0001/0x0001");
+#endif
   auto input = rex::input::CreateDefaultInputSystem(tool_mode);
   // mk9-nx (2026-11-08): the keyboard on the player the options say (mk9_controls.h)
   input->SetDeviceAssignment(mk9::controls::CreateAssignment());

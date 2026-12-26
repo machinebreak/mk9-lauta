@@ -21,6 +21,8 @@ void Install();
 // mk9-lauta (2026-11-09): a quality preset's keys and values ("Muy baja", "Baja", "Consola", "Alta", "Ultra"; nullptr
 // for another name), and the keys' lines written to mk9.toml (replaced or added; every other line as it was).
 const std::vector<std::pair<const char*, const char*>>* PresetValues(const std::string& name);
+// What it is, for the players (the Spanish text: i18n::T).
+const char* PresetHelp(const std::string& name);
 bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values);
 
 // mk9-lauta: the overlay windows' text size (mk9_ui_scale; inside an overlay frame, on the UI thread).

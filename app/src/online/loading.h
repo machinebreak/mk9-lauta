@@ -20,6 +20,8 @@ namespace mk9::loading {
 
 // mk9_flush_loads.
 bool Enabled();
+// How many packages the game waits for.
+uint32_t Pending(const uint8_t* base);
 // At a frame's start (the gamepad read's hook, game thread): finishes every pending load. ctx: the hook's context
 // (put back as it was).
 void FlushPending(PPCContext& ctx, uint8_t* base);

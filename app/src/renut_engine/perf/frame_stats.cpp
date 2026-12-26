@@ -12,6 +12,7 @@
 // profiler's "game N fps" are made from (sdk/src/ui/switch_perf.cpp; a stub on the PC, me_pc_stubs.cpp).
 extern "C" void RexSwitchPerfCount(unsigned id);
 
+#include "mk9_frame_hint.h"                         // mk9-lauta: Android's performance hints
 #include "profiler/profiler.h"                      // the on-screen profiler's GPU, present and render thread rows
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // the [renut] report and its in-run A/B
 #include "renut_engine/gpu/sa2_renut_pacing.h"    // mk9-lauta: the dynamic resolution's GPU times
@@ -86,6 +87,7 @@ void OnGameFrame() {
 void OnGpuFrame(double ms) {
   banjo::renut_gpu::StatsGpuFrame(ms);
   sa2::renut::NoteGpuFrame(ms);  // mk9-lauta (2026-11-10): the dynamic resolution's measure
+  mk9::frame_hint::Gpu(ms);
   banjo::profiler::SetGpuFrameMs(ms);  // the profiler window's "GPU Frame" (package 27: nobody fed it before)
   State& s = S();
   std::lock_guard lock(s.mutex);

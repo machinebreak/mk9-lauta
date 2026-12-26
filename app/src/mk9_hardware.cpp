@@ -45,6 +45,7 @@
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 
+#include "mk9_start_guard.h"
 #include "options_ui.h"
 
 #if defined(_WIN32)
@@ -54,12 +55,19 @@
 REXCVAR_DECLARE(std::string, renut_gpu_adapter);  // the renderer's (renut_engine/gpu/backend/backend.cpp)
 #if defined(__ANDROID__)
 REXCVAR_DECLARE(bool, renut_vulkan_test_unusable);  // there too: tests, a GPU that cannot
+REXCVAR_DECLARE(bool, renut_vulkan_fetch_buffer);  // renut_engine/gpu/render/draw_sets.cpp
 #endif
 #endif
 
 REXCVAR_DEFINE_STRING(mk9_preset_detected, "", "MK9",
                       "The quality preset the first start chose for this PC (mk9_hardware.h); empty: not chosen yet, "
                       "the next start chooses it");
+
+#if defined(__ANDROID__)
+REXCVAR_DEFINE_BOOL(mk9_phone_settings, false, "MK9",
+                    "Android, written by the game: this phone's settings are of a version whose resolution goes down by "
+                    "itself; false with those of an earlier one, which the next start brings up to date");
+#endif
 
 namespace mk9::hardware {
 namespace {
@@ -157,15 +165,16 @@ void QueryD3D12(IDXGIAdapter1* adapter, Info& info) {
 // none, as DXGI's Basic Render Driver on Windows. An integrated GPU's memory is the PC's (Vulkan gives a share of the
 // RAM as its own): none of its own, as the first start's screen says it on Windows (first_run_ui.cpp).
 #if defined(__ANDROID__)
-// mk9-lauta (2026-12-23): whether the renderer can draw with a phone's GPU: its driver has buffer device addresses, which
-// the vertices are read by, or it is an Adreno 6xx or later, which Mesa's Turnip draws with (mk9_gpu_driver_android.h).
-// Without them: the Adreno 5xx and before, the PowerVR GE8xxx (docs/android/gpus.md).
+// mk9-lauta (2026-12-23): whether the renderer can draw with a phone's GPU: Vulkan 1.1, or an Adreno 6xx or later, which
+// Mesa's Turnip draws with (mk9_gpu_driver_android.h). (2026-12-25: buffer device addresses too were asked for, which the
+// Adreno 5xx and the PowerVR GE8xxx lack: only without renut_vulkan_fetch_buffer now, docs/android/gpus.md)
 bool CanDraw(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysicalDevice device, const VkPhysicalDeviceProperties& p) {
   if (REXCVAR_GET(renut_vulkan_test_unusable)) return false;
 #if defined(__aarch64__)
   if (p.vendorID == 0x5143 && (p.deviceID >> 24) >= 6) return true;  // 6xx, 7xx (07 or 43), 8xx (44)
 #endif
   if (p.apiVersion < VK_API_VERSION_1_1) return false;
+  if (REXCVAR_GET(renut_vulkan_fetch_buffer)) return true;
   const auto extensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(get(instance, "vkEnumerateDeviceExtensionProperties"));
   const auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(get(instance, "vkGetPhysicalDeviceFeatures2"));
   if (!extensions || !features2) return true;  // not known: the renderer finds out
@@ -298,21 +307,28 @@ void QueryVulkan(bool details, Info& info) {
 
 }  // namespace
 
-Info Detect(bool d3d12) {
-  Info info;
+Info Detect([[maybe_unused]] bool d3d12) {
 #if !defined(_WIN32)
+  // mk9-lauta (2026-12-25): asked once in the process's life, before the renderer draws. A Vulkan instance made and
+  // destroyed beside the renderer's, as the first start's screen did (first_run_ui.cpp), locked both inside the
+  // emulator's driver one start in ten: a black screen with sound. Nothing to try with a phone's.
+  static const Info known = [] {
+    Info info;
 #if defined(__APPLE__)
-  uint64_t ram = 0;
-  size_t ram_size = sizeof(ram);
-  if (sysctlbyname("hw.memsize", &ram, &ram_size, nullptr, 0) == 0) info.ram = ram;
+    uint64_t ram = 0;
+    size_t ram_size = sizeof(ram);
+    if (sysctlbyname("hw.memsize", &ram, &ram_size, nullptr, 0) == 0) info.ram = ram;
 #else
-  struct sysinfo memory {};
-  if (sysinfo(&memory) == 0) info.ram = uint64_t(memory.totalram) * (memory.mem_unit ? memory.mem_unit : 1);
+    struct sysinfo memory {};
+    if (sysinfo(&memory) == 0) info.ram = uint64_t(memory.totalram) * (memory.mem_unit ? memory.mem_unit : 1);
 #endif
-  info.threads = std::thread::hardware_concurrency();
-  QueryVulkan(d3d12, info);
-  return info;
+    info.threads = std::thread::hardware_concurrency();
+    QueryVulkan(true, info);
+    return info;
+  }();
+  return known;
 #else
+  Info info;
   MEMORYSTATUSEX memory{sizeof(memory)};
   if (GlobalMemoryStatusEx(&memory)) info.ram = memory.ullTotalPhys;
   info.threads = std::thread::hardware_concurrency();
@@ -347,8 +363,8 @@ std::string ChoosePreset(const Info& info) {
   if (info.ram && info.ram <= 4 * kGB + kGB / 2) return "Muy baja";  // 4 GB PCs: the memory, before anything
 #if defined(__ANDROID__)
   // mk9-lauta (2026-12-16): a phone's GPU, by its family (unmeasured ones on the low side): the flagships' at the
-  // console's 720p, the upper middle at 480p, the rest at 480p drawing every other frame when they cannot keep 60
-  // (mk9_draw_mode auto: the game itself stays at 60). A name of none of these (the emulator's) goes on as a PC's.
+  // console's 720p, the upper middle at 540p, the rest at 480p; all of them less, by themselves, where it is too much
+  // (phone_quality.h). A name of none of these (the emulator's) goes on as a PC's.
   const auto model = [&](const char* prefix) {  // the number after the prefix (Adreno (TM) 642L -> 642), -1 if absent
     const size_t at = gpu.find(prefix);
     return at == std::string::npos ? -1 : std::atoi(gpu.c_str() + at + std::strlen(prefix));
@@ -392,7 +408,35 @@ std::string ChoosePreset(const Info& info) {
 }
 
 #if defined(__ANDROID__)
-void LogPhone() {
+// mk9-lauta (2026-12-25): how much a phone saves memory: by what it has (the kernel holds some back: one of 4 GB says
+// 3.7, one of 6 some 5.5), and one step more for each time Android ended the game for its memory (mk9_start_guard.h).
+// What the player set stays.
+void SaveMemory(const Info& info) {
+  constexpr int kSteps = 4;
+  int step = !info.ram ? 0 : info.ram <= 13 * kGB / 4 ? 3 : info.ram <= 9 * kGB / 2 ? 2 : info.ram <= 13 * kGB / 2 ? 1 : 0;
+  const int asked = mk9::start_guard::MemorySaving();
+  step = std::min(step + asked, kSteps);
+  if (!step) return;
+  static constexpr struct {
+    const char* name;
+    const char* values[kSteps];
+  } kSavings[] = {
+      {"banjo_renut_memory_policy", {"true", "true", "true", "true"}},
+      {"banjo_renut_stream_cache_mb", {"64", "48", "32", "32"}},
+      // the textures of the screens before kept (a fight's own always are)
+      {"mk9_textures_cap_mb", {"256", "192", "128", "96"}},
+      // the largest level of the large ones left out
+      {"mk9_textures_half", {"0", "1024", "512", "256"}},
+      {"mk9_prebuild_keep", {"0", "0", "0", "0"}},
+  };
+  for (const auto& saving : kSavings) {
+    if (!rex::cvar::HasNonDefaultValue(saving.name)) rex::cvar::SetFlagByName(saving.name, saving.values[step - 1]);
+  }
+  REXLOG_INFO("[hardware] {} MB of RAM: the renderer saves memory, step {} of {}{}", info.ram >> 20, step, kSteps,
+              asked ? " (Android ended the game for its memory before)" : "");
+}
+
+std::string PhoneName() {
   const auto prop = [](const char* name) {
     char value[PROP_VALUE_MAX] = {};
     __system_property_get(name, value);
@@ -401,9 +445,11 @@ void LogPhone() {
   std::string chip = prop("ro.soc.manufacturer");
   chip += (chip.empty() ? "" : " ") + prop("ro.soc.model");  // Android 12 and later
   if (prop("ro.soc.model").empty()) chip = prop("ro.board.platform");
-  REXLOG_INFO("[hardware] phone: {} {} ({}), Android {} (API {})", prop("ro.product.manufacturer"),
-              prop("ro.product.model"), chip, prop("ro.build.version.release"), prop("ro.build.version.sdk"));
+  return fmt::format("{} {} ({}), Android {} (API {})", prop("ro.product.manufacturer"), prop("ro.product.model"), chip,
+                     prop("ro.build.version.release"), prop("ro.build.version.sdk"));
 }
+
+void LogPhone() { REXLOG_INFO("[hardware] phone: {}", PhoneName()); }
 #endif
 
 void ApplyDefaults() {
@@ -429,7 +475,8 @@ void ApplyDefaults() {
   } else {
     REXLOG_WARN("[hardware] no Vulkan GPU on this PC (its driver missing?): the game needs one");
   }
-  if (info.cannot_draw) REXLOG_WARN("[hardware] the renderer cannot draw with that GPU (no buffer device addresses)");
+  if (info.cannot_draw) REXLOG_WARN("[hardware] the renderer cannot draw with that GPU (it asks for Vulkan 1.1)");
+  mk9::start_guard::Found(info.gpu, uint32_t(info.driver));  // mk9-lauta (2026-12-25)
 #else
   if (info.d3d12) {
     REXLOG_INFO("[hardware] Direct3D 12 there: resource binding tier {}, resource heap tier {}, shader model {}.{}, {} "
@@ -442,16 +489,16 @@ void ApplyDefaults() {
   }
 #endif
   std::vector<std::pair<std::string, std::string>> values;
+#if defined(__ANDROID__)
+  SaveMemory(info);
+#else
   // a PC with 6 GB or less: the renderer's memory policy (unless the player set it)
   if (info.ram && info.ram <= 6 * kGB && !rex::cvar::HasNonDefaultValue("banjo_renut_memory_policy")) {
     rex::cvar::SetFlagByName("banjo_renut_memory_policy", "true");
     rex::cvar::SetFlagByName("banjo_renut_stream_cache_mb", "64");
-#if defined(__ANDROID__)
-    // mk9-lauta (2026-12-22): and half as many textures of the screens before kept; a fight's are some 100 MB
-    if (!rex::cvar::HasNonDefaultValue("mk9_textures_cap_mb")) rex::cvar::SetFlagByName("mk9_textures_cap_mb", "256");
-#endif
     REXLOG_INFO("[hardware] {} MB of RAM: the renderer saves memory (banjo_renut_memory_policy)", info.ram >> 20);
   }
+#endif
   // mk9-lauta (2026-11-11): the graphics API, when the player has not chosen one (each start: a later release may
   // decide otherwise, and a choice in F2 is kept)
 #if defined(_WIN32)
@@ -464,6 +511,20 @@ void ApplyDefaults() {
         REXLOG_WARN("[hardware] {}, where Vulkan would be better, but no Vulkan on this PC: Direct3D 12", reason);
       }
     }
+  }
+#endif
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): the betas' settings drew what was chosen whether the phone could or not, and the fights went
+  // slower with it: what keeps them at 60 is put on once (F2 has both)
+  if (chosen && !REXCVAR_GET(mk9_phone_settings)) {
+    values = {{"mk9_draw_mode", "auto"}, {"mk9_dynamic_resolution", "true"}, {"mk9_phone_settings", "true"}};
+    for (const auto& [key, value] : values) rex::cvar::SetFlagByName(key, value);
+    mk9::options_ui::SaveToConfig(values);
+    REXLOG_INFO("[hardware] the settings of an earlier version: the resolution goes down by itself from now on");
+  }
+  if (!chosen) {
+    values.emplace_back("mk9_phone_settings", "true");
+    rex::cvar::SetFlagByName("mk9_phone_settings", "true");
   }
 #endif
   if (chosen) return;

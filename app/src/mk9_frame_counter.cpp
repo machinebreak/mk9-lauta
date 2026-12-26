@@ -24,6 +24,7 @@
 #include "mk9_frame_hint.h"
 #include "mk9_platform.h"
 #include "sa2_capture.h"
+#include "renut_engine/gpu/render/pipeline.h"
 #include "renut_engine/gpu/sa2_renut_pacing.h"
 #include "renut_engine/gpu/sa2_renut_yield.h"
 
@@ -36,6 +37,12 @@ std::atomic<uint64_t> g_mk9_game_frames{0};
 std::atomic<uint32_t> g_mk9_times_away{0};
 
 extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);  // sdk switch_perf.cpp (PC: me_pc_stubs.cpp)
+
+#if defined(MK9_PGO_MAKE)
+#include <unistd.h>
+extern "C" void __llvm_profile_set_filename(const char*);
+extern "C" int __llvm_profile_write_file(void);
+#endif
 
 namespace {
 
@@ -97,12 +104,16 @@ void Report() {
   ++g_lengths[std::min<uint64_t>(dt / 100, kBuckets - 1)];
   const double elapsed = std::chrono::duration<double>(now - window_start).count();
   if (elapsed >= 5.0) {
+    const ::renut::gpu::DrawsPipelines draws = ::renut::gpu::TakeDrawsPipelines();  // (2026-12-26)
     REXLOG_INFO("[fps] {:.1f} fps over {:.1f} s ({} frames{}), longest frame {:.1f} ms, {} over 20 ms, total {}; "
-                "p50 {:.1f} ms, p90 {:.1f}, p99 {:.1f}",
+                "p50 {:.1f} ms, p90 {:.1f}, p99 {:.1f}{}",
                 window_frames / elapsed, elapsed, window_frames,
                 window_hidden ? fmt::format(" shown, {} not shown: run again or left undrawn", window_hidden) : std::string(),
                 worst_us / 1000.0, window_late, g_mk9_game_frames.load(std::memory_order_relaxed),
-                Percentile(window_frames, 0.50), Percentile(window_frames, 0.90), Percentile(window_frames, 0.99));
+                Percentile(window_frames, 0.50), Percentile(window_frames, 0.90), Percentile(window_frames, 0.99),
+                draws.made ? fmt::format("; its draws made {} pipelines, {:.0f} ms ({} not listed, {} from the driver's cache)",
+                                         draws.made, draws.ms, draws.unlisted, draws.again)
+                           : std::string());
     window_start = now;
     window_frames = 0;
     window_hidden = 0;
@@ -162,6 +173,12 @@ void CountForDisplay() {
         std::thread([line] {
           const std::string heat = mk9::platform::ThermalState();
           REXLOG_INFO("{}{}{}", line, heat.empty() ? "" : "; ", heat);
+#if defined(MK9_PGO_MAKE)
+          // mk9-lauta (2026-12-26): the build that counts how the code is run (tools/android/pgo.py): its counts so far
+          const std::string counts = (mk9::platform::ExeDir() / fmt::format("mk9_{}.profraw", getpid())).string();
+          __llvm_profile_set_filename(counts.c_str());
+          REXLOG_INFO("[pgo] {}: {}", counts, __llvm_profile_write_file() == 0 ? "written" : "not written");
+#endif
         }).detach();
         game_sum = shown_sum = counted = 0;
         game_min = shown_min = 1e9;

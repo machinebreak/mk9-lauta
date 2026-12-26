@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="logs_title">Mandar los logs de MK9</string>
+    <string name="logs_subject">Logs de MK9 by Lauta (Android)</string>
+    <string name="logs_none">Todavía no hay logs: abrí el juego primero.</string>
+    <string name="logs_question">Mandá lo que el juego anotó las últimas veces.\n\nProbar la GPU: dibuja unos minutos, sin el juego, y dice qué hace mal el driver de este celular.\n\nReparar el juego: si siempre se cierra en el mismo lugar, puede haber un archivo dañado. Se revisan todos, y los dañados se copian de nuevo desde tu ISO. Tus partidas quedan como están.</string>
+    <string name="logs_test">Probar la GPU</string>
+    <string name="logs_repair">Reparar el juego</string>
+    <string name="logs_result">Tu GPU, probada</string>
+    <string name="logs_close">Cerrar</string>
+    <string name="starts_again">El driver gráfico del celular falló: el juego se abre de nuevo con otra configuración.</string>
+    <string name="closed_title">El juego se cerró solo</string>
+    <string name="closed_graphics">Se vuelve a abrir solo. Si la causa fue el driver gráfico del celular, esta vez dibuja de otra forma.</string>
+    <string name="closed_memory">Al celular le faltó memoria y Android cerró el juego. Desde ahora usa menos. Cerrá las otras aplicaciones antes de jugar.</string>
+    <string name="closed_often">Se cerró varias veces seguidas. Mandá los logs por Discord con el modelo de tu celular, así se puede arreglar.</string>
+    <string name="closed_countdown">Se abre en %d…</string>
+    <string name="closed_open">Abrir de nuevo</string>
+    <string name="closed_logs">Mandar los logs</string>
+    <string name="closed_leave">Salir</string>
+</resources>

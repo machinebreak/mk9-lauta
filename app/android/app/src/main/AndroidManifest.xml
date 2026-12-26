@@ -3,7 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     android:installLocation="auto">
 
-    <!-- The renderer draws with Vulkan 1.1 or newer (and its buffer addresses: checked at start). -->
+    <!-- The renderer draws with Vulkan 1.1 or newer (what else a GPU needs is checked before the installation). -->
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
@@ -40,33 +40,56 @@
         android:allowNativeHeapPointerTagging="false"
         android:enableOnBackInvokedCallback="false">
 
+        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+
         <!-- The back button reaches the game (it opens and closes the menus) instead of closing the app. -->
         <meta-data android:name="SDL_ENV.SDL_ANDROID_TRAP_BACK_BUTTON" android:value="1" />
 
+        <!-- mk9-lauta (2026-12-25): the app's icon opens StartActivity, a light one in a process of its own, which opens
+             the game's and stays below it: what there is on the screen when the game closes by itself. The icons players
+             have on their home screens name .MK9Activity, the game's until then. -->
         <activity
-            android:name=".MK9Activity"
+            android:name=".StartActivity"
+            android:process=":start"
             android:label="@string/app_name"
             android:screenOrientation="sensorLandscape"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleInstance"
             android:resizeableActivity="false"
-            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:preferMinimalPostProcessing="true"
+            android:configChanges="mcc|mnc|layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|colorMode|touchscreen|keyboard|keyboardHidden|navigation"
+            android:exported="false" />
+        <activity-alias
+            android:name=".MK9Activity"
+            android:targetActivity=".StartActivity"
+            android:label="@string/app_name"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- mk9-lauta (2026-12-25): the GPU's test in Firebase Test Lab (a "game loop"), which needs no game files -->
             <intent-filter>
-                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+                <action android:name="com.google.intent.action.TEST_LOOP" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/javascript" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity
+            android:name=".GameActivity"
+            android:label="@string/app_name"
+            android:screenOrientation="sensorLandscape"
+            android:launchMode="singleTop"
+            android:resizeableActivity="false"
+            android:configChanges="mcc|mnc|layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|colorMode|touchscreen|keyboard|keyboardHidden|navigation"
+            android:preferMinimalPostProcessing="true"
+            android:exported="false" />
 
         <!-- The game started again with new arguments (an online room's fight): ends the game's process, starts a
-             new one (MK9Activity.restartWith). -->
+             new one (GameActivity.restartWith). A task of its own: the game's is made again. -->
         <activity
             android:name=".RestartActivity"
             android:process=":restart"
+            android:taskAffinity="site.lauta.mk9.restart"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:noHistory="true"
@@ -87,8 +110,9 @@
         <!-- "MK9 logs": shares the newest logs and crash dumps (LogsActivity, LogsProvider), for testers -->
         <activity
             android:name=".LogsActivity"
+            android:process=":start"
             android:label="@string/logs_label"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@mipmap/ic_logs"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:taskAffinity="site.lauta.mk9.logs"
             android:excludeFromRecents="true"
@@ -100,6 +124,7 @@
         </activity>
         <provider
             android:name=".LogsProvider"
+            android:process=":start"
             android:authorities="${applicationId}.logs"
             android:exported="false"
             android:grantUriPermissions="true" />

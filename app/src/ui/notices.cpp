@@ -16,6 +16,7 @@
 #include "mk9_overlay_input.h"
 #include "mk9_platform.h"
 #include "mk9_renderer_start.h"
+#include "mk9_start_guard.h"
 #include "mk9_touch.h"
 #include "mk9_updater.h"
 #include "online/fight_state.h"
@@ -202,7 +203,8 @@ class Notices : public renut::gpu::overlay::Dialog {
   // The game closed by itself the last time (a phone's: mk9_last_exit.h), with its logs one tap away: until closed.
   void DrawClosed() {
     if (closed_done_) return;
-    const std::string text = last_exit::Text();
+    // (2026-12-25: what the start did about it, where it did something: mk9_start_guard.h)
+    const std::string guard = start_guard::Notice(), text = guard.empty() ? last_exit::Text() : guard;
     if (text.empty()) return;
     const float size = U(16.0f), width = NoticeWidth(), h = Paragraph(nullptr, Face::kRegular, size, ImVec2(), width, 0, text);
     const float row = std::round(U(36.0f));

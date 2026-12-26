@@ -37,6 +37,7 @@
 
 #include "mk9_background.h"
 #include "mk9_hardware.h"
+#include "mk9_kratos.h"
 #include "ui/start_screens.h"
 #endif
 #endif
@@ -45,6 +46,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -457,21 +459,21 @@ void LogOtherVersion(Disc& disc, const std::vector<GameFile>& files, const fs::p
   write();
 }
 
-bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job) {
+// The player's image, open, with every file of the list in it (`total`: their bytes). If not, the job's status says why.
+bool OpenGame(Disc& disc, const fs::path& image, const std::vector<GameFile>& files, const fs::path& exe_folder, Job& job,
+              uint64_t& total) {
   SetStatus(job, T("Leyendo la imagen..."));
-  Disc disc;
   std::string error;
   if (!disc.Open(image, error)) {
     SetStatus(job, error);
     return false;
   }
-  const std::vector<GameFile> files = GameFiles();
   if (files.empty()) {
     SetStatus(job, T("Esta copia del juego no trae la lista de archivos."));
     return false;
   }
   // the right game: default.xex first, then every file the game uses
-  uint64_t total = 0;
+  total = 0;
   for (const GameFile& f : files) {
     const Disc::Entry* e = disc.Find(f.path);
     if (!e) {
@@ -486,6 +488,87 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
     }
     total += f.size;
   }
+  return true;
+}
+
+// One file of the image's written to `target`, checked by its SHA-256 as it goes. If not (or the player cancelled), the
+// job's status says why, and what is at `target` is not to be used.
+bool CopyOut(Disc& disc, const GameFile& f, const fs::path& target, std::vector<uint8_t>& buffer, Job& job) {
+  const Disc::Entry* e = disc.Find(f.path);
+  std::error_code ec;
+  fs::create_directories(target.parent_path(), ec);
+#if defined(_WIN32)
+  HANDLE out = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (out == INVALID_HANDLE_VALUE) {
+#else
+  std::FILE* out = platform::OpenFile(target, "wb");
+  if (!out) {
+#endif
+    SetStatus(job, Tf("No se pudo escribir {}.", f.path));
+    return false;
+  }
+  Sha256 sha;
+  uint64_t left = f.size, at = e->offset;
+  bool fine = true;
+  while (left > 0 && fine) {
+    const size_t chunk = size_t(std::min<uint64_t>(left, buffer.size()));
+    if (!disc.Read(at, buffer.data(), chunk)) {
+      SetStatus(job, Tf("No se pudo leer {} de la imagen (¿está dañada?).", f.path));
+      fine = false;
+      break;
+    }
+    sha.Update(buffer.data(), chunk);
+#if defined(_WIN32)
+    DWORD wrote = 0;
+    if (!WriteFile(out, buffer.data(), DWORD(chunk), &wrote, nullptr) || wrote != chunk) {
+#else
+    if (std::fwrite(buffer.data(), 1, chunk, out) != chunk) {
+#endif
+      SetStatus(job, Tf("No se pudo escribir {} (¿se llenó el disco?).", f.path));
+      fine = false;
+      break;
+    }
+    left -= chunk;
+    at += chunk;
+    job.bytes_done += chunk;
+    if (job.cancel) break;
+  }
+#if defined(_WIN32)
+  CloseHandle(out);
+#else
+  if (std::fclose(out) != 0 && fine) {  // what was still buffered is written at the close: a full disk shows here
+    SetStatus(job, Tf("No se pudo escribir {} (¿se llenó el disco?).", f.path));
+    fine = false;
+  }
+#endif
+  if (fine && !job.cancel && sha.Finish() != f.sha256) {
+    SetStatus(job, Tf("{} no coincide con el original: {}", f.path,
+                      Lower(f.path) == "default.xex" ? WrongVersion() : T("la imagen está dañada.")));
+    fine = false;
+  }
+  if (fine && job.cancel) SetStatus(job, T("Cancelado."));
+  return fine && !job.cancel;
+}
+
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-26): what was written is on the disk when this comes back, not on its way there: a phone that ran out
+// of battery right after its install had the files' names and sizes, and nothing in them. (sync, not syncfs of the folder:
+// Android shows an app's folder through a file system of its own, where syncfs flushes nothing: 0.0 ms, and the error of
+// some file of another day.)
+void OnTheDisk(Job& job) {
+  SetStatus(job, T("Guardando los archivos..."));
+  const auto start = std::chrono::steady_clock::now();
+  sync();
+  REXLOG_INFO("[installer] the files went to the disk in {} ms",
+              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+}
+#endif
+
+bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job) {
+  Disc disc;
+  const std::vector<GameFile> files = GameFiles();
+  uint64_t total = 0;
+  if (!OpenGame(disc, image, files, exe_folder, job, total)) return false;
   job.bytes_total = total;
   std::error_code ec;
   const fs::path partial = exe_folder / "game_root.partial";
@@ -532,65 +615,15 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
       return false;
     }
     SetStatus(job, f->path);
-    const Disc::Entry* e = disc.Find(f->path);
-    const fs::path target = partial / fs::path(Wide(f->path));
-    fs::create_directories(target.parent_path(), ec);
-#if defined(_WIN32)
-    HANDLE out = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) {
-#else
-    std::FILE* out = platform::OpenFile(target, "wb");
-    if (!out) {
-#endif
-      SetStatus(job, Tf("No se pudo escribir {}.", f->path));
-      fs::remove_all(partial, ec);
-      return false;
-    }
-    Sha256 sha;
-    uint64_t left = f->size, at = e->offset;
-    bool fine = true;
-    while (left > 0 && fine) {
-      const size_t chunk = size_t(std::min<uint64_t>(left, buffer.size()));
-      if (!disc.Read(at, buffer.data(), chunk)) {
-        SetStatus(job, Tf("No se pudo leer {} de la imagen (¿está dañada?).", f->path));
-        fine = false;
-        break;
-      }
-      sha.Update(buffer.data(), chunk);
-#if defined(_WIN32)
-      DWORD wrote = 0;
-      if (!WriteFile(out, buffer.data(), DWORD(chunk), &wrote, nullptr) || wrote != chunk) {
-#else
-      if (std::fwrite(buffer.data(), 1, chunk, out) != chunk) {
-#endif
-        SetStatus(job, Tf("No se pudo escribir {} (¿se llenó el disco?).", f->path));
-        fine = false;
-        break;
-      }
-      left -= chunk;
-      at += chunk;
-      job.bytes_done += chunk;
-      if (job.cancel) break;
-    }
-#if defined(_WIN32)
-    CloseHandle(out);
-#else
-    if (std::fclose(out) != 0 && fine) {  // what was still buffered is written at the close: a full disk shows here
-      SetStatus(job, Tf("No se pudo escribir {} (¿se llenó el disco?).", f->path));
-      fine = false;
-    }
-#endif
-    if (fine && !job.cancel && sha.Finish() != f->sha256) {
-      SetStatus(job, Tf("{} no coincide con el original: {}", f->path,
-                        Lower(f->path) == "default.xex" ? WrongVersion() : T("la imagen está dañada.")));
-      fine = false;
-    }
-    if (!fine || job.cancel) {
+    if (!CopyOut(disc, *f, partial / fs::path(Wide(f->path)), buffer, job)) {
       if (job.cancel) SetStatus(job, T("Cancelado."));
       fs::remove_all(partial, ec);
       return false;
     }
   }
+#if defined(__ANDROID__)
+  OnTheDisk(job);
+#endif
   // the finished folder takes game_root's place (an old one is kept aside, never deleted)
   const fs::path root = exe_folder / "game_root";
   if (fs::exists(root, ec)) {
@@ -601,13 +634,149 @@ bool InstallFromDisc(const fs::path& image, const fs::path& exe_folder, Job& job
 #endif
   }
   fs::rename(partial, root, ec);
+#if defined(_WIN32)
+  // mk9-lauta (2026-12-26): Windows refuses while another program has the folder or one of its files open (an antivirus
+  // over what was just written, an Explorer's window), and 7 GB were copied for nothing: tried until it is let go
+  for (int tries = 0; ec && !job.cancel; ++tries) {
+    if (tries == 8) {
+      SetStatus(job, T("El juego ya está copiado, pero otro programa está usando la carpeta game_root.partial: cerralo "
+                       "para terminar."));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    fs::rename(partial, root, ec);
+  }
+#endif
   if (ec) {
-    SetStatus(job, T("No se pudo renombrar game_root.partial a game_root."));
+    SetStatus(job, T(job.cancel ? "Cancelado." : "No se pudo renombrar game_root.partial a game_root."));
     return false;
   }
   job.result = root;
   return true;
 }
+
+#if defined(__ANDROID__)
+// --- The repair of the game a phone has (mk9_installer.h) ----------------------------------------------------------
+
+struct Repairing {
+  fs::path root;                   // the game's folder; empty: the installer installs
+  std::vector<std::string> wrong;  // its files that are missing or damaged, as far as is known
+  bool asked = false;              // the player asked for it, and named none
+  bool looked = false;             // every file was looked at inside
+  std::atomic<bool> copying{false};
+  bool copied = false;             // something was
+  bool anyway = false;             // to play with what there is
+};
+
+// Whether the file there is the disc's (or, of the two that Kratos' port changes, the one it makes), byte for byte.
+bool Right(const fs::path& root, const GameFile& f, std::vector<uint8_t>& buffer, Job& job) {
+  const fs::path path = OnDisk(root, f.path);
+  std::error_code ec;
+  const uint64_t size = fs::file_size(path, ec);
+  if (ec) return false;
+  if (size != f.size) return kratos::PortsFile(root, f.path);
+  std::FILE* in = platform::OpenFile(path, "rb");
+  if (!in) return false;
+  Sha256 sha;
+  uint64_t read = 0;
+  while (!job.cancel) {
+    const size_t got = std::fread(buffer.data(), 1, buffer.size(), in);
+    if (got == 0) break;
+    sha.Update(buffer.data(), got);
+    read += got;
+    job.bytes_done += got;
+  }
+  std::fclose(in);
+  return read == size && sha.Finish() == f.sha256;
+}
+
+// Every file of the game's looked at inside. False: the player stopped it.
+bool LookAtGame(Repairing& repair, Job& job) {
+  const std::vector<GameFile> files = GameFiles();
+  uint64_t total = 0, done = 0;
+  for (const GameFile& f : files) total += f.size;
+  job.bytes_done = 0;
+  job.bytes_total = total;
+  std::vector<uint8_t> buffer(4 << 20);
+  std::vector<std::string> wrong;
+  const uint64_t started = SDL_GetTicks();
+  for (const GameFile& f : files) {
+    SetStatus(job, f.path);
+    const bool right = Right(repair.root, f, buffer, job);
+    if (job.cancel) {
+      SetStatus(job, T("Cancelado."));
+      return false;
+    }
+    if (!right) {
+      REXLOG_WARN("[installer] {}: missing or damaged", f.path);
+      wrong.push_back(f.path);
+    }
+    done += f.size;
+    job.bytes_done = done;
+  }
+  REXLOG_INFO("[installer] {} files looked at in {} s: {} missing or damaged", files.size(), (SDL_GetTicks() - started) / 1000,
+              wrong.size());
+  SetStatus(job, {});
+  repair.wrong = std::move(wrong);
+  repair.looked = true;
+  return true;
+}
+
+bool RepairFromDisc(const fs::path& image, Repairing& repair, Job& job) {
+  Disc disc;
+  const std::vector<GameFile> files = GameFiles();
+  uint64_t total = 0;
+  if (!OpenGame(disc, image, files, platform::ExeDir(), job, total)) return false;
+  if (!repair.looked && !LookAtGame(repair, job)) return false;
+  // the two that Kratos' port changes go together: with one of them the disc's again, the other is of no use
+  const auto wrong = [&](std::string_view path) { return std::find(repair.wrong.begin(), repair.wrong.end(), path) != repair.wrong.end(); };
+  for (const auto& [one, other] : {std::pair("Config/Coalesced.ini", "Xbox360TOC.txt"), std::pair("Xbox360TOC.txt", "Config/Coalesced.ini")}) {
+    if (wrong(one) && !wrong(other)) repair.wrong.push_back(other);
+  }
+  total = 0;
+  for (const GameFile& f : files) total += wrong(f.path) ? f.size : 0;
+  std::error_code ec;
+  if (const fs::space_info space = fs::space(repair.root, ec); !ec && space.available < total + (64ull << 20)) {
+    SetStatus(job, Tf("No hay lugar: hacen falta {} GB libres en {}.", (total >> 30) + 1, repair.root.string()));
+    return false;
+  }
+  job.bytes_done = 0;
+  job.bytes_total = total;
+  repair.copying = true;
+  std::vector<uint8_t> buffer(4 << 20);
+  for (const GameFile& f : files) {
+    if (!wrong(f.path)) continue;
+    SetStatus(job, f.path);
+    const fs::path target = OnDisk(repair.root, f.path);
+    const fs::path partial = fs::path(target).concat(".partial");
+    if (!CopyOut(disc, f, partial, buffer, job)) {
+      fs::remove(partial, ec);
+      repair.copying = false;
+      return false;
+    }
+    fs::rename(partial, target, ec);
+    if (ec) {
+      SetStatus(job, Tf("No se pudo escribir {}.", f.path));
+      repair.copying = false;
+      return false;
+    }
+    REXLOG_INFO("[installer] {}: copied again", f.path);
+    repair.copied = true;
+    std::erase(repair.wrong, f.path);
+  }
+  OnTheDisk(job);
+  return true;
+}
+
+// What is missing or damaged, for the page.
+std::string WrongText(const std::vector<std::string>& wrong) {
+  if (wrong.empty()) return {};
+  std::string names;
+  for (size_t i = 0; i < wrong.size() && i < 3; ++i) names += (i ? ", " : "") + wrong[i];
+  if (wrong.size() > 3) names += ", …";
+  return wrong.size() == 1 ? Tf("Un archivo del juego falta o está dañado: {}.", names)
+                           : Tf("{} archivos del juego faltan o están dañados: {}.", wrong.size(), names);
+}
+#endif
 
 // The player's mk9.toml: game_data_root set to this folder (the line replaced, or added). With none yet, the template
 // first, which the SDK would write later (mk9_app.h DefaultConfigFile) but not over this one.
@@ -976,6 +1145,7 @@ struct Window {
   ui::Installing phone;       // what its page shows (ui/start_screens.h)
   bool ask_first = false;     // the game cannot run on it: said before anything is copied, until the player goes on
   uint64_t measured_at = 0;   // the free space, SDL_GetTicks' ms
+  Repairing repair;
 #endif
 };
 Window* g_window = nullptr;
@@ -992,21 +1162,33 @@ void Start(bool image, const fs::path& path) {
   w.job.running = true;
   w.show_bar = true;
   w.progress = 0.0f;
-  REXLOG_INFO("[installer] from {}", path.string());
+  REXLOG_INFO("[installer] from {}", path.empty() ? std::string("nothing: a look at the game's files") : path.string());
   w.worker = std::thread([image, path] {
     Window& w = *g_window;
 #if defined(__ANDROID__)
     // mk9-lauta (2026-12-23): it takes minutes: the copy goes on with the game out of the screen (mk9_background.h)
-    background::Work work(T("Instalando el juego"), [&w] {
+    const bool repair = !w.repair.root.empty();
+    background::Work work(repair ? T("Reparando el juego") : T("Instalando el juego"), [&w] {
       const uint64_t total = w.job.bytes_total, done = w.job.bytes_done;
       return total ? Tf("{} % ({} de {} MB)", done * 100 / total, done / 1000000, total / 1000000)  // as its page
                    : std::string(T("Revisando los archivos..."));
     });
 #endif
+#if defined(__ANDROID__)
+    // (a repair with no image given: only a look at the files, fine when nothing is wrong)
+    const bool ok = repair && path.empty() ? LookAtGame(w.repair, w.job) && w.repair.wrong.empty()
+                    : repair               ? RepairFromDisc(path, w.repair, w.job)
+                    : image                ? InstallFromDisc(path, w.exe_folder, w.job)
+                                           : InstallFromFolder(path, w.exe_folder, w.job);
+    if (ok && repair) w.job.result = w.repair.root;
+#else
     const bool ok = image ? InstallFromDisc(path, w.exe_folder, w.job) : InstallFromFolder(path, w.exe_folder, w.job);
+#endif
 #if defined(__ANDROID__)
     if (ok) {
-      background::Tell(T("El juego ya está instalado"), T("Tocá para jugar."));
+      background::Tell(repair ? T("El juego ya está reparado") : T("El juego ya está instalado"), T("Tocá para jugar."));
+    } else if (repair && path.empty() && !w.job.cancel) {
+      background::Tell(T("El juego tiene archivos dañados"), T("Tocá para repararlo."));
     } else if (!w.job.cancel) {
       std::lock_guard lock(w.job.mutex);
       background::Tell(T("La instalación se cortó"), w.job.status);
@@ -1092,10 +1274,14 @@ void LookAtPhone() {
   }
   const hardware::Info info = hardware::Detect(false);
   w.phone.gpu = info.gpu;
-  w.phone.gpu_cannot = w.ask_first = info.cannot_draw;
+  w.phone.gpu_cannot = info.cannot_draw;
+  w.ask_first = info.cannot_draw && w.repair.root.empty();
   w.phone.memory = info.ram;
-  for (const GameFile& f : GameFiles()) w.phone.needed += f.size;
-  w.phone.needed += 256ull << 20;
+  for (const GameFile& f : GameFiles()) {
+    const auto& wrong = w.repair.wrong;
+    if (w.repair.root.empty() || std::find(wrong.begin(), wrong.end(), f.path) != wrong.end()) w.phone.needed += f.size;
+  }
+  w.phone.needed += w.repair.root.empty() ? 256ull << 20 : 64ull << 20;
   std::error_code space_ec;
   const fs::space_info space = fs::space(w.exe_folder, space_ec);
   hardware::LogPhone();
@@ -1117,6 +1303,13 @@ void DrawPhone(const small_window::Look& look) {
   }
   s.running = w.job.running;
   s.finished = w.closing_at != 0;
+  if (!w.repair.root.empty()) {
+    using Repair = ui::Installing::Repair;
+    s.repair = s.finished   ? (w.repair.copied ? Repair::kCopies : Repair::kLooks)
+               : !s.running ? Repair::kAsks
+                            : (w.repair.copying ? Repair::kCopies : Repair::kLooks);
+    if (!s.running) s.wrong = WrongText(w.repair.wrong);
+  }
   s.done = w.job.bytes_done;
   s.total = w.job.bytes_total;
   if (s.running) {
@@ -1137,6 +1330,11 @@ void DrawPhone(const small_window::Look& look) {
       break;
     case ui::InstallPress::kCancel: w.job.cancel = true; break;
     case ui::InstallPress::kAnyway:
+      if (!w.repair.root.empty()) {
+        REXLOG_INFO("[installer] to be played with the files there are");
+        w.repair.anyway = w.quit = true;
+        break;
+      }
       REXLOG_INFO("[installer] to be installed anyway");
       w.ask_first = false;
       break;
@@ -1153,6 +1351,14 @@ bool Frame(const small_window::Look& look) {
       std::error_code ec;
       Start(!fs::is_directory(path, ec), path);
     }
+#if defined(__ANDROID__)
+    // mk9-lauta (2026-12-25): the player's choice in a picker that Android ended the game behind (GameActivity.java)
+    else if (const std::string picked = platform::PickedBefore(); !picked.empty()) {
+      Start(true, picked);
+    } else if (w.repair.asked) {
+      Start(true, {});  // (no image: the look at the files)
+    }
+#endif
   }
   if (w.quit || (w.closing_at && SDL_GetTicks() >= w.closing_at)) return false;
   {
@@ -1189,9 +1395,16 @@ bool Frame(const small_window::Look& look) {
       REXLOG_INFO("[installer] done: {}", w.job.result.string());
       w.chosen = w.job.result;
       w.closing_at = SDL_GetTicks() + 900;
+#if defined(__ANDROID__)
+      if (!w.repair.root.empty()) w.closing_at += 1600;  // (it says that all is well)
+#endif
     } else {
       w.status = status;
-      REXLOG_WARN("[installer] {}", status);
+      if (!status.empty()) REXLOG_WARN("[installer] {}", status);
+#if defined(__ANDROID__)
+      // a look the player asked for and stopped, with nothing found: there is nothing to repair here
+      if (!w.repair.root.empty() && w.repair.wrong.empty() && w.job.cancel) w.quit = true;
+#endif
     }
   }
 
@@ -1280,6 +1493,31 @@ void RunWindow() {
 #endif
 
 }  // namespace
+
+#if defined(__ANDROID__)
+Repaired Repair(const fs::path& game_root, std::vector<std::string> wrong) {
+  Window window;
+  window.exe_folder = platform::ExeDir();
+  window.repair.root = game_root;
+  window.repair.asked = wrong.empty();
+  window.repair.wrong = std::move(wrong);
+  const bool asked = window.repair.asked;
+  g_window = &window;
+  REXLOG_INFO("[installer] the repair opens: {}", asked ? "asked for by the player" : "files are missing or incomplete");
+  RunWindow();
+  g_window = nullptr;
+  if (window.repair.anyway) return Repaired::kAnyway;
+  if (window.chosen.empty()) return Repaired::kLeft;
+  // what the game makes again by itself: Kratos' files if one is damaged, and, asked for, all it keeps to go faster
+  if (!kratos::Whole(game_root)) kratos::InstallAgain(game_root);
+  if (asked) {
+    std::error_code ec;
+    fs::remove_all(window.exe_folder / "cache", ec);
+    REXLOG_INFO("[installer] the caches are removed: they are made again{}", ec ? " (" + ec.message() + ")" : std::string());
+  }
+  return Repaired::kRepaired;
+}
+#endif
 
 fs::path ConfiguredRoot(const fs::path& config_path) {
   std::error_code ec;

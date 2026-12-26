@@ -18,6 +18,7 @@
 #if defined(__ANDROID__)
 #include "mk9_background.h"
 #include "mk9_brand.h"
+#include "mk9_platform.h"
 #include "ui/mk_style.h"
 #endif
 
@@ -214,12 +215,16 @@ bool Run(const char* title, int width, int height, const std::function<bool(cons
     SDL_RenderClear(renderer);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
     SDL_RenderPresent(renderer);
+#if defined(__ANDROID__)
+    platform::PictureShown(true);
+#endif
     if (!vsync || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) SDL_Delay(16);
   }
 
   if (renderer) ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
 #if defined(__ANDROID__)
+  platform::PictureShown(false);
   brand::Forget();
   ui::UseFonts(nullptr, nullptr);
 #endif

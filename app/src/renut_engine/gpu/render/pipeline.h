@@ -18,6 +18,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 #include <plume_render_interface.h>
 
@@ -88,6 +90,8 @@ struct PipelineKey {
   // banjo-nx (banjo_deko3d_alpha_spec, 2026-10-18): the alpha test's compare function + 1 (SharedConstants.
   // alpha_test_func; 8 = always, the test off), the pixel shader's specialization constant 903 (tools/deko3d_glsl_opt.py,
   // pass alpha); 0 = read at run time. Like the bools: a key with it not built yet draws with the generic one (0).
+  // mk9-lauta (2026-12-26): on Vulkan, where the draws without the test have shaders without it (OpaqueAlphaFunc): 8 for
+  // those draws, whose pipelines are others, and 0 for the rest.
   uint32_t alpha_func;
   // mk9-nx (2026-10-21, mk9_bound_fetch_spec): per vertex input the shader reads with vfetchBound (an element of the
   // bound declaration read by another index), its D3DDECLTYPE word + 1 (SharedConstants.bound_fetch[i][3]), the vertex
@@ -106,9 +110,17 @@ uint32_t BlendSkipMode(const PipelineKey &key);
 // colour channel blends with it and alpha to coverage is off (shader_common.h, banjoTrim).
 uint32_t OutputTrimMask(const PipelineKey &key);
 
+// mk9-lauta (2026-12-26): a key's alpha_func with draw_sets::OpaqueShaders, from its other fields and the draw's test + 1:
+// 8 for a draw without the test that does not blend, whose pixel shader does not kill pixels by itself nor writes depth; 0
+// for any other. A blended draw hides nothing behind it, so its shader's discard costs nothing; and only those have the
+// test in this game (21 of the 255 blended pipelines seen in 14 Arcade runs, none of the other 503): so the pipelines
+// built ahead are the ones the draws ask for.
+uint32_t OpaqueAlphaFunc(const PipelineKey &key, uint32_t alpha_func);
+
 struct HostVertexLayout;
 
-// The live objects a key was made from, used only when the pipeline is built.
+// The live objects a key was made from, used only when the pipeline is built. mk9-lauta (2026-12-26): the layout alone
+// where each pipeline makes its shaders (draw_sets::OwnShaders).
 struct PipelineInputs {
   plume::RenderShader *vertex_shader = nullptr;
   plume::RenderShader *pixel_shader = nullptr;
@@ -146,12 +158,31 @@ void StopPipelinePrebuild();
 // The game made a shader object of this cache entry (any thread, any time).
 void PipelineShaderLoaded(const ShaderCacheEntry *entry);
 
+// mk9-lauta (2026-12-25, gpu_self_test.h): the list's pipelines, in its order, for as long as the list lives; and one made
+// with its shaders, for whoever asks (nullptr: the driver refuses it).
+struct ListedPipeline {
+  PipelineKey key;
+  uint64_t stored_hash;  // the same in every process (the shaders by their cache hashes) and way of drawing
+  const HostVertexLayout *layout;
+  bool twin;  // PassTwin's: only the GPUs that draw by tiles have it
+};
+std::vector<ListedPipeline> ListedPipelines();
+std::unique_ptr<plume::RenderPipeline> MakePipelineLocked(const PipelineKey &key, const HostVertexLayout &layout);
+
 // mk9-lauta (2026-11-16): waits up to limit_ms for the listed pipelines whose shaders the game has made and that are
 // not built yet (queued, or a worker's now): a fight's start waits for them (mk9_prebuild_wait_s), so the first time a
 // stage or a fighter is played the loading screen takes those seconds instead of the fight stuttering. at_start: how
 // many there were. Returns how many are left (0: none). Any thread but the render thread. each (mk9-lauta
 // 2026-12-23): called while it waits, ten times a second, with how many are left.
 size_t WaitPrebuildIdle(uint32_t limit_ms, size_t *at_start, void (*each)(size_t left) = nullptr);
+// mk9-lauta (2026-12-26): how many the draws had to make themselves since the last call, and the time it took them: a
+// frame's hitches (the log's "[fps]" line). Of them, those the list lacks, and those built ahead and let go of
+// (mk9_prebuild_keep), which come from the driver's cache.
+struct DrawsPipelines {
+  uint32_t made = 0, unlisted = 0, again = 0;
+  float ms = 0;
+};
+DrawsPipelines TakeDrawsPipelines();
 
 // For the memory report: pipelines the draws use, pipelines built ahead from
 // the list that no draw has asked for yet (all of them stay built), the ones

@@ -19,9 +19,14 @@
 #include <atomic>
 #include <mutex>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -37,9 +42,14 @@
 #include <rex/thread.h>
 #include <rex/logging.h>
 
+#if defined(__ANDROID__)
+#include <plume_render_interface.h>  // mk9-lauta (2026-12-25): SetVulkanSwapChainOutput
+#endif
+
 #include "cpu/sa2_enhancements.h"
 #include "mk9_background.h"
 #include "renut_engine/gpu/backend/queued.h"
+#include "renut_engine/gpu/phone_quality.h"
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/display_sync.h"  // sa2-nx (2026-10-20): banjo_display_sync
 #include "renut_engine/gpu/guest/guest_memory.h"
@@ -55,6 +65,28 @@ REXCVAR_DEFINE_BOOL(mk9_dynamic_resolution, false, "MK9/Renderer",
                     "for a frame (over 15 ms: an X-Ray, many effects) and up again when there is room, never above "
                     "renut_resolution (movies do not count); drawing every other frame (mk9_draw_mode auto) only once "
                     "at 480p");
+// mk9-lauta (2026-12-25)
+#if defined(__ANDROID__)
+#define MK9_PHONE_QUALITY true
+#else
+#define MK9_PHONE_QUALITY false
+#endif
+REXCVAR_DEFINE_BOOL(mk9_phone_quality, MK9_PHONE_QUALITY, "MK9/Renderer",
+                    "mk9_dynamic_resolution and mk9_draw_mode auto as a phone needs them (phone_quality.h): by the "
+                    "frames that come late, not by the GPU's time alone; a PC's way: off");
+REXCVAR_DEFINE_STRING(mk9_quality_learned, "", "MK9/Renderer",
+                      "Written by the game on a phone: the resolution chosen, the one its fights ended up at and which "
+                      "frames were drawn (\"720p 540p all\"): where the next start begins from");
+#if defined(__ANDROID__)
+REXCVAR_DEFINE_INT32(mk9_output_lines, -1, "MK9/Renderer",
+                     "The lines of the images a phone's screen is given, which the display makes its own size: -1 by the "
+                     "resolution the fights are drawn at (720 up to 540p, 1080 at 720p, the screen's own above), 0 always "
+                     "the screen's own")
+    .range(-1, 4320);
+REXCVAR_DEFINE_BOOL(mk9_output_turned, true, "MK9/Renderer",
+                    "The image for a phone's screen is made in the direction its panel has, which spares Android turning "
+                    "each one with the GPU. Off: as wide as the window, and Android turns it");
+#endif
 REXCVAR_DEFINE_STRING(mk9_draw_mode, "all", "MK9/Renderer",
                       "Which frames are drawn: all; half (every other frame: the game keeps its 60 frames a second, "
                       "the GPU draws 30, for a PC whose graphics cannot keep up); auto (all while the PC keeps up, "
@@ -89,6 +121,7 @@ uint32_t RefreshesPerFrame(uint32_t interval) {
 
 Clock::time_point g_grid;  // the first Swap
 std::atomic<uint64_t> g_last_release_us{0};  // LastReleaseUs (mk9-lauta, C1)
+std::atomic<double> g_free_ms{0.0};          // FreeTimeMs
 Clock::time_point g_due;   // when the next Swap may go (on the 60 Hz grid while the game keeps up)
 bool g_started = false;
 
@@ -109,6 +142,8 @@ double Ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(
 void NoteRelease(Clock::time_point arrived, Clock::time_point released, bool late) {
   g_last_release_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(released.time_since_epoch()).count()),
                           std::memory_order_relaxed);
+  g_free_ms.store(g_free_ms.load(std::memory_order_relaxed) * 0.95 + Ms(released - arrived) * 0.05,
+                  std::memory_order_relaxed);
   Stats &s = g_stats;
   if (s.released != Clock::time_point{}) {
     const double work = Ms(arrived - s.released);
@@ -179,11 +214,45 @@ std::atomic<bool> g_frame_hidden{false};
 std::atomic<bool> g_unpaced{false};
 std::atomic<bool> g_pace_hidden{false};
 std::atomic<int64_t> g_shift_ns{0};        // ShiftGrid's, for the next paced Swap
+
+// mk9-lauta (2026-12-26): MakeUpLate
+constexpr int kMakeUpFrames = 8;             // a longer stop: the others waited too, at their guesses' limit
+constexpr int kUndrawnInARow = 2;
+std::atomic<int64_t> g_make_up_at_ns{0};     // the last live frame of a fight online that asked for it
+std::atomic<int64_t> g_ahead_ns{0};
+std::atomic<int64_t> g_lost_ns{0}, g_made_up_ns{0};
+std::atomic<int64_t> g_forward_ns{0};        // ShiftGrid's moves forward no frame was left undrawn for yet
+std::atomic<uint64_t> g_undrawn_total{0};
+Clock::duration g_behind{};                  // the last paced frame's time still to be made up (the Swaps' thread)
+int g_undrawn = 0;                           // frames in a row left undrawn for it (the Swaps' thread)
+
+int64_t Ns(Clock::duration d) { return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count(); }
+
+// How much of a late frame's time the frames after it make up: none out of a fight online, as always.
+Clock::duration MadeUp(Clock::time_point now, Clock::duration late) {
+  const int64_t asked = g_make_up_at_ns.load(std::memory_order_acquire);
+  if (!asked || Ns(now.time_since_epoch()) - asked > 500'000'000) return {};
+  const Clock::duration ahead = std::chrono::nanoseconds(std::max<int64_t>(0, g_ahead_ns.load(std::memory_order_relaxed)));
+  const Clock::duration made = std::clamp<Clock::duration>(late - ahead, Clock::duration{}, kRefresh * kMakeUpFrames);
+  g_lost_ns.fetch_add(Ns(late - made), std::memory_order_relaxed);
+  return made;
+}
 }  // namespace
+
+void MakeUpLate(double ahead_ms) {
+  g_ahead_ns.store(int64_t(ahead_ms * 1e6), std::memory_order_relaxed);
+  g_make_up_at_ns.store(Ns(Clock::now().time_since_epoch()), std::memory_order_release);
+}
+double TakeTimeLost() { return double(g_lost_ns.exchange(0, std::memory_order_relaxed)) / 1e6; }
+double FreeTimeMs() { return g_free_ms.load(std::memory_order_relaxed); }
+std::pair<double, uint64_t> TimeMadeUp() {
+  return {double(g_made_up_ns.load(std::memory_order_relaxed)) / 1e6, g_undrawn_total.load(std::memory_order_relaxed)};
+}
 
 void ShiftGrid(double ms) {
   const double clamped = std::clamp(ms, -4.0, 4.0);
   g_shift_ns.fetch_add(int64_t(clamped * 1e6), std::memory_order_relaxed);
+  if (clamped < 0) g_forward_ns.fetch_add(int64_t(-clamped * 1e6), std::memory_order_relaxed);
 }
 
 uint64_t LastReleaseUs() { return g_last_release_us.load(std::memory_order_relaxed); }
@@ -237,8 +306,8 @@ std::mutex g_gpu_mutex;
 double g_gpu_ms[256] = {};
 uint32_t g_gpu_count = 0;
 
-// The median GPU time of the frames presented since the last call (0: fewer than 20 measured, nothing to go by).
-double TakeGpuMedian() {
+// The median GPU time of the frames presented since the last call (0: fewer than 'least' measured, nothing to go by).
+double TakeGpuMedian(uint32_t least = 20) {
   double v[256];
   uint32_t n;
   {
@@ -247,11 +316,15 @@ double TakeGpuMedian() {
     std::copy(g_gpu_ms, g_gpu_ms + n, v);
     g_gpu_count = 0;
   }
-  return n >= 20 ? Median(v, n) : 0.0;
+  return n >= least ? Median(v, n) : 0.0;
 }
 
 // The GPU's time of the next level up over this one's: their pixels (480p 853x480, 720p, 1080p, 1440p, 4K).
-constexpr double kStepCost[4] = {2.25, 2.25, 1.78, 2.25};
+double StepCost(int level) {
+  const double* pixels = ::renut::gpu::ResolutionLevelPixels();
+  level = std::clamp(level, 0, ::renut::gpu::ResolutionLevels() - 2);
+  return pixels[level + 1] / pixels[level];
+}
 
 }  // namespace
 }  // namespace sa2::renut
@@ -259,6 +332,13 @@ constexpr double kStepCost[4] = {2.25, 2.25, 1.78, 2.25};
 // mk9-lauta (2026-11-10): a cutscene's movie playing (mk9_movie.cpp): its frames come at the movie's own 30 a second.
 namespace mk9::movie {
 bool Playing();
+}
+namespace mk9::netplay {  // (online/netplay.h)
+int GameState();
+bool SessionGame();
+}
+namespace mk9::options_ui {  // (options_ui.h)
+bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values);
 }
 
 namespace sa2::renut {
@@ -274,7 +354,7 @@ namespace {
 // back up (a player's whole evening at 480p but for the presets they kept choosing again). Without GPU times (no
 // timestamps) the frame's length decides, as before.
 struct Dynamic {
-  int cap = 4;          // the level drawn at most (0 480p ... 4 4K)
+  int cap = 99;         // the level drawn at most (0 480p ... 4 4K)
   bool latched = false;
   double work[60] = {};
   uint32_t count = 0, roomy = 0;
@@ -283,10 +363,7 @@ struct Dynamic {
 };
 Dynamic g_dynamic;
 
-const char* LevelName(int level) {
-  static const char* const kNames[5] = {"480p", "720p", "1080p", "1440p", "4K"};
-  return kNames[std::clamp(level, 0, 4)];
-}
+const char* LevelName(int level) { return ::renut::gpu::ResolutionLevelName(level); }
 
 // True while the dynamic resolution can still go down (the draw mode's auto waits for it).
 bool DynamicResolutionAbove480p() {
@@ -300,7 +377,7 @@ void NoteWorkForResolution(double work_ms) {
   if (!REXCVAR_GET(mk9_dynamic_resolution)) {
     if (d.latched) {  // turned off: the player's resolution again
       d = Dynamic{};
-      ::renut::gpu::SetResolutionCap(4);
+      ::renut::gpu::SetResolutionCap(99);
     }
     return;
   }
@@ -332,7 +409,7 @@ void NoteWorkForResolution(double work_ms) {
     ::renut::gpu::SetResolutionCap(d.cap);
     REXLOG_INFO("[renut] dynamic resolution: frames take {:.1f} ms ({:.1f} ms of GPU): {}", median, gpu,
                 LevelName(d.cap));
-  } else if (d.cap < chosen && (by_gpu ? gpu >= 1.5 && gpu * kStepCost[std::clamp(d.cap, 0, 3)] < 12.5
+  } else if (d.cap < chosen && (by_gpu ? gpu >= 1.5 && gpu * StepCost(d.cap) < 12.5
                                        : median >= 3.0 && median < 10.0)) {  // near-empty frames say nothing
     if (++d.roomy >= 3) {
       ++d.cap;
@@ -348,7 +425,135 @@ void NoteWorkForResolution(double work_ms) {
   }
 }
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-25): the final pass goes over every pixel of the screen, 2.6 million on a phone of 1080 lines where a
+// fight at 360p has 0.23: a GPU that draws at 540p or less gives 720 lines, one at 720p 1080, and the display's hardware
+// makes them its size.
+uint32_t OutputLines(int level) {
+  if (const int asked = REXCVAR_GET(mk9_output_lines); asked >= 0) return uint32_t(asked);
+  const int drawn = std::atoi(LevelName(level));
+  return drawn <= 540 ? 720 : drawn <= 720 ? 1080 : 0;
+}
+
+std::atomic<int> g_output_level{-1};  // the level the output was last chosen for
+bool g_output_turned = false;         // (set before the first frame)
+
+void ChooseOutputFor(int level) {
+  g_output_level = level;
+  const uint32_t lines = OutputLines(level);
+  static uint32_t said = ~0u;
+  if (said != lines) {
+    said = lines;
+    REXLOG_INFO("[renut] the screen is given {}{}", lines ? std::to_string(lines) + " lines at most" : "its own lines",
+                g_output_turned ? ", turned here for its panel" : "");
+  }
+  plume::SetVulkanSwapChainOutput(lines, g_output_turned);
+}
+#endif
+
+// mk9-lauta (2026-12-25): a phone's (phone_quality.h).
+PhoneQuality g_phone;
+
+const char* Learned() { return g_phone.skipping() ? "half" : "all"; }
+
+// mk9-lauta (2026-12-26): a menu takes a third of what a fight does: a phone whose fights are drawn every other frame
+// draws its menus whole, until they come late as well (then a minute as the fights, and again).
+class WholeMenus {
+ public:
+  // One Swap of a menu. False: this one goes as the fights.
+  bool Frame(double now, double wait) {
+    if (now < again_) return false;
+    late_ += wait > PhoneQuality::kFrame + 0.4;
+    if (++swaps_ < 60) return true;
+    const bool holds = late_ * 5 <= swaps_;
+    swaps_ = late_ = 0;
+    if (!holds) again_ = now + 60.0;
+    return holds;
+  }
+  void Reset() { swaps_ = late_ = 0; }
+
+ private:
+  uint32_t swaps_ = 0, late_ = 0;
+  double again_ = 0.0;
+};
+
+void NoteWorkOnPhone(double work_ms, bool drawn) {
+  static bool started = false;
+  static double changed_at = 0.0;
+  if (mk9::movie::Playing()) return;  // its frames' pace is the movie's
+  const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+  const int mode = DrawMode();
+  PhoneQuality::Limits limits;
+  limits.chosen = ::renut::gpu::ResolutionLevel();
+  limits.pixels = ::renut::gpu::ResolutionLevelPixels();
+  limits.resolution = REXCVAR_GET(mk9_dynamic_resolution);
+  limits.skip = mode == 2;
+  limits.half = mode == 1;
+  const int state = mk9::netplay::GameState();
+  limits.fight = state == 8 || state == 11;  // (fight_state.h: kStatePlay, kStateFinish)
+  limits.steady = mk9::netplay::SessionGame();
+  bool changed = false;
+  if (!started) {
+    started = true;
+    changed_at = now;
+    // where the last game's fights ended up, with the same settings
+    char chosen[8] = {}, level[8] = {}, frames[8] = {};
+    if (std::sscanf(REXCVAR_GET(mk9_quality_learned).c_str(), "%7s %7s %7s", chosen, level, frames) == 3 &&
+        ::renut::gpu::ResolutionLevelOf(chosen) == limits.chosen) {
+      const int from = std::min(::renut::gpu::ResolutionLevelOf(level), limits.chosen);
+      g_phone.Start(limits.resolution ? from : limits.chosen, limits.skip && !std::strcmp(frames, "half"));
+      changed = true;
+    }
+  }
+  static WholeMenus menus;
+  const bool menu = (state == 2 || state == 3 || state == 7) && !limits.steady;  // (attract, the main menu, the select)
+  const bool whole = menu && !changed && g_phone.skipping() && !limits.half && menus.Frame(now, work_ms);
+  if (!menu) menus.Reset();
+  if (!whole && g_auto.skipping != g_phone.skipping()) g_auto.skipping = g_phone.skipping();
+  if (whole && g_auto.skipping) {
+    g_auto.skipping = false;
+    REXLOG_INFO("[renut] what this phone draws: every frame of its menus");
+  }
+  double gpu = 0.0;
+  const bool moved =
+      !whole && g_phone.Frame(now, work_ms, drawn, limits, [&] { return gpu = TakeGpuMedian(8); });
+  if (moved || changed) {
+    ::renut::gpu::SetResolutionCap(g_phone.level());
+    g_auto.skipping = g_phone.skipping();
+    changed_at = now;
+    REXLOG_INFO("[renut] what this phone draws: {}, {}: {} (the GPU: {:.1f} ms a frame)", LevelName(g_phone.level()),
+                g_phone.skipping() ? "every other frame" : "every frame",
+                moved ? g_phone.why() : "as its last game ended", gpu);
+  }
+#if defined(__ANDROID__)
+  // the output follows what the fights settled at, or the player's choice; not in a fight: it is made again, and that shows
+  static int output_level = -1;
+  static int output_chosen = -1;
+  if (output_chosen != limits.chosen) {
+    if (output_chosen >= 0) output_level = g_phone.level();
+    output_chosen = limits.chosen;
+  }
+  if (limits.fight && now - changed_at > 45.0) output_level = g_phone.level();
+  if (!limits.fight && output_level >= 0 && output_level != g_output_level) ChooseOutputFor(output_level);
+#endif
+  // kept for the next start, once it has held for a while in a fight
+  static std::string saved = REXCVAR_GET(mk9_quality_learned);
+  if (limits.fight && now - changed_at > 45.0) {
+    changed_at = now;
+    const std::string learned = std::string(LevelName(limits.chosen)) + " " + LevelName(g_phone.level()) + " " + Learned();
+    if (learned != saved) {
+      saved = learned;
+      rex::cvar::SetFlagByName("mk9_quality_learned", learned);
+      std::thread([learned] { mk9::options_ui::SaveToConfig({{"mk9_quality_learned", learned}}); }).detach();
+    }
+  }
+}
+
 void NoteWork(double work_ms, bool drawn) {
+  if (REXCVAR_GET(mk9_phone_quality)) {
+    NoteWorkOnPhone(work_ms, drawn);
+    return;
+  }
   NoteWorkForResolution(work_ms);
   if (DrawMode() != 2) return;
   if (!g_auto.skipping && DynamicResolutionAbove480p()) return;  // the resolution goes down first
@@ -377,6 +582,23 @@ void NoteWork(double work_ms, bool drawn) {
 
 }  // namespace
 
+#if defined(__ANDROID__)
+void ChooseOutput(bool turned) {
+  g_output_turned = turned && REXCVAR_GET(mk9_output_turned);
+  int level = g_output_level;
+  if (level < 0) {  // the first window; one after it (back from another app) as the last
+    level = ::renut::gpu::ResolutionLevel();
+    char chosen[8] = {}, learned[8] = {};
+    if (REXCVAR_GET(mk9_dynamic_resolution) &&
+        std::sscanf(REXCVAR_GET(mk9_quality_learned).c_str(), "%7s %7s", chosen, learned) == 2 &&
+        ::renut::gpu::ResolutionLevelOf(chosen) == level) {
+      level = std::min(level, ::renut::gpu::ResolutionLevelOf(learned));
+    }
+  }
+  ChooseOutputFor(level);
+}
+#endif
+
 bool FrameSkipped() { return g_skip_this; }
 bool LastSwapShown() { return g_last_shown.load(std::memory_order_relaxed); }
 
@@ -396,8 +618,24 @@ void AfterSwap(bool rollback_hidden) {
     g_skip_this = ++n % 60 != 0;
     return;
   }
+  // mk9-lauta (2026-12-26): the frames that make up a late one's time are drawn once a refresh at most (MakeUpLate)
+  if (g_behind >= kRefresh * 3 / 4 && g_undrawn < kUndrawnInARow) {
+    ++g_undrawn;
+    g_undrawn_total.fetch_add(1, std::memory_order_relaxed);
+    g_skip_this = true;
+    return;
+  }
+  g_undrawn = 0;
   const int mode = DrawMode();
   const bool skipping = mode == 1 || (mode == 2 && g_auto.skipping);
+  if (g_forward_ns.load(std::memory_order_relaxed) >= Ns(kRefresh)) {  // the grid moved a refresh forward (ShiftGrid)
+    g_forward_ns.fetch_sub(Ns(kRefresh), std::memory_order_relaxed);
+    if (!skipping && !g_skip_this) {
+      g_undrawn_total.fetch_add(1, std::memory_order_relaxed);
+      g_skip_this = true;
+      return;
+    }
+  }
   g_skip_this = skipping && !g_skip_this;  // drawn, not drawn, drawn...
 }
 
@@ -406,6 +644,7 @@ void PaceSwap(uint32_t device_va) {
   if (!on || !device_va) return;
   // a frame run again by a rollback: no wait, and the grid stays as it was (SetPaceHidden, tests: paced all the same)
   if (FrameHidden() && !g_pace_hidden.load(std::memory_order_acquire)) return;
+  const Clock::duration behind = std::exchange(g_behind, Clock::duration{});
   if (g_unpaced.load(std::memory_order_acquire)) {
     g_started = false;  // drawn at once (SetUnpaced); the grid starts again after
     return;
@@ -450,6 +689,7 @@ void PaceSwap(uint32_t device_va) {
   if (now <= g_due) {
     // On time: released at the due refresh; the next is due a period after it (a fixed grid, so the sleep's own
     // lateness does not add up).
+    if (behind.count()) g_made_up_ns.fetch_add(Ns(behind), std::memory_order_relaxed);
     SleepUntil(g_due);
     g_due += period;
     NoteRelease(now, Clock::now(), false);
@@ -457,8 +697,15 @@ void PaceSwap(uint32_t device_va) {
   }
   if (g_vsync_relaxed.active) {
     // Late: at once. A little late (under half a refresh: the host's scheduling), the grid is kept; more, the next
-    // frame is due a period after this one.
-    g_due = now - g_due < kRefresh / 2 ? g_due + period : now + period;
+    // frame is due a period after this one, or in a fight online sooner (MakeUpLate).
+    const auto late = now - g_due;
+    if (late < kRefresh / 2) {
+      g_due += period;
+    } else {
+      g_behind = MadeUp(now, late);
+      g_due = now - g_behind + period;
+    }
+    if (behind > g_behind) g_made_up_ns.fetch_add(Ns(behind - g_behind), std::memory_order_relaxed);
     NoteRelease(now, now, true);
     return;
   }

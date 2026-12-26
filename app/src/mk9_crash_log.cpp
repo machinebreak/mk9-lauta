@@ -266,6 +266,11 @@ bool WriteHangDump(std::string* path) {
 #else
 #include <ucontext.h>
 #endif
+#if defined(__ANDROID__)
+#include <dirent.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#endif
 #include <unistd.h>
 
 #include <pthread.h>
@@ -280,6 +285,9 @@ bool WriteHangDump(std::string* path) {
 #include <ctime>
 #include <exception>
 #include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <rex/exception_handler.h>
 #include <rex/logging.h>
@@ -296,6 +304,7 @@ static int gettid() {
 
 #include "mk9_crash_log.h"
 #include "mk9_platform.h"
+#include "mk9_start_guard.h"
 #include "renut_engine/gpu/guest/guarded_read.h"
 
 namespace {
@@ -354,6 +363,7 @@ void WriteReport(const char* what, uintptr_t pc, const char* name, uintptr_t off
 }
 
 void LogFatalSignal(int sig, siginfo_t* info, void* context) {
+  mk9::start_guard::Crashed();  // mk9-lauta (2026-12-25)
   uintptr_t pc = 0;
 #if defined(__APPLE__) && defined(__aarch64__)
   // macOS: the thread state behind uc_mcontext (a pointer there)
@@ -435,6 +445,7 @@ bool LastChance(rex::arch::Exception* ex, void*) {
     return true;
   }
   t_reporting = true;
+  mk9::start_guard::Crashed();  // mk9-lauta (2026-12-25)
   int none = 0;
   if (!state.compare_exchange_strong(none, 1)) {
     // another thread's fault is being reported: this one waits for it (2 s at most) before it ends the process
@@ -467,9 +478,144 @@ bool LastChance(rex::arch::Exception* ex, void*) {
   return true;  // the instruction runs again: its fault now ends the process (the default action, a core dump)
 }
 
+#if defined(__ANDROID__)
+// mk9-lauta (2026-12-25): what every thread of a frozen game is doing (WriteHangDump). Each one is asked by a signal and
+// notes its own stack following the frame pointers, which arm64 keeps in the system's libraries and the drivers too, with
+// nothing but system calls: it may be holding any lock. What cannot be read ends the walk instead of faulting.
+constexpr int kAsked = 32;
+
+struct Asked {
+  std::atomic<int> thread{0};  // the one asked; 0 once it has answered
+  int count = 0;
+  uintptr_t pc[kAsked];
+};
+Asked g_asked;
+
+bool ReadFrame(uintptr_t at, uintptr_t (&frame)[2]) {
+  iovec here{frame, sizeof(frame)}, there{reinterpret_cast<void*>(at), sizeof(frame)};
+  return syscall(__NR_process_vm_readv, getpid(), &here, 1, &there, 1, 0) == ssize_t(sizeof(frame));
+}
+
+void Answer(int, siginfo_t*, void* context) {
+  const int before = errno;
+  if (g_asked.thread.load(std::memory_order_acquire) == gettid()) {
+    const auto& machine = static_cast<ucontext_t*>(context)->uc_mcontext;
+    // a return address may carry its signature in the bits no address uses (pointer authentication)
+    constexpr uintptr_t kAddress = (uintptr_t(1) << 48) - 1;
+#if defined(__aarch64__)
+    const uintptr_t pc = machine.pc, link = machine.regs[30] & kAddress;
+    uintptr_t fp = machine.regs[29];
+#else
+    const uintptr_t pc = uintptr_t(machine.gregs[REG_RIP]), link = 0;
+    uintptr_t fp = uintptr_t(machine.gregs[REG_RBP]);
+#endif
+    int n = 0;
+    g_asked.pc[n++] = pc;
+    if (link) g_asked.pc[n++] = link;  // a system call's stub keeps no frame: its caller is only here
+    for (uintptr_t frame[2]; n < kAsked && fp && !(fp & 7) && ReadFrame(fp, frame); fp = frame[0]) {
+      const uintptr_t back = frame[1] & kAddress;
+      if (!back) break;
+      if (back != link || n > 2) g_asked.pc[n++] = back;
+      if (frame[0] <= fp) break;
+    }
+    g_asked.count = n;
+    g_asked.thread.store(0, std::memory_order_release);
+  }
+  errno = before;
+}
+
+// The first line of a file of /proc.
+std::string ProcLine(const char* format, int thread) {
+  char name[64], text[256];
+  std::snprintf(name, sizeof(name), format, thread);
+  const int fd = open(name, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return "?";
+  const ssize_t n = read(fd, text, sizeof(text));
+  close(fd);
+  const std::string_view all(text, n > 0 ? size_t(n) : 0);
+  return std::string(all.substr(0, all.find('\n')));
+}
+
+void WriteStacks(int fd) {
+  const int signal_number = SIGRTMAX - 1;  // (the SDK's own start at SIGRTMIN)
+  struct sigaction action {};
+  action.sa_sigaction = Answer;
+  action.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
+  sigemptyset(&action.sa_mask);
+  if (sigaction(signal_number, &action, nullptr) != 0) return;
+  std::vector<int> threads;
+  if (DIR* folder = opendir("/proc/self/task")) {
+    while (const dirent* entry = readdir(folder)) {
+      if (const int thread = std::atoi(entry->d_name); thread > 0) threads.push_back(thread);
+    }
+    closedir(folder);
+  }
+  std::sort(threads.begin(), threads.end());
+  for (const int thread : threads) {
+    // its state is the letter after the name: R running, S waiting, D inside the kernel (a driver's call)
+    const std::string stat = ProcLine("/proc/self/task/%d/stat", thread);
+    const size_t after = stat.rfind(')');
+    Line(fd, "\n%s, thread %d, %c\n", ProcLine("/proc/self/task/%d/comm", thread).c_str(), thread,
+         after != std::string::npos && after + 2 < stat.size() ? stat[after + 2] : '?');
+    if (thread == gettid()) {
+      Line(fd, "(this one asks)\n");
+      continue;
+    }
+    g_asked.count = 0;
+    g_asked.thread.store(thread, std::memory_order_release);
+    bool answered = syscall(__NR_tgkill, getpid(), thread, signal_number) == 0;
+    for (int i = 0; answered && i < 200 && g_asked.thread.load(std::memory_order_acquire); ++i) {
+      timespec pause{0, 500 * 1000};
+      nanosleep(&pause, nullptr);
+    }
+    answered &= g_asked.thread.exchange(0) == 0;
+    if (!answered) {
+      Line(fd, "no answer; in the kernel at %s\n", ProcLine("/proc/self/task/%d/wchan", thread).c_str());
+      continue;
+    }
+    for (int i = 0; i < g_asked.count; ++i) {
+      Dl_info f{};
+      const uintptr_t pc = g_asked.pc[i];
+      if (dladdr(reinterpret_cast<void*>(pc), &f) && f.dli_fname) {
+        const char* module = std::strrchr(f.dli_fname, '/') ? std::strrchr(f.dli_fname, '/') + 1 : f.dli_fname;
+        Line(fd, "#%02d %s+0x%lx %s\n", i, module, (unsigned long)(pc - uintptr_t(f.dli_fbase)),
+             f.dli_sname ? f.dli_sname : "");
+      } else {
+        Line(fd, "#%02d %016lx\n", i, (unsigned long)pc);
+      }
+    }
+  }
+}
+#endif  // __ANDROID__
+
 }  // namespace
 
 namespace mk9::crash_log {
+
+#if defined(__ANDROID__)
+bool WriteHangDump(std::string* path) {
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
+  static std::time_t last = 0;
+  const std::time_t now = std::time(nullptr);
+  if (last && now - last < 120) return false;
+  last = now;
+  std::tm t{};
+  localtime_r(&now, &t);
+  char name[64];
+  std::snprintf(name, sizeof(name), "hang_%04d%02d%02d_%02d%02d%02d.txt", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                t.tm_hour, t.tm_min, t.tm_sec);
+  const std::string file = (mk9::platform::ExeDir() / "logs" / name).string();
+  const int fd = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd < 0) return false;
+  Line(fd, "mk9-lauta %s android %d: no frame came; every thread, and what it was doing\n", MK9_LAUTA_VERSION,
+       int(MK9_ANDROID_BUILD));
+  WriteStacks(fd);
+  close(fd);
+  if (path) *path = file;
+  return true;
+}
+#endif
 
 void AfterRuntime() {
   static std::once_flag once;

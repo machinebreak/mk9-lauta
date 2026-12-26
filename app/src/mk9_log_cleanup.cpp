@@ -65,6 +65,8 @@ int KindOf(std::string_view name) {
   };
   if (is("crash_", ".dmp")) return 0;
   if (is("hang_", ".dmp")) return 1;
+  if (is("crash_", ".pb")) return 0;  // mk9-lauta (2026-12-25): a phone's: Android's own report (LastExit.java)
+  if (is("hang_", ".txt")) return 1;
   if (is("crash_", ".txt")) return 2;
   if (is("pilas_", ".txt")) return 3;
   if (is("session_", ".mk9net")) return 4;

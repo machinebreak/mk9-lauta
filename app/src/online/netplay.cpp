@@ -137,6 +137,7 @@
 
 #include "online/feed.h"
 #include "online/fight_state.h"
+#include "online/loading.h"
 #include "online/heap_undo.h"
 #include "online/ice_link.h"
 #include "online/lobby.h"
@@ -191,15 +192,25 @@ REXCVAR_DEFINE_INT32(mk9_net_delay, 2, "MK9 Online",
                      "Input delay in frames in lockstep (menus, loads; the host's is used by both)");
 REXCVAR_DEFINE_BOOL(mk9_net_rollback, true, "MK9 Online", "Fights with rollback (the host's is used by both)");
 REXCVAR_DEFINE_INT32(mk9_net_rollback_delay, -1, "MK9 Online",
-                     "Your input delay in a fight with rollback: -1 = automatic (1 frame, more with a long round trip, "
+                     "Your input delay in a fight with rollback: -1 = automatic (2 frames, more with a long round trip, "
                      "all fight long), 0-7 = that many frames always. Each player's own")
     .range(-1, 7);
 REXCVAR_DEFINE_INT32(mk9_net_timeout_s, 20, "MK9 Online", "Seconds without the peer before the session ends");
-REXCVAR_DEFINE_INT32(mk9_prebuild_wait_s, 15, "MK9",
+#if defined(__ANDROID__)
+constexpr int kPrebuildWaitS = 40;
+constexpr bool kPrebuildWaitLoading = true;
+#else
+constexpr int kPrebuildWaitS = 15;
+constexpr bool kPrebuildWaitLoading = false;
+#endif
+REXCVAR_DEFINE_INT32(mk9_prebuild_wait_s, kPrebuildWaitS, "MK9",
                      "A fight's start waits up to this many seconds for the pipeline list's pipelines its shaders need "
                      "(the first time a stage or a fighter is played: the loading screen takes longer, the fight does "
                      "not stutter); an online session's, 8 at most (the other machine waits too). 0 = no waiting")
     .range(0, 60);
+REXCVAR_DEFINE_BOOL(mk9_prebuild_wait_loading, kPrebuildWaitLoading, "MK9",
+                    "mk9_prebuild_wait_s: from the end of the fight's loading, before the first picture of its stage (a "
+                    "phone's driver makes them one at a time); false: only as the fight itself starts");
 REXCVAR_DEFINE_BOOL(mk9_net_skip_logos, true, "MK9 Online",
                     "A session's start skips the boot's logo movies (WB, NetherRealm: 16 s): the host's pad taps START "
                     "while one plays (an input, so both machines see it at the same frame)");
@@ -245,6 +256,21 @@ REXCVAR_DEFINE_BOOL(mk9_net_phase_align, true, "MK9 Online",
                     "start of the same frame, from the packets) moves its 60 Hz grid back a little each second: the two "
                     "see each other's inputs equally late (PLAN-0.4 C1; measured 2026-11-12 at 60 fps, RTT ~120 ms: the "
                     "phase from +-13 to +-3.5 ms, the side with more frames run again 10-20 % fewer, the total the same)");
+// mk9-lauta (2026-12-26)
+#if defined(__ANDROID__)
+#define MK9_NET_KEEP_IN_STEP true
+#else
+#define MK9_NET_KEEP_IN_STEP false
+#endif
+REXCVAR_DEFINE_BOOL(mk9_net_keep_in_step, MK9_NET_KEEP_IN_STEP, "MK9 Online",
+                    "In a fight, a late frame's time is made up by the frames after it, instead of leaving this side behind "
+                    "the other one for good, which then guesses more of its inputs and does all the rollbacks (KeepInStep). "
+                    "Off: only the side ahead waits, a frame a second at most");
+REXCVAR_DEFINE_INT32(mk9_net_rest_ms, -1, "MK9 Online",
+                     "With mk9_net_keep_in_step, how far behind the others this side stays on purpose (ms): -1 as its "
+                     "rollbacks need (28 when one of two frames does not fit in what a frame leaves free, as on a slow "
+                     "phone), 0 never")
+    .range(-1, 60);
 REXCVAR_DEFINE_STRING(mk9_net_replay, "", "MK9 Online",
                       "A session recording (logs\\session_*.mk9net) played back from the game's start, as a spectator "
                       "watches a match: the menus fast and muted, the fights at their pace (F1 > Replays)");
@@ -402,6 +428,7 @@ struct Peer {
   double phase = 0;                  // C1: ms this side started its frames before it did (its packets')
   double peer_phase = 0;             // ... and its own measure, from its packets (the other way round)
   uint64_t phase_samples = 0;
+  std::array<std::pair<int64_t, double>, 64> early{};  // its frames not started here yet: when each did there (KeepInStep)
   uint64_t last_heard_us = 0, last_sent_us = 0, last_ping_us = 0;
   uint64_t revived_us = 0;           // the last time its path was started over in a silence (RevivePaths)
   int revives = 0;                   // ... and how many times in this silence
@@ -544,6 +571,15 @@ struct Session {
   uint64_t phase_check_at = 0, phase_shifts = 0;
   int phase_ahead_checks = 0;        // checks running that found this side ahead past the dead band
   double phase_shifted_ms = 0;       // this side's grid moved back so far
+  // mk9-lauta (2026-12-26, KeepInStep)
+  double step_ms = 0;                // each frame's part of the grid's present move
+  double rest_ms = 0;                // how far behind the others this side stays on purpose
+  double rest_budget_ms = 0;         // ... and how much it may still wait for it
+  double forward_ms = 0, lost_ms = 0;
+  double waited_ms = 0, waited_before_ms = 0;  // for the others' inputs, since the last live frame and in the one before
+  uint64_t rolled_at_us = 0;         // the last rollback, until its live frame is back, and its frames
+  int64_t rolled_frames = 0;
+  double rollback_two_ms = 0;        // what a rollback of two frames takes here, on average (0: none yet)
   uint64_t slept_at_frame = 0;
   // statistics
   uint64_t log_at_us = 0;
@@ -1096,18 +1132,28 @@ double RoundTripTypical(const Peer& p);
 // the error is the same in the two measures, so the alignment goes by half their difference (the peer's comes in its
 // packets), as NTP does. By frame, not by 1/60 s: a machine late on its grid does not throw it off.
 // (mk9-lauta, 2026-11-17: each other machine's, from its own packets.)
+void AddPhase(Peer& p, double ahead_ms) {
+  if (std::abs(ahead_ms) > 300.0) return;  // nonsense
+  p.phase = p.phase_samples ? p.phase * 0.95 + ahead_ms * 0.05 : ahead_ms;
+  ++p.phase_samples;
+}
+
 void NotePhase(Peer& p, int64_t remote_frame, uint64_t into_us) {
   if (!g.rollback || p.rtt_count == 0 || remote_frame < 0) return;
-  const auto& here = g.starts[size_t(remote_frame) % g.starts.size()];
-  if (here.first != remote_frame || !here.second) return;  // not started here yet, or long ago
   const uint64_t now = NowUs();
   uint64_t arrived = p.link->LastArrivalUs();
   if (!arrived || arrived > now) arrived = now;
   const double there = double(arrived) - RoundTripTypical(p) * 500.0 - double(into_us);
-  const double ahead_ms = (there - double(here.second)) / 1000.0;
-  if (std::abs(ahead_ms) > 300.0) return;  // nonsense
-  p.phase = p.phase_samples ? p.phase * 0.95 + ahead_ms * 0.05 : ahead_ms;
-  ++p.phase_samples;
+  const auto& here = g.starts[size_t(remote_frame) % g.starts.size()];
+  if (here.first != remote_frame || !here.second) {  // not started here yet, or long ago
+    // mk9-lauta (2026-12-26): the side behind by more than the way between the two never had a frame started when its
+    // packet came, and measured nothing: kept until the frame starts here (RollbackFrame)
+    if (remote_frame >= g.latest && REXCVAR_GET(mk9_net_keep_in_step)) {
+      p.early[size_t(remote_frame) % p.early.size()] = {remote_frame, there};
+    }
+    return;
+  }
+  AddPhase(p, (there - double(here.second)) / 1000.0);
 }
 
 // The protocol version this side speaks (mk9_net_test_protocol: another one, for tests).
@@ -1841,6 +1887,7 @@ void WaitFor(Done done) {
   g_waiting_since_us.store(0, std::memory_order_relaxed);
   const double waited = (NowUs() - wait_start) / 1000.0;
   g.wait_ms_window += waited;
+  g.waited_ms += waited;
   g.wait_ms_max = std::max(g.wait_ms_max, waited);
   ++g.stalls_window;
 }
@@ -2332,6 +2379,7 @@ void StartEpoch(uint64_t game_frame, uint32_t epoch, bool rollback) {
     p.phase = 0;
     p.peer_phase = 0;
     p.phase_samples = 0;
+    p.early.fill({-1, 0});
   });
   g.hashes_compared = 0;
   g.remote_upto = -1;
@@ -2352,6 +2400,9 @@ void StartEpoch(uint64_t game_frame, uint32_t epoch, bool rollback) {
   g.starts.fill({-1, 0});
   g.phase_check_at = 0;
   g.phase_ahead_checks = 0;
+  g.step_ms = 0;
+  g.rest_budget_ms = 40;
+  g.rolled_at_us = 0;
   // the delay the round trip needs (from the pongs so far): a lockstep epoch starts with it instead of the host's
   // and goes on adjusting from its first frame; a fight's first kLearnFrames (its intro, nobody plays yet) run in
   // lockstep with it too, and the fight's own delay comes after them (FightDelay). With the host's 1 frame, 140-220
@@ -2496,6 +2547,14 @@ void LogStats() {
                       callbacks.waiting, callbacks.passed, callbacks.regiven, callbacks.flushed, callbacks.announced,
                       callbacks.alone, callbacks.made, callbacks.forced_stopped, callbacks.forced_gone,
                       callbacks.rollbacks);
+    if (g.rollback && REXCVAR_GET(mk9_net_keep_in_step)) {
+      const auto [made_up, undrawn] = sa2::renut::TimeMadeUp();
+      rb += fmt::format("; kept in step: {:.0f} ms of late frames made up at once, {:.0f} let go, the grid {:.0f} ms "
+                        "forward ({} frames undrawn for it); {:.0f} ms behind on purpose (a rollback of two frames takes {:.1f} ms, a "
+                        "frame leaves {:.1f} free)",
+                        made_up, g.lost_ms, g.forward_ms, undrawn, g.rest_ms, g.rollback_two_ms,
+                        sa2::renut::FreeTimeMs());
+    }
     REXLOG_INFO("[net] epoch {} frame {} (game {}), rtt {:.1f} ms, delay {}, waited {:.1f} ms in total ({} stalls, "
                 "longest {:.1f} ms), peer inputs to {}; sent {}, received {}; {} frames' sync checked{}{}",
                 g.epoch, g.frame, g.start_game_frame + g.frame, rtt_ms, g.delay, g.wait_ms_window, g.stalls_window,
@@ -2784,6 +2843,82 @@ void LockstepFrame(PPCContext& ctx, uint8_t* base) {
   g.latest = g.frame;
 }
 
+// mk9-lauta (2026-12-26, mk9_net_keep_in_step): a fight's live frame about to run: this side's 60 Hz grid against the
+// others', by the machines' measures of the phase.
+// As it was, a frame late by more than half a refresh moved this side's grid by what it was late, for good, and only the
+// side ahead gave anything back, a frame a second at most: with a stop of 10-120 ms every few seconds (a phone making a
+// pipeline, a PC loading) a side ended up 100-170 ms behind; the other one guessed 7 frames of its inputs instead of 2
+// and did every rollback, up to the guesses' limit, where it stopped to wait (31 of the 40 fights in the players' logs
+// had a side 33 ms or more ahead). Now:
+//   - behind by 8 ms or more, the grid moves forward a sixth of it each quarter of a second, 8 ms at most, spread over
+//     its frames (3 % faster, which nobody sees);
+//   - on a machine whose frames leave 7 ms or more free, the frames after a late one make its time up at once
+//     (MakeUpLate), all but what this side was ahead by. On a slower one that showed (the emulator: 54 frames a second
+//     shown instead of 58, three times the late ones);
+//   - ahead by 30 ms or more, the grid moves back an eighth of it each quarter of a second in place of a whole frame's
+//     sleep; by 2 ms or more, as before, 2 ms a second;
+//   - a machine whose rollbacks do not fit in what a frame leaves free (a slow phone, where each one would show) stays
+//     28 ms behind on purpose: the inputs come to it in time and the faster side runs its frames again. 28, as the
+//     versions before this sleep a frame a second from 33 on. It waits 2.5 ms a second at most for it (after the first
+//     40): two such phones would otherwise wait for each other without end.
+// All of it is this machine's own time: nothing the machines have to agree on.
+void KeepInStep() {
+  constexpr int kEvery = 15;  // frames from one move to the next
+  // what the pace let go since the last frame is no longer ahead
+  const double lost = sa2::renut::TakeTimeLost();
+  g.lost_ms += lost;
+  bool any = false, measured = false;
+  double ahead = 0;
+  ForPeers([&](int, Peer& p) {
+    if (p.latest < 0) return;
+    p.advantage = p.advantage * 0.95 + (double(g.latest) - (double(p.latest) + p.rtt_ms / 2.0 / (1000.0 / 60.0))) * 0.05;
+    if (p.phase_samples < 60) return;
+    p.phase -= lost;
+    const double by = (p.phase - p.peer_phase) / 2.0;
+    if (!any || by > ahead) ahead = by;
+    any = measured = true;
+  });
+  if (!measured) return;
+  const double free_ms = sa2::renut::FreeTimeMs();
+  if (REXCVAR_GET(mk9_net_rest_ms) >= 0) {
+    g.rest_ms = REXCVAR_GET(mk9_net_rest_ms);
+  } else if (g.rest_ms > 0) {
+    if (g.rollback_two_ms < free_ms * 0.6) g.rest_ms = 0;
+  } else if (g.rollback_two_ms > 0 && g.rollback_two_ms > free_ms) {
+    g.rest_ms = 28.0;
+  }
+  const double from_rest = ahead + g.rest_ms;
+  // a wait for the others' inputs is not made up either: they have their own at the same frame (a load), or this side
+  // was too far ahead (its Swap comes a frame later at most: this frame's waits and the last one's)
+  sa2::renut::MakeUpLate(free_ms >= 7.0 ? std::max(from_rest, 0.0) + g.waited_ms + g.waited_before_ms : 1000.0);
+  g.waited_before_ms = std::exchange(g.waited_ms, 0.0);
+  if (uint64_t(g.frame) >= g.phase_check_at) {
+    g.phase_check_at = uint64_t(g.frame) + kEvery;
+    g.rest_budget_ms = std::min(40.0, g.rest_budget_ms + 0.625);
+    double step = ahead >= 30.0 ? std::min(ahead / 8.0, ahead >= 50.0 ? 8.0 : 4.0)
+                  : ahead >= 2.0 ? std::min(ahead / 4.0, 0.5)
+                                 : 0.0;
+    if (from_rest <= -8.0) {
+      step = free_ms >= 1.0 ? std::max(from_rest / 6.0, -8.0) : 0.0;  // (0: every frame is late as it is)
+    } else if (g.rest_ms > 0 && from_rest >= 2.0) {
+      const double more = std::clamp(std::min(from_rest / 8.0, 4.0) - step, 0.0, g.rest_budget_ms);
+      g.rest_budget_ms -= more;
+      step += more;
+    }
+    g.step_ms = step / kEvery;
+    if (step > 0) {
+      g.phase_shifted_ms += step;
+      ++g.phase_shifts;
+    } else {
+      g.forward_ms -= step;
+    }
+  }
+  if (g.step_ms != 0) {
+    sa2::renut::ShiftGrid(g.step_ms);
+    ForPeers([&](int, Peer& p) { p.phase -= g.step_ms; });
+  }
+}
+
 // One frame of a fight with rollback.
 void RollbackFrame(PPCContext& ctx, uint8_t* base) {
   // C1: a paced release since the last boundary started the live frame this one runs
@@ -2791,9 +2926,22 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     g.release_us = release;
     g.release_frame = g.latest;
     g.starts[size_t(g.latest) % g.starts.size()] = {g.latest, release};
+    // the frames another machine had started before this one (NotePhase)
+    ForPeers([&](int, Peer& p) {
+      auto& early = p.early[size_t(g.latest) % p.early.size()];
+      if (early.first == g.latest) AddPhase(p, (early.second - double(release)) / 1000.0);
+      early.first = -1;
+    });
   }
   Receive();
   const bool live = g.frame == g.latest;
+  if (live && g.rolled_at_us) {  // the live frame a rollback left is back (KeepInStep: what one costs here)
+    const double took = (NowUs() - g.rolled_at_us) / 1000.0;
+    const double restore = g.rollbacks ? g.ms_restore / double(g.rollbacks) : 0.0;
+    const double two = restore + std::max(0.0, took - restore) * 2.0 / double(std::max<int64_t>(g.rolled_frames, 1));
+    g.rollback_two_ms = g.rollback_two_ms > 0 ? g.rollback_two_ms * 0.9 + two * 0.1 : two;
+    g.rolled_at_us = 0;
+  }
   if (live) {
     if (g.speculating) AdjustFightDelay();
     Ensure(g.latest + g.delay + 1);
@@ -2938,6 +3086,12 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     }
     g.resimulated += uint64_t(g.frame - to);
     g.max_depth = std::max<uint64_t>(g.max_depth, uint64_t(g.frame - to));
+    if (live) {
+      g.rolled_at_us = t0;
+      g.rolled_frames = g.frame - to;
+    } else {
+      g.rolled_at_us = 0;  // one inside another: not measured
+    }
     // the frames run again get their hashes again: the old ones (their wrong predictions' runs) must not go out as the
     // final frame's (SendInputs takes the newest final frame's hash before the frame that just ran has its new one:
     // the lone false DESYNC of a very long round trip, 2026-11-10)
@@ -3036,7 +3190,9 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
   // forth with half of it each second)
   // (mk9-lauta, 2026-11-17: each other machine measured apart; the one this side is farthest ahead of decides, so every
   // machine comes back toward the one behind all the others, as the side ahead did in a session of two)
-  if (g.speculating && g.frame == g.latest) {
+  if (g.speculating && g.frame == g.latest && REXCVAR_GET(mk9_net_keep_in_step)) {
+    KeepInStep();
+  } else if (g.speculating && g.frame == g.latest) {
     constexpr double kFrameMs = 1000.0 / 60.0;
     bool any = false, worst_measured = false;
     double worst_ms = 0;
@@ -3548,37 +3704,86 @@ bool Active() {
   return (g.watching || (HasLinks() && (path || waits))) && !g.failed && !g.ended;
 }
 
+// mk9-lauta (2026-11-16): a fight starts: the pipeline list's pipelines its shaders need, built first (#5 of the issues:
+// the first fights stuttered on a new install while the workers were still building them).
+//
+// mk9-lauta (2026-12-26): a phone's driver makes them one at a time, some 60 ms each on a Mali-G57, and the first picture
+// of a stage asks for dozens: those not made yet were the drawing thread's to make, seconds of a still screen that said
+// nothing (2.3 in the emulator). There the wait comes as soon as the stage is in (mk9_prebuild_wait_loading), for the
+// game draws it while it still loads the sounds; and what is left of its time, as the fight starts.
+namespace {
+bool g_stage_loading = false;  // a stage's package was asked for and is not in yet
+int g_graphics_waited_ms = 0;  // since a stage was asked for, or a fight started
+
+void WaitForGraphics(const char* what, bool settle) {
+  const int limit_s = REXCVAR_GET(mk9_prebuild_wait_s);
+  const int left_ms = 1000 * (SessionGame() ? std::min(limit_s, 8) : limit_s) - g_graphics_waited_ms;
+  size_t left = 0;
+  ::renut::gpu::WaitPrebuildIdle(0, &left);
+  if (left_ms <= 0 || (!left && !settle)) return;
+  using clock = std::chrono::steady_clock;
+  const auto t0 = clock::now();
+  const auto ms = [&t0] { return int(std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count()); };
+  static std::atomic<uint32_t> total;
+  total.store(uint32_t(left), std::memory_order_relaxed);
+  g_preparing_left.store(uint32_t(left), std::memory_order_relaxed);
+  g_preparing_total.store(uint32_t(std::max<size_t>(left, 1)), std::memory_order_relaxed);
+  g_preparing_limit_s.store(uint32_t(left_ms + 999) / 1000u, std::memory_order_relaxed);
+  g_preparing_since_us.store(NowUs(), std::memory_order_release);
+  const auto each = [](size_t now) {
+    total.store(std::max(total.load(std::memory_order_relaxed), uint32_t(now)), std::memory_order_relaxed);
+    g_preparing_left.store(uint32_t(now), std::memory_order_relaxed);
+    g_preparing_total.store(std::max(total.load(std::memory_order_relaxed), 1u), std::memory_order_relaxed);
+  };
+  // settle: the engine's drawing thread makes the shaders, which queue the pipelines, a moment after the game's has them
+  for (int idle_since = ms();;) {
+    left = ::renut::gpu::WaitPrebuildIdle(uint32_t(std::max(left_ms - ms(), 1)), nullptr, each);
+    if (left || !settle || ms() >= left_ms) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ::renut::gpu::WaitPrebuildIdle(0, &left);
+    if (left) {
+      each(left);
+      idle_since = ms();
+    } else if (ms() - idle_since >= 60) {
+      break;
+    }
+  }
+  g_preparing_since_us.store(0, std::memory_order_release);
+  const int waited = ms();
+  g_graphics_waited_ms += waited;
+  if (const uint32_t most = total.load(std::memory_order_relaxed)) {
+    REXLOG_INFO("[pipeline] {}: waited {} ms for {} listed pipelines ({} left; mk9_prebuild_wait_s {})", what, waited, most,
+                left, limit_s);
+  }
+}
+}  // namespace
+
+void PackageAsked(const uint8_t* base, const std::string& name) {
+  if (!REXCVAR_GET(mk9_prebuild_wait_loading)) return;
+  if (g_stage_loading && !mk9::loading::Pending(base)) PackagesIn();
+  if (name.size() > 5 && (name[0] | 32) == 'b' && (name[1] | 32) == 'g' && (name[2] | 32) == 'n' && (name[3] | 32) == 'd' &&
+      name[4] == '_') {
+    g_stage_loading = true;
+    g_graphics_waited_ms = 0;
+  }
+}
+
+void PackagesIn() {
+  if (!g_stage_loading) return;
+  g_stage_loading = false;
+  WaitForGraphics("the stage is in", true);
+}
+
 void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
   g_end_base = base;
-  if ((game_frame & 3) == 0 || g_state_any.load(std::memory_order_relaxed) < 0) {
+  {
     const int before = g_state_any.load(std::memory_order_relaxed);
-    const int state = fight_state::State(base);
+    const int state = (game_frame & 3) == 0 || before < 0 ? fight_state::State(base) : before;
     g_state_any.store(state, std::memory_order_relaxed);
-    // mk9-lauta (2026-11-16): a fight starts: the pipeline list's pipelines its shaders need, built first (#5 of the
-    // issues: the first fights stuttered on a new install while the workers were still building them)
+    if (g_stage_loading && !mk9::loading::Pending(base)) PackagesIn();
     if (state == fight_state::kStatePlay && before != fight_state::kStatePlay) {
-      const int limit_s = REXCVAR_GET(mk9_prebuild_wait_s);
-      if (limit_s > 0) {
-        const int capped = SessionGame() ? std::min(limit_s, 8) : limit_s;
-        const auto t0 = std::chrono::steady_clock::now();
-        size_t at_start = 0;
-        ::renut::gpu::WaitPrebuildIdle(0, &at_start);
-        g_preparing_total.store(uint32_t(at_start), std::memory_order_relaxed);
-        g_preparing_left.store(uint32_t(at_start), std::memory_order_relaxed);
-        g_preparing_limit_s.store(uint32_t(capped), std::memory_order_relaxed);
-        g_preparing_since_us.store(at_start ? NowUs() : 0, std::memory_order_release);
-        const size_t left = ::renut::gpu::WaitPrebuildIdle(uint32_t(capped) * 1000u, nullptr, [](size_t now) {
-          g_preparing_left.store(uint32_t(now), std::memory_order_relaxed);
-        });
-        g_preparing_since_us.store(0, std::memory_order_release);
-        if (at_start) {
-          REXLOG_INFO("[pipeline] the fight's start waited {} ms for {} listed pipelines ({} left; "
-                      "mk9_prebuild_wait_s {})",
-                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
-                          .count(),
-                      at_start, left, capped);
-        }
-      }
+      WaitForGraphics("the fight starts", false);
+      g_graphics_waited_ms = 0;
     }
   }
   if (Active()) {

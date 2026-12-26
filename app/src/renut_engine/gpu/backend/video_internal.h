@@ -43,6 +43,9 @@ void FinishRecordingLocked(VideoState &s);
 // Submits the open list, waits for the GPU to finish it and opens a new list
 // in the same slot: for results the CPU needs before recording goes on.
 void SubmitAndWaitLocked(VideoState &s);
+// mk9-lauta (2026-12-25): sends the GPU what the frame has recorded so far and goes on in another list of its slot. False,
+// with nothing done, when there is nothing recorded or no list left.
+bool SubmitRecordedLocked(VideoState &s);
 
 // Waits for a slot's submitted list, if it has one (its fence is waited only
 // once), ahead of the slot's reuse.

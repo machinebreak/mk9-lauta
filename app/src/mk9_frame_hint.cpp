@@ -7,12 +7,17 @@
 //
 // What a thread worked is its own processor time since the frame before (its clock, not the wall's: the waits for the
 // others do not count, and neither does the time another program took the core).
+//
+// mk9-lauta (2026-12-25): the GPU's time goes with it, and a frame that comes late is said to be late whatever it waited
+// for. Another game's port measured what a MediaTek phone does without: with the GPU's work said to be nothing, a fight
+// stayed at 20 frames a second for a minute and a half, the GPU at its lowest clock; with its time, at 50 from the start.
 
 #include "mk9_frame_hint.h"
 
 #if defined(__ANDROID__)
 
 #include <dlfcn.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -31,6 +36,7 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "mk9_movie.h"
 #include "online/netplay.h"
 
 REXCVAR_DEFINE_DOUBLE(mk9_frame_hint_ms, 11.0, "MK9",
@@ -49,12 +55,20 @@ std::atomic<pid_t> g_threads[kStages] = {};
 // The library's functions, from Android 13 on (the app runs from Android 10).
 struct Manager;
 struct Session;
+struct Work;
 struct Api {
   Manager* (*manager)() = nullptr;
   Session* (*create)(Manager*, const int32_t*, size_t, int64_t) = nullptr;
   int (*target)(Session*, int64_t) = nullptr;
   int (*report)(Session*, int64_t) = nullptr;
   void (*close)(Session*) = nullptr;
+  // Android 15's: a frame's processor and GPU times apart
+  Work* (*work)() = nullptr;
+  void (*start)(Work*, int64_t) = nullptr;
+  void (*total)(Work*, int64_t) = nullptr;
+  void (*processor)(Work*, int64_t) = nullptr;
+  void (*gpu)(Work*, int64_t) = nullptr;
+  int (*report_work)(Session*, Work*) = nullptr;
 
   bool Load() {
     void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
@@ -63,6 +77,13 @@ struct Api {
       f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(dlsym(lib, name));
       return f != nullptr;
     };
+    if (!(get(work, "AWorkDuration_create") && get(start, "AWorkDuration_setWorkPeriodStartTimestampNanos") &&
+          get(total, "AWorkDuration_setActualTotalDurationNanos") &&
+          get(processor, "AWorkDuration_setActualCpuDurationNanos") &&
+          get(gpu, "AWorkDuration_setActualGpuDurationNanos") &&
+          get(report_work, "APerformanceHint_reportActualWorkDuration2"))) {
+      report_work = nullptr;
+    }
     return get(manager, "APerformanceHint_getManager") && get(create, "APerformanceHint_createSession") &&
            get(target, "APerformanceHint_updateTargetWorkDuration") &&
            get(report, "APerformanceHint_reportActualWorkDuration") && get(close, "APerformanceHint_closeSession");
@@ -73,18 +94,30 @@ struct Api {
 struct State {
   Api api;
   Session* session = nullptr;
+  Work* work = nullptr;  // Android 15's report, filled again for each frame
   int64_t target = 0;
+  int64_t frame_at = 0;    // the wall's clock at the frame before
+  int64_t late = 0;        // how long the last frames took, on average
   pid_t threads[kStages] = {};
   int64_t last[kStages] = {};  // each one's clock at the frame before
   // since the last summary
   uint64_t frames = 0;
   int64_t sum[kStages] = {}, most[kStages] = {};
+  int64_t gpu_sum = 0, gpu_most = 0;
+  uint64_t gpu_frames = 0;
   uint32_t seen[kStages] = {}, fast[kStages] = {};  // where it was found running
   std::vector<bool> fast_core;                      // empty: not known
   uint64_t count = 0;
   bool started = false;
 };
 State g;
+std::atomic<int64_t> g_gpu{0};  // the last frame's time on the GPU, not reported yet
+
+int64_t Now() {
+  timespec t{};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
+}
 
 // The processor time a thread of this process has had, in ns (its clock as pthread_getcpuclockid makes it).
 int64_t ProcessorTime(pid_t tid) {
@@ -159,8 +192,8 @@ void Open() {
   if (said == int(g.session != nullptr)) return;
   said = int(g.session != nullptr);
   if (g.session) {
-    REXLOG_INFO("[perf] Android's performance hints on: {:.1f} ms for each of the frame's threads",
-                double(g.target) / 1e6);
+    REXLOG_INFO("[perf] Android's performance hints on: {:.1f} ms for each of the frame's threads{}",
+                double(g.target) / 1e6, g.api.report_work ? ", the GPU's time apart" : "");
   } else {
     REXLOG_INFO("[perf] no performance hints: {}", !loaded    ? "Android 13 or newer has them"
                                                    : !manager ? "Android gives no manager"
@@ -173,11 +206,30 @@ void Open() {
 void ThisThread(Stage stage) {
   std::atomic<pid_t>& slot = g_threads[size_t(stage)];
   const pid_t tid = gettid();
-  if (slot.load(std::memory_order_relaxed) != tid) slot.store(tid, std::memory_order_relaxed);
+  if (slot.load(std::memory_order_relaxed) == tid) return;
+  slot.store(tid, std::memory_order_relaxed);
+  // mk9-lauta (2026-12-26): ahead of the loading, of the pipelines made ahead and of the phone's other programs, as
+  // Android puts the thread that draws an app's window (its THREAD_PRIORITY_URGENT_DISPLAY)
+  if (setpriority(PRIO_PROCESS, id_t(tid), -8) != 0) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true)) REXLOG_INFO("[perf] Android keeps the frame's threads at the priority of the others");
+  }
 }
+
+void Gpu(double ms) { g_gpu.store(int64_t(ms * 1e6), std::memory_order_relaxed); }
 
 void Frame() {
   ThisThread(Stage::kDirect3D);
+  const int64_t clock = Now();
+  const int64_t wall = g.frame_at ? clock - g.frame_at : 0;
+  g.frame_at = clock;
+  g.late += (std::min<int64_t>(wall, 100'000'000) - g.late) / 8;
+  const int64_t gpu = g_gpu.exchange(0, std::memory_order_relaxed);
+  if (gpu > 0) {
+    g.gpu_sum += gpu;
+    g.gpu_most = std::max(g.gpu_most, gpu);
+    ++g.gpu_frames;
+  }
   bool changed = false;
   int64_t most = 0;
   for (size_t i = 0; i < kStages; ++i) {
@@ -214,7 +266,21 @@ void Frame() {
   }
   if (!g.session || most <= 0) return;
   if (const int64_t target = Target(); target != g.target && g.api.target(g.session, target) == 0) g.target = target;
-  g.api.report(g.session, most);
+  // the target is a thread's; the GPU may take most of the frame, so its time counts by its own share (14.5 ms of 16.7).
+  // Late: 60 frames a second are not being kept, whichever of them it is (a movie's frames are 30 a second by nature)
+  int64_t total = std::max(most, int64_t(double(gpu) * double(g.target) / 14.5e6));
+  if (g.late > 17'400'000 && !mk9::movie::Playing()) total = std::max(total, std::min<int64_t>(g.late, 50'000'000));
+  if (g.api.report_work && !g.work) g.work = g.api.work();
+  if (g.work) {
+    g.api.start(g.work, clock - total);
+    g.api.total(g.work, total);
+    g.api.processor(g.work, most);
+    g.api.gpu(g.work, gpu);
+    if (g.api.report_work(g.session, g.work) == 0) return;
+    g.api.report_work = nullptr;  // this phone does not take it so
+    g.work = nullptr;
+  }
+  g.api.report(g.session, total);
 }
 
 std::string TakeSummary() {
@@ -229,6 +295,10 @@ std::string TakeSummary() {
     out += fmt::format(", on fast cores {}, {} and {} % of the time", g.fast[0] * 100 / g.seen[0],
                        g.fast[1] * 100 / g.seen[1], g.fast[2] * 100 / g.seen[2]);
   }
+  if (g.gpu_frames)
+    out += fmt::format(", GPU {:.1f} ms a frame drawn ({:.0f})", ms(g.gpu_sum) / double(g.gpu_frames), ms(g.gpu_most));
+  g.gpu_sum = g.gpu_most = 0;
+  g.gpu_frames = 0;
   g.frames = 0;
   for (size_t i = 0; i < kStages; ++i) {
     g.sum[i] = g.most[i] = 0;

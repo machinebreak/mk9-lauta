@@ -33,15 +33,24 @@ struct UploadAllocation {
   uint64_t gpu_address = 0;          // device address (Vulkan raw loads)
   uint32_t size = 0;
   uint64_t chunk_size = 0;  // banjo-nx: the size of the chunk the allocation is in (the bound of a clamped fetch)
-  // Vulkan (UploadRing::Init with constant_sets): the chunk's uniform buffer descriptor sets.
-  plume::RenderDescriptorSet *float_constants_set = nullptr;
+  // Vulkan (UploadRing::Init with constant_sets): the chunk's uniform buffer descriptor sets: for a vertex shader's
+  // float constants, for a pixel shader's (mk9-lauta, 2026-12-26: they were one) and for SharedConstants. mk9-lauta
+  // (2026-12-25): where the draws' vertex data comes from a buffer (draw_sets::FetchesFromBuffer), the last one has this
+  // same chunk as that buffer (UploadRing::SharedConstantsSet for another).
+  plume::RenderDescriptorSet *vertex_constants_set = nullptr;
+  plume::RenderDescriptorSet *pixel_constants_set = nullptr;
   plume::RenderDescriptorSet *shared_constants_set = nullptr;
   explicit operator bool() const { return cpu != nullptr; }
 };
 
 class UploadRing {
 public:
+#if defined(__ANDROID__)
+  // mk9-lauta (2026-12-25): a fight's frame writes a few MB, and a phone's GPU memory is the phone's
+  static constexpr uint64_t kChunkSize = 8ull << 20;
+#else
   static constexpr uint64_t kChunkSize = 32ull << 20;
+#endif
   // Resets (frames of this slot) after which chunks beyond what those frames
   // used are released.
   static constexpr uint32_t kTrimResets = 300;
@@ -72,6 +81,9 @@ public:
     return current_ < chunks_.size() ? chunks_[current_].buffer.get() : nullptr;
   }
   UploadAllocation Upload(const void *data, uint64_t size, uint64_t alignment = 256);
+  // mk9-lauta (2026-12-25, draw_sets::FetchesFromBuffer): the set of a draw whose SharedConstants are in one chunk of
+  // this ring and its vertex data in another. Null when either is not here.
+  plume::RenderDescriptorSet *SharedConstantsSet(const plume::RenderBuffer *constants, const plume::RenderBuffer *fetch);
   uint64_t Bytes() const;
 
 private:
@@ -80,11 +92,15 @@ private:
     uint8_t *mapped = nullptr;
     uint64_t size = 0;
     uint64_t address = 0;
-    std::unique_ptr<plume::RenderDescriptorSet> float_constants_set, shared_constants_set;
+    std::unique_ptr<plume::RenderDescriptorSet> vertex_constants_set, pixel_constants_set, shared_constants_set;
     uint64_t written = 0, published = 0;  // host_cached: the allocated extent, and how much of it Publish() flushed
+    // SharedConstantsSet's, by the other chunk's buffer: none outlives either (Reset lets them all go with a chunk).
+    std::vector<std::pair<const plume::RenderBuffer *, std::unique_ptr<plume::RenderDescriptorSet>>> with;
   };
 
   bool AddChunk(uint64_t min_size);
+  std::unique_ptr<plume::RenderDescriptorSet> MakeSharedSet(const plume::RenderBuffer *constants,
+                                                            const plume::RenderBuffer *fetch, uint64_t fetch_size);
 
   plume::RenderDevice *device_ = nullptr;
   const char *name_ = "upload";

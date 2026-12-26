@@ -450,6 +450,17 @@ bool IceLink::Restart() {
   return true;
 }
 
+// mk9-lauta (2026-12-26): an address as the log says it, without its second half: it is the other player's or one's own,
+// and players send their logs to a public channel. What is left tells a local network from the Internet.
+static std::string Masked(const char* address) {
+  const std::string_view text = address;
+  const size_t port = std::min(text.rfind(':'), text.size());
+  const std::string_view host = text.substr(0, port);
+  const char mark = host.find('.') != std::string_view::npos ? '.' : ':';
+  const size_t end = host.find(mark, host.find(mark) + 1);
+  return fmt::format("{}{}x{}", host.substr(0, end), mark, text.substr(port));
+}
+
 std::string IceLink::PeerText() const {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   if (!impl_->agent) return "nobody yet";
@@ -459,7 +470,7 @@ std::string IceLink::PeerText() const {
     return "no path yet";
   juice_get_selected_candidates(impl_->agent, local_c, sizeof(local_c), remote_c, sizeof(remote_c));
   const bool relayed = IsRelay(local_c) || IsRelay(remote_c);
-  return fmt::format("{} ({}, from {})", remote, relayed ? "relayed by TURN" : "direct", local);
+  return fmt::format("{} ({}, from {})", Masked(remote), relayed ? "relayed by TURN" : "direct", Masked(local));
 }
 
 bool IceLink::Relayed() const {

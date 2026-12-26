@@ -30,7 +30,14 @@ REXCVAR_DEFINE_INT32(banjo_background_compile_core, 2, "Banjo",
     .range(-1, 2)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(banjo_gpu_robustness_off, true, "Banjo",
+// mk9-lauta (2026-12-25): not on phones: Arm's drivers r54p1 and r54p3 lose the device a few seconds after the start with
+// it (another game's port, on this renderer), and a read out of place has to stay harmless there.
+#if defined(__ANDROID__)
+constexpr bool kRobustnessOff = false;
+#else
+constexpr bool kRobustnessOff = true;
+#endif
+REXCVAR_DEFINE_BOOL(banjo_gpu_robustness_off, kRobustnessOff, "Banjo",
                     "GPU (non-CPU enhancement): the game's pipelines are created with buffer and image robustness "
                     "disabled (VK_EXT_pipeline_robustness; vertex input as the device has it), so NVK drops its two "
                     "descriptor index clamps from every texture handle (nvk_nir_lower_descriptors.c, "
