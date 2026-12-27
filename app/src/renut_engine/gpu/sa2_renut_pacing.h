@@ -52,6 +52,8 @@ bool LastSwapShown();
 // mk9-lauta (2026-11-10): a presented frame's GPU time, from its timestamps (renut_engine/perf/frame_stats.cpp, the
 // render thread): what the dynamic resolution goes by.
 void NoteGpuFrame(double ms);
+// mk9-lauta (2026-12-27): the same of the render thread's work for a frame (the thread that makes the GPU's commands).
+void NoteCommandsFrame(double ms);
 
 #if defined(__ANDROID__)
 // mk9-lauta (2026-12-25): the images a phone's screen is given: how many lines, and whether they are turned by the game

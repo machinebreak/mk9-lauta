@@ -232,8 +232,12 @@ pipeline here asks for.
   the GPU's time; a phone's lowers its clock until the work fills the frame, so there the frames that come late decide.
   Where the fights of a session ended up is kept for the next (`mk9_quality_learned`). Online, the first two seconds of
   a fight and the waits for the other player's inputs do not count: until 1.5.1-android.5 they did, and a phone that
-  did 60 alone was left at every other frame for the whole match (issue #42). Every frame comes back once the drawn ones
-  leave the processor room.
+  did 60 alone was left at every other frame for the whole match (issue #42).
+  For the processor's sake it is halved only when the game has lost a third of a second lately (1.5 % of its speed for
+  good, 5 % for seven seconds), not for a late frame now and then; every frame is tried again when the drawn ones leave
+  room, else every twenty seconds, forty, eighty... A halving after which the game goes as slowly as before is undone:
+  most of what a fight takes the processor is the game itself, the same in a frame that is not drawn, and Android
+  lowers the clock of a processor with half the work until it takes longer than it did.
 - **The memory** (`SaveMemory`, `app/src/mk9_hardware.cpp`). By steps, with 6, 4 and 3 GB, and one more each time
   Android ended the game for it: smaller caches, the largest level of the large textures left out, no pipelines kept.
 - **The clock** (`app/src/mk9_frame_hint.cpp`). From Android 13 on the system is told how long each frame's threads and
@@ -303,7 +307,8 @@ whole list through it as each one, with the settings of a phone: a pipeline that
 report would be so on that phone. On 2026-12-26 the 2,672 are made on every one of them. It says nothing of Qualcomm's
 driver.
 
-**The resolution's control.** `tools/android/quality_sim` plays `phone_quality.h` alone against phones made of numbers.
+**The resolution's control.** `tools/android/quality_sim` plays `phone_quality.h` alone against phones made of numbers;
+with `-render` or `-game`, against a processor from comfortable to too slow, with a fixed clock and with Android's.
 `--mk9_test_slow_gpu=45 --mk9_phone_quality=true --renut_small_scales=true` makes the PC build's GPU take that long for a
 720p frame, inside the real game.
 

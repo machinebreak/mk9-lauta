@@ -97,6 +97,7 @@ void OnGpuFrame(double ms) {
 
 void OnRenderThreadFrame(double busy_ms) {
   banjo::renut_gpu::StatsRenderThreadFrame(busy_ms);
+  sa2::renut::NoteCommandsFrame(busy_ms);
   // The profiler window (package 27): the render thread's frame ends with its present, so this is also the time
   // between two host presents ("Present"); one thread, as RecordHostPresent needs.
   banjo::profiler::SetRenderThreadMs(busy_ms);

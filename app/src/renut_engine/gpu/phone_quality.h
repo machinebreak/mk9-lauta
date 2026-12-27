@@ -15,11 +15,19 @@
  * halved for the processor comes back when a drawn frame leaves the processor room, which can be measured, where what
  * the GPU would do with all of them cannot.
  *
+ * And a processor near its limit (2026-12-27, a heavy stage) loses a frame in sixty for some seconds, which nobody sees;
+ * the picture halved for it, everybody does. So for the processor's sake it goes by the time the game has lost lately
+ * (behind_), not by late frames alone. What the processor would do with every frame cannot be read off either: a phone
+ * lowers its clock until the work takes four fifths of the time there is. So it is tried, less and less often. And any
+ * halving after which the game loses as much as before is undone: the game's own work is the same in a frame that is not
+ * drawn, and a processor with half the work may slow down until it takes longer than it did.
+ *
  * Only numbers come in and go out: tools/android/quality_sim plays phones of every kind against it.
  */
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace sa2::renut {
@@ -28,6 +36,9 @@ class PhoneQuality {
 public:
   static constexpr double kFrame = 1000.0 / 60.0;
   static constexpr double kFixed = 0.25;  // of the GPU's time, what the resolution does not change (the vertices)
+  // ms the game may lose, the last seconds counting more (kLately), before the picture is halved for the processor: 1.5 %
+  // slower for good (what another machine online makes up for), 5 % for seven seconds
+  static constexpr double kBehind = 300.0, kLately = 20.0;
 
   struct Limits {
     int chosen = 0;             // the player's resolution, a level (0 the lowest)
@@ -36,18 +47,25 @@ public:
     bool skip = true;           // mk9_draw_mode auto
     bool half = false;          // mk9_draw_mode half: every other frame whatever happens
     bool fight = true;          // in a fight
-    bool steady = false;        // against somebody online: nothing that may not hold is tried
+    bool steady = false;        // against somebody online: nothing the GPU may not hold is tried
+  };
+
+  // What was measured since the last time: the median of the frames the GPU drew (ms; 0: it does not know), and how long
+  // the thread that makes its commands worked for a drawn frame (ms, on average; 0: not known).
+  struct Measured {
+    double gpu = 0.0, commands = 0.0;
   };
 
   int level() const { return level_; }
   bool skipping() const { return skipping_; }
   bool processor() const { return processor_; }  // every other frame is for the processor's sake, not the GPU's
   const char *why() const { return why_; }
-  double own() const { return last_own_; }  // ms of the processor's a drawn frame took, in the last window
+  double own() const { return last_own_; }  // ms a drawn frame took the slower of the processor's threads, in the last window
+  double mean() const { return last_mean_; }  // ms from a Swap to the next, in it
 
   void Start(int level, bool skipping, bool processor = false) {
     *this = PhoneQuality{};
-    level_ = level;
+    level_ = full_level_ = level;
     skipping_ = skipping;
     processor_ = processor;
     started_ = true;
@@ -56,16 +74,16 @@ public:
   // The Swaps from the last one to this one say nothing (a fight online being set up), nor do those right after it.
   void Pause(double now) {
     swaps_ = late_ = drawn_ = long_ = slow_ = 0;
-    sum_ = long_sum_ = own_ = 0.0;
+    sum_ = long_sum_ = own_ = behind_ = late_lost_ = late_time_ = 0.0;
     last_ = -1.0;
     quiet_until_ = std::max(quiet_until_, now + 0.5);
   }
 
   // One Swap, at 'now' (seconds). wait: from the last one's release to this one (ms), others: how much of it the game
-  // waited for other players; drawn: that frame was. gpu: a function that gives the median time (ms) of the frames the
-  // GPU drew since it was last called, 0 when it does not know. True: level() or skipping() changed.
-  template <typename Gpu>
-  bool Frame(double now, double wait, double others, bool drawn, const Limits &limits, Gpu &&gpu) {
+  // waited for other players; drawn: that frame was. measure: a function that gives what was measured since it was last
+  // called, told how many frames were drawn. True: level() or skipping() changed.
+  template <typename Measure>
+  bool Frame(double now, double wait, double others, bool drawn, const Limits &limits, Measure &&measure) {
     if (!started_)
       Start(limits.chosen, false);
     // what the player no longer allows
@@ -112,24 +130,54 @@ public:
     const double apart = sum_ / std::max<uint32_t>(drawn_, 1);  // of a drawn frame
     const double share = double(late_) / swaps_, seconds = sum_ / 1000.0;
     const double own = own_ / std::max<uint32_t>(drawn_, 1);    // of the processor's, a drawn frame
-    last_own_ = own;
+    const double lost = sum_ - swaps_ * kFrame;                 // of the game's 60 a second (less than 0: made up)
+    const Measured last = measure(drawn_);
+    const double measured = last.gpu;
+    // (its two threads work at the same time)
+    const double busy = std::max(own, last.commands);
+    last_own_ = busy;
+    last_mean_ = mean;
     swaps_ = late_ = drawn_ = long_ = 0;
     sum_ = long_sum_ = own_ = 0.0;
-    const double measured = gpu();
     if (now < quiet_until_)
       return false;  // what was changed is not in the numbers yet
     const bool known = measured > 0.0;
     const double cost = known ? std::min(measured, apart) : apart;
     if (known && measured < 1.5)
       return false;  // near-empty frames: a load, a black screen
-    if (share > 0.2 && mean > kFrame + 0.3)
+    behind_ = limits.fight ? std::max(0.0, behind_ * std::exp(-seconds / kLately) + lost) : 0.0;
+    // did halving it help? (once, after some seconds of it)
+    if (skipping_ && !limits.half && limits.fight && halved_ >= 0.0) {
+      halved_ += seconds;
+      halved_lost_ += lost;
+      if (halved_ >= 3.0) {
+        // (worth it when the game is at its speed, or at least a twentieth nearer to it)
+        const double rate = halved_lost_ / (halved_ * 1000.0);
+        const bool helped = rate < 0.015 || rate < (full_rate_ >= 0.0 ? full_rate_ - 0.05 : 0.05);
+        halved_ = -1.0;
+        if (helped) {
+          vain_ = 60.0;
+        } else {
+          half_rate_ = rate;
+          no_half_until_ = now + vain_;
+          vain_ = std::min(vain_ * 2.0, 900.0);
+          processor_ = false;
+          return Go(now, full_level_, false, "every other frame did not help");
+        }
+      }
+    }
+    if (share > 0.2 && mean > kFrame + 0.3) {
+      late_lost_ += lost;
+      late_time_ += seconds;
       return Late(now, limits, mean, apart, cost, known);
+    }
     slow_ = 0;
+    late_lost_ = late_time_ = 0.0;
     if (!limits.fight)
       return false;
     // every other frame for the processor's sake, and now one that is drawn leaves it room, the frames a rollback runs
     // again and all: every frame, at what the GPU did before (if that does not hold, back, and longer until the next try)
-    roomy_ = skipping_ && !limits.half && processor_ && own < 0.8 * kFrame && share < 0.15 ? roomy_ + seconds : 0.0;
+    roomy_ = skipping_ && !limits.half && processor_ && busy < 0.86 * kFrame && share < 0.15 ? roomy_ + seconds : 0.0;
     if (roomy_ >= std::max(4.0, settle_) && now >= next_raise_)
       return Raise(now, level_, false, "the processor has room for every frame");
     if (share < 0.06)
@@ -148,7 +196,12 @@ private:
   void Clear(double now) {
     quiet_until_ = now + 0.25;
     slow_ = 0;
-    fine_ = roomy_ = 0.0;
+    fine_ = roomy_ = behind_ = late_lost_ = late_time_ = 0.0;
+  }
+
+  // Every other frame, after a time when that did not help: later, or now that every frame turned out worse.
+  bool MayHalve(double now) const {
+    return now >= no_half_until_ || (late_time_ >= 3.0 && late_lost_ / (late_time_ * 1000.0) > half_rate_ + 0.05);
   }
 
   bool Go(double now, int level, bool skipping, const char *why) {
@@ -156,6 +209,13 @@ private:
       return false;
     since_ = now;
     held_ = 0.0;
+    if (skipping && !skipping_) {
+      halved_ = halved_lost_ = 0.0;
+      full_rate_ = late_time_ > 0.0 ? late_lost_ / (late_time_ * 1000.0) : -1.0;
+      full_level_ = level_;
+    } else if (skipping && halved_ > 0.0) {
+      halved_ = halved_lost_ = 0.0;  // (at another resolution: from here)
+    }
     level_ = level;
     skipping_ = skipping;
     why_ = why;
@@ -169,9 +229,9 @@ private:
     // (a GPU that holds the frames back never rests: Android's governor leaves one that waits for the processor some
     // time to spare, whatever its clock)
     const bool processor = known && cost < 0.9 * apart;
-    // the last raise did not hold: back, and longer until the next one. (For the processor's sake after three windows, as
-    // below: the frames a rollback runs again make one late now and then, and a raise that met them was taken back.)
-    if (raised_at_ >= 0.0 && now - raised_at_ < 10.0 && (!processor || slow_ >= 3)) {
+    const bool behind = slow_ >= 2 && behind_ >= kBehind;
+    // the last raise did not hold: back, and longer until the next one
+    if (raised_at_ >= 0.0 && now - raised_at_ < 10.0 && (!processor || behind)) {
       raised_at_ = -1.0;
       wait_ = std::min(wait_ * 2.0, 900.0);
       next_raise_ = now + wait_;
@@ -186,12 +246,18 @@ private:
       // load's, whose frames are late whatever is drawn.)
       if (!limits.fight)
         return false;
-      if (slow_ >= 3 && !skipping_ && limits.skip) {
+      if (behind && !skipping_ && limits.skip && MayHalve(now)) {
         processor_ = true;
+        if (now - last_raise_ < 60.0) {
+          settle_ = std::min(settle_ * 2.0, 60.0);
+          wait_ = std::min(wait_ * 2.0, 900.0);
+        }
         return Go(now, level_, true, "the processor cannot draw them all");
       }
-      if (slow_ >= 6 && level_ > 0 && limits.resolution)
-        return Go(now, level_ - 1, skipping_, "still late");  // (or the GPU's times are not what they say)
+      // (halved, which helped, and still late: the GPU's times may not be what they say. When halving does not help, fewer
+      // pixels will not either)
+      if (behind && slow_ >= 6 && (skipping_ || !limits.skip) && level_ > 0 && limits.resolution)
+        return Go(now, level_ - 1, skipping_, "still late");
       return false;
     }
     // a scene heavier than the rest (an X-Ray): what was there before it comes back sooner when it had held in a fight
@@ -202,7 +268,7 @@ private:
       settle_ = std::min(settle_ * 2.0, 60.0);  // up and down with the scenes: slower to go up
     // the best there is room for, from the player's resolution down, then the same with every other frame
     int level = 0;
-    const bool skipping = limits.skip || limits.half;
+    const bool skipping = skipping_ || limits.half || (limits.skip && MayHalve(now));
     for (int s = skipping_ ? 1 : 0; s <= int(skipping); ++s) {
       const int top = s == int(skipping_) ? level_ - 1 : limits.resolution ? limits.chosen : level_;
       const int bottom = limits.resolution ? 0 : level_;
@@ -240,8 +306,9 @@ private:
     int level = std::min(level_ + 1, limits.chosen);
     bool skipping = skipping_;
     if (skipping_ && !limits.half && processor_) {
-      // for the processor's sake: what the GPU has left says nothing of it (Frame's roomy_ does). Alone, a try now and then
-      if (!limits.steady && fine_ >= wait_ && own < 0.95 * kFrame)
+      // for the processor's sake: what the GPU has left says nothing of it. Frame's roomy_ does when there is a lot; if not,
+      // a try now and then
+      if (fine_ >= wait_ && own < 0.95 * kFrame)
         return Raise(now, level_, false, "tried again");
       if (level == level_)
         return false;
@@ -280,7 +347,14 @@ private:
   bool skipping_ = false;
   const char *why_ = "";
   uint32_t swaps_ = 0, late_ = 0, drawn_ = 0, long_ = 0, slow_ = 0;
-  double sum_ = 0.0, long_sum_ = 0.0, own_ = 0.0, last_own_ = 0.0, last_ = -1.0;
+  double sum_ = 0.0, long_sum_ = 0.0, own_ = 0.0, last_own_ = 0.0, last_mean_ = kFrame, last_ = -1.0;
+  double behind_ = 0.0;       // ms the game has lost lately (kLately)
+  double late_lost_ = 0.0, late_time_ = 0.0;  // what the late windows in a row lost (ms), and how long they took (s)
+  double halved_ = 0.0, halved_lost_ = 0.0;   // the same of the first seconds halved; -1: looked at
+  double full_rate_ = -1.0;   // the share of its time the game was losing before that (-1: not known), at this level
+  int full_level_ = 0;
+  double half_rate_ = 0.0;    // the same with every other frame, the last time that did not help
+  double no_half_until_ = 0.0, vain_ = 60.0;  // halving did not help: no more of it until then
   bool processor_ = false;
   double roomy_ = 0.0;        // seconds of windows with room in the processor for every frame
   double fine_ = 0.0;         // seconds of windows without late frames

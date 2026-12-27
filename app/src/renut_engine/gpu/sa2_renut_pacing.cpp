@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -306,6 +307,8 @@ double Median(double* values, uint32_t count) {
 std::mutex g_gpu_mutex;
 double g_gpu_ms[256] = {};
 uint32_t g_gpu_count = 0;
+double g_commands_ms[256] = {};  // the render thread's work for each frame since the last window (NoteCommandsFrame)
+uint32_t g_commands_count = 0;
 
 // The median GPU time of the frames presented since the last call (0: fewer than 'least' measured, nothing to go by).
 double TakeGpuMedian(uint32_t least = 20) {
@@ -318,6 +321,24 @@ double TakeGpuMedian(uint32_t least = 20) {
     g_gpu_count = 0;
   }
   return n >= least ? Median(v, n) : 0.0;
+}
+
+// The render thread's work for a frame that was drawn, on average: the 'drawn' longest since the last call are those.
+double TakeCommands(uint32_t drawn) {
+  double v[256];
+  uint32_t n;
+  {
+    std::lock_guard lock(g_gpu_mutex);
+    n = std::min<uint32_t>(g_commands_count, 256);
+    std::copy(g_commands_ms, g_commands_ms + n, v);
+    g_commands_count = 0;
+  }
+  const uint32_t most = std::min(n, drawn);
+  if (!most) return 0.0;
+  std::partial_sort(v, v + most, v + n, std::greater<>());
+  double sum = 0.0;
+  for (uint32_t i = 0; i < most; ++i) sum += v[i];
+  return sum / most;
 }
 
 // The GPU's time of the next level up over this one's: their pixels (480p 853x480, 720p, 1080p, 1440p, 4K).
@@ -516,6 +537,7 @@ void NoteWorkOnPhone(double work_ms, bool drawn) {
   if (started && mk9::netplay::FightOpening()) {
     g_phone.Pause(now);
     TakeGpuMedian();
+    TakeCommands(0);
     return;
   }
   const int mode = DrawMode();
@@ -542,21 +564,24 @@ void NoteWorkOnPhone(double work_ms, bool drawn) {
   const bool menu = (state == 2 || state == 3 || state == 7) && !limits.steady;  // (attract, the main menu, the select)
   const bool whole = menu && !changed && g_phone.skipping() && !limits.half && menus.Frame(now, work_ms - others);
   if (!menu) menus.Reset();
+  if (whole) TakeCommands(0);  // (not a fight's)
   if (!whole && g_auto.skipping != g_phone.skipping()) g_auto.skipping = g_phone.skipping();
   if (whole && g_auto.skipping) {
     g_auto.skipping = false;
     REXLOG_INFO("[renut] what this phone draws: every frame of its menus");
   }
   double gpu = 0.0;
-  const bool moved =
-      !whole && g_phone.Frame(now, work_ms, others, drawn, limits, [&] { return gpu = TakeGpuMedian(8); });
+  const bool moved = !whole && g_phone.Frame(now, work_ms, others, drawn, limits, [&](uint32_t frames) {
+    return PhoneQuality::Measured{gpu = TakeGpuMedian(8), TakeCommands(frames)};
+  });
   if (moved || changed) {
     ::renut::gpu::SetResolutionCap(g_phone.level());
     g_auto.skipping = g_phone.skipping();
     changed_at = now;
-    REXLOG_INFO("[renut] what this phone draws: {}, {}: {} (the GPU: {:.1f} ms a frame, the processor: {:.1f})",
+    REXLOG_INFO("[renut] what this phone draws: {}, {}: {} (the GPU: {:.1f} ms a frame, the processor: {:.1f}; the game at "
+                "{:.1f} a second)",
                 LevelName(g_phone.level()), g_phone.skipping() ? "every other frame" : "every frame",
-                moved ? g_phone.why() : "as its last game ended", gpu, g_phone.own());
+                moved ? g_phone.why() : "as its last game ended", gpu, g_phone.own(), 1000.0 / g_phone.mean());
   }
 #if defined(__ANDROID__)
   // the output follows what the fights settled at, or the player's choice; not in a fight: it is made again, and that shows
@@ -635,6 +660,12 @@ void NoteGpuFrame(double ms) {
   std::lock_guard lock(g_gpu_mutex);
   g_gpu_ms[g_gpu_count % 256] = ms;
   ++g_gpu_count;
+}
+
+void NoteCommandsFrame(double ms) {
+  std::lock_guard lock(g_gpu_mutex);
+  g_commands_ms[g_commands_count % 256] = ms;
+  ++g_commands_count;
 }
 
 void AfterSwap(bool rollback_hidden) {

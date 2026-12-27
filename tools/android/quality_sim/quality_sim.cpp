@@ -10,11 +10,16 @@
 //   -counted: the fights' openings count as any other frame, and the waits for the other player as the phone's own work
 //   (as it was until 1.5.1-android.5)
 //   -half: every other frame from the start, as a game before this one left it (for the processor's sake)
+//   -render: instead of those phones, one whose thread that makes the GPU's commands takes 10 to 20 ms a drawn frame
+//   -game: the same, with the game's own work taking 8 to 18 ms a frame, drawn or not
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "renut_engine/gpu/phone_quality.h"
@@ -35,6 +40,8 @@ struct Phone {
   double hot = 1.0;   // the GPU's highest clock after ten minutes
   bool times = true;  // it tells how long its frames took
   double slower = 1.0;  // % of the game's time it may lose
+  double render = 0.0;  // ms a drawn frame takes the thread that makes the GPU's commands, beside the one above
+  bool governed = false;  // the processor's clock goes by the work: these times are at its highest
 };
 
 const Phone kPhones[] = {
@@ -58,6 +65,17 @@ constexpr double kOpeningMs = 14.0;  // more processor in each of its frames
 constexpr double kRollbacks = 4.0;   // a second
 constexpr double kStalls = 0.15;     // the other player's inputs late, a second: 20 to 90 ms each
 
+// How busy Linux's scheduler takes a thread for: what it ran, at the highest clock, halved every 32 ms; the most of the last
+// times it went to sleep.
+struct Load {
+  double now = 0.5, kept = 0.5;
+  void Add(double ran, double slept, double clock) {
+    now *= std::exp2(-slept / 32.0);
+    now = clock + (now - clock) * std::exp2(-ran / 32.0);
+    kept = std::max(now, kept + (now - kept) / 4.0);
+  }
+};
+
 struct Result {
   double slow = 0, seconds = 0;  // s of the game's time lost, and played
   int changes = 0;
@@ -67,7 +85,7 @@ struct Result {
 
 Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool hitches, bool counted, bool half,
             unsigned seed) {
-  std::mt19937 rng(seed), hitch_rng(seed + 1), online_rng(seed + 2);
+  std::mt19937 rng(seed), hitch_rng(seed + 1), online_rng(seed + 2), render_rng(seed + 3);
   std::normal_distribution<double> noise(1.0, 0.04);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
   PhoneQuality quality;
@@ -77,6 +95,10 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
   double now = 0.0, clock = 0.4;        // of the GPU, 1 its highest
   double gpu_free = 0.0, gpu_busy = 0;  // when it ends what it has; of the governor's window
   double governor = 0.0, slow_run = 0.0, due = 0.0, behind = 0.0;
+  double render_free = 0.0, drift = 0.0;  // when that thread ends what it has; its work's changes with what the scene shows
+  std::vector<double> commands;           // its work for each frame since it was last asked
+  double cpu_clock = 1.0;                 // of the processor, 1 its highest
+  Load load_a, load_b;                    // the two threads'
   std::vector<double> times;
   bool skip_this = false;
   double released = 0.0;
@@ -90,12 +112,31 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
     const bool drawn = !skip_this;
     const double jitter = std::max(0.7, noise(rng));
     // the processor's work, then the frame waits its turn when the GPU has two already
-    double at = released + (drawn ? phone.cpu : phone.cpu_hidden) * jitter * (fight ? 1.0 : 0.7);
+    const double mine = (drawn ? phone.cpu : phone.cpu_hidden) * jitter * (fight ? 1.0 : 0.7);
+    double at = released + mine / cpu_clock;
     // a hitch of 30 to 110 ms: one a second as a fight begins, then one every six
     const double hitch = hitches && fight && unit(hitch_rng) < PhoneQuality::kFrame / (in < 45.0 ? 1000.0 : 6000.0)
                              ? 30.0 + 80.0 * unit(hitch_rng)
                              : 0.0;
     at += hitch;
+    if (phone.render > 0.0) {
+      // (a scene's work goes up and down by a tenth in a couple of seconds, a frame's by an eighth: a fight's own numbers)
+      std::normal_distribution<double> unit_normal(0.0, 1.0);
+      drift = drift * 0.992 + 0.10 * std::sqrt(1.0 - 0.992 * 0.992) * unit_normal(render_rng);
+      at = std::max(at, render_free);  // one frame ahead of it, no more
+      const double work = (drawn ? phone.render : 1.0) * (fight ? 1.0 : 0.3) *
+                          std::max(0.6, 1.0 + drift + 0.12 * unit_normal(render_rng));
+      render_free = at + work / cpu_clock;
+      commands.push_back(work / cpu_clock);
+      if (phone.governed) {
+        // Android's: the clock at which the busier thread would work four fifths of the time
+        const double length = std::max(at - released, PhoneQuality::kFrame);
+        const double a = std::min(mine / cpu_clock, length), b = std::min(work / cpu_clock, length);
+        load_a.Add(a, length - a, cpu_clock);
+        load_b.Add(b, length - b, cpu_clock);
+        cpu_clock = std::clamp(1.25 * std::max(load_a.kept, load_b.kept), 0.35, 1.0);
+      }
+    }
     const bool opening = online && fight && in < 30.0 + kOpening;
     double others = 0.0;
     if (opening) {
@@ -130,14 +171,20 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
     limits.fight = fight;
     limits.steady = online && fight;
     const double wait = at - released;
-    const auto gpu = [&] {
+    const auto gpu = [&](uint32_t drawn_frames) {
       double median = 0.0;
       if (phone.times && times.size() >= 8) {
         std::nth_element(times.begin(), times.begin() + times.size() / 2, times.end());
         median = times[times.size() / 2];
       }
       times.clear();
-      return median;
+      std::sort(commands.begin(), commands.end(), std::greater<>());
+      double sum = 0.0;
+      const size_t most = std::min<size_t>(commands.size(), drawn_frames);
+      for (size_t i = 0; i < most; ++i)
+        sum += commands[i];
+      commands.clear();
+      return PhoneQuality::Measured{median, most ? sum / double(most) : 0.0};
     };
     bool changed = false;
     if (opening && !counted)
@@ -176,7 +223,7 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
 } // namespace
 
 int main(int argc, char **argv) {
-  bool verbose = false, hitches = true, counted = false, half = false;
+  bool verbose = false, hitches = true, counted = false, half = false, sweep = false, game = false;
   double minutes = 20.0;
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "-v"))
@@ -187,8 +234,39 @@ int main(int argc, char **argv) {
       counted = true;
     else if (!std::strcmp(argv[i], "-half"))
       half = true;
+    else if (!std::strcmp(argv[i], "-render"))
+      sweep = true;
+    else if (!std::strcmp(argv[i], "-game"))
+      sweep = game = true;
     else
       minutes = std::atof(argv[i]);
+  }
+  if (sweep) {
+    // a phone whose GPU has room, by what each drawn frame takes its commands' thread, or each frame the game's
+    for (int kind = 0; kind < 4; ++kind) {
+      const bool online = kind % 2, governed = kind >= 2;
+      std::printf("%s, %.0f minutes%s\n", online ? "against somebody online" : "alone", minutes,
+                  governed ? ", the processor's clock by its work" : "");
+      for (double ms = game ? 8.0 : 10.0; ms <= (game ? 18.0 : 20.0); ms += 1.0) {
+        const double own = game ? ms : governed ? 5.0 : 8.0;
+        const Phone phone{"", 1, 12.0, own, own * 0.95, 1.0, true, 1.0, game ? 5.0 : ms, governed};
+        double every = 0, frames = 0, slow = 0, seconds = 0;
+        int changes = 0;
+        for (unsigned seed = 1; seed <= 5; ++seed) {
+          const Result r = Play(phone, minutes, online, verbose && seed == 1, hitches, counted, half, seed);
+          for (int l = 0; l < 6; ++l) {
+            every += r.at[0][l];
+            frames += r.at[0][l] + r.at[1][l];
+          }
+          slow += r.slow;
+          seconds += r.seconds;
+          changes += r.changes;
+        }
+        std::printf("  %4.1f ms: every frame %3.0f %% of the time, slower by %5.2f %%, %.1f changes in ten minutes\n", ms,
+                    100.0 * every / frames, 100.0 * slow / seconds, changes / (seconds / 600.0));
+      }
+    }
+    return 0;
   }
   int bad = 0;
   for (bool online : {false, true}) {
