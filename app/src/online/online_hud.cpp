@@ -442,7 +442,10 @@ void Badge(const room::State& room, const netplay::SessionInfo& info) {
   const ImVec2 at = fight ? InFrame(0.5f, 0.988f) : InFrame(0.99f, 0.022f);
   float y = fight ? at.y - h : at.y;
   const auto row = [&](const std::vector<Bit>& bits) {
-    DrawLine(list, at.x, y, h, bits, !fight);
+    // mk9-lauta (2026-12-27): on a tablet the pause button is in that corner
+    float left = 0.0f, x = at.x;
+    if (!fight) touch::ClearBand(y, y + h, &left, &x);
+    DrawLine(list, x, y, h, bits, !fight);
     y += fight ? -(h + U(2.0f)) : h + U(2.0f);
   };
   if (!info.active) {
@@ -515,7 +518,10 @@ void WatchBadge(const room::State& room, const netplay::SessionInfo& info) {
   const ImVec2 at = fight ? InFrame(0.5f, 0.988f) : InFrame(0.99f, 0.022f);
   float y = fight ? at.y - h : at.y;
   const auto row = [&](const std::vector<Bit>& bits) {
-    DrawLine(list, at.x, y, h, bits, !fight);
+    // mk9-lauta (2026-12-27): on a tablet the pause button is in that corner
+    float left = 0.0f, x = at.x;
+    if (!fight) touch::ClearBand(y, y + h, &left, &x);
+    DrawLine(list, x, y, h, bits, !fight);
     y += fight ? -(h + U(2.0f)) : h + U(2.0f);
   };
   if (info.replay) {  // a replay: no room, no live match

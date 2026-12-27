@@ -313,12 +313,15 @@ class Hub : public renut::gpu::overlay::Dialog {
     ImGui::SetCursorScreenPos(ImVec2(page.x + off, page.y));
     DrawPage(ImVec2(page_end.x - page.x, page_end.y - page.y), ImVec2(U(26.0f), U(22.0f)));
 
-    // the prompts
+    // the prompts (mk9-lauta 2026-12-27: none for a finger, which has neither a key nor a button to press: issue #50)
     const float key = std::round(U(28.0f)), y = std::round(size.y - foot + (foot - key) * 0.5f - U(4.0f));
     float x = page.x;
-    x += Prompt(list, ImVec2(x, y), key, Art::kPadA, "Enter", T("Elegir")) + U(26.0f);
-    x += Prompt(list, ImVec2(x, y), key, Art::kPadB, "Esc", T("Volver al juego")) + U(26.0f);
-    if (PadInUse()) {
+    const bool finger = touch::Playing();
+    if (!finger) {
+      x += Prompt(list, ImVec2(x, y), key, Art::kPadA, "Enter", T("Elegir")) + U(26.0f);
+      x += Prompt(list, ImVec2(x, y), key, Art::kPadB, "Esc", T("Volver al juego")) + U(26.0f);
+    }
+    if (!finger && PadInUse()) {
       if (const Sprite lb = Get(Art::kPadLB, key)) {
         const float w = key * lb.size.x / lb.size.y;
         list->AddImage(lb.texture, ImVec2(x, y), ImVec2(x + w, y + key));
@@ -354,17 +357,34 @@ class Hub : public renut::gpu::overlay::Dialog {
     }
     if (fresh_ && PadInUse()) enter_ = true;  // (its pages are LB and RB's)
     in_column_ = follow_ = false;
+    // mk9-lauta (2026-12-27): a tablet's: a cross to touch, as a phone's, and no key at the foot
+    const bool finger = touch::Playing();
+    const float cross = finger ? std::round(U(50.0f)) : 0.0f;
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + std::round(U(14.0f))));
     int chosen = current;
-    if (Tabs("##pages", labels, &chosen, width - pad * 2.0f) && chosen != current) Go(pages[size_t(chosen)].page);
-    const float top = std::round(U(62.0f)), foot = std::round(U(46.0f));
+    if (Tabs("##pages", labels, &chosen, width - pad * 2.0f - cross) && chosen != current) Go(pages[size_t(chosen)].page);
+    if (finger) Cross(ImVec2(a.x + width - cross - U(8.0f), a.y + std::round(U(8.0f))), ImVec2(cross, cross));
+    const float top = std::round(U(62.0f)), foot = std::round(U(finger ? 14.0f : 46.0f));
     ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + top));
     DrawPage(ImVec2(width, size.y - top - foot), ImVec2(pad, U(6.0f)));
+    if (finger) return;
     const float key = std::round(U(26.0f)), y = size.y - foot + (foot - key) * 0.4f;
     const float x = a.x + pad + Prompt(list, ImVec2(a.x + pad, y), key, Art::kPadB, "F1", T("Volver a la pelea")) + U(22.0f);
     if (!online_ui::ChatKeyName().empty() && !PadInUse()) {
       Prompt(list, ImVec2(x, y), key, Art::kPadA, online_ui::ChatKeyName().c_str(), T("Escribir sin abrir esto"));
     }
+  }
+
+  // A cross that closes it.
+  void Cross(const ImVec2& pos, const ImVec2& size) {
+    ImGui::SetCursorScreenPos(pos);
+    if (Pressable("##close", size)) Hide();
+    const ImVec2 c(pos.x + size.x * 0.5f, pos.y + size.y * 0.5f);
+    const float r = U(9.0f), t = std::max(1.5f, U(2.0f));
+    const ImU32 ink = ItemLit() ? color::kGold : color::kMuted;
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    list->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ink, t);
+    list->AddLine(ImVec2(c.x + r, c.y - r), ImVec2(c.x - r, c.y + r), ink, t);
   }
 
   // A phone or a small window: the pages in a row, the page under them to the edges.
@@ -392,13 +412,7 @@ class Hub : public renut::gpu::overlay::Dialog {
     if (Tabs("##pages", labels, &chosen, size.x - side - end - close - U(8.0f)) && chosen != current) {
       Go(chosen < int(pages.size()) ? pages[size_t(chosen)].page : kSmall[size_t(chosen) - pages.size()].page);
     }
-    ImGui::SetCursorScreenPos(ImVec2(size.x - end - close, std::round(U(4.0f))));
-    if (Pressable("##close", ImVec2(close, close - U(8.0f)))) Hide();
-    const ImVec2 c(size.x - end - close * 0.5f, std::round(U(4.0f)) + (close - U(8.0f)) * 0.5f);
-    const float r = U(9.0f), t = std::max(1.5f, U(2.0f));
-    const ImU32 ink = ItemLit() ? color::kGold : color::kMuted;
-    list->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ink, t);
-    list->AddLine(ImVec2(c.x + r, c.y - r), ImVec2(c.x - r, c.y + r), ink, t);
+    Cross(ImVec2(size.x - end - close, std::round(U(4.0f))), ImVec2(close, close - U(8.0f)));
     const ImVec2 at(side, bar + U(6.0f));
     const ImVec2 page(size.x - side - end, size.y - at.y - U(10.0f));
     Panel(list, at, ImVec2(at.x + page.x, at.y + page.y), false);
