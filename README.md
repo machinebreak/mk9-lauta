@@ -136,7 +136,7 @@ También está para **celulares Android**: el mismo juego, con controles táctil
 (crossplay con Windows y Linux). Mira qué puede la GPU de tu celular y dibuja según eso; si el driver gráfico falla, vuelve
 a abrirse solo y prueba de otra forma. Es la candidata a primera versión estable: contanos cómo anda en tu celular.
 
-1. **Descargá** el `.apk` de la [versión para Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.5.1-android.5)
+1. **Descargá** el `.apk` de la [versión para Android](https://github.com/machinebreak/mk9-lauta/releases/tag/v1.5.1-android.6)
    y abrilo (Android pide permiso para instalar apps de esa fuente).
 2. **Pasá tu `.iso`** al celular y, al abrir el juego, tocá **Elegir la ISO...**: se copian unos 7 GB una sola vez.
 
