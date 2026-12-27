@@ -905,6 +905,27 @@ una versión de antes. Simulado contra la regla de antes con lo que cuesta una r
 a 2-5, las paradas en el límite bajan entre un 60 y un 99 %, y el celular no muestra más trabadas que antes. El log
 `[net]` lo cuenta al final de la línea ("kept in step").
 
+### El comienzo de cada pelea, en un celular (2026-12-26, issue #42)
+
+Un celular que iba a 60 solo quedaba a 30 en línea, con buen ping. Los primeros 120 cuadros de la pelea aprenden qué
+memoria se escribe sin marcar su card, y cada uno hacía tres cosas: poner los hilos en reposo (juego y render, uno detrás
+del otro), guardar el cuadro y comparar toda la memoria de la pelea con su copia (65 MB cada una, en un solo hilo). A una
+PC le sobra tiempo; en un celular son más de 16 ms por cuadro. El ajuste de la imagen (`phone_quality.h`) veía dos
+segundos de cuadros tarde, pasaba a dibujar uno de cada dos y en una sesión no volvía: 15 de las 16 salas PC-celular del
+emulador bajaron ahí.
+
+- En Android mira uno de cada tres cuadros (`mk9_net_learn_every`) y una cuarta parte de la memoria cada vez
+  (`mk9_net_learn_parts`), entre varios hilos; el último cuadro la mira toda, así la pelea arranca con la copia exacta.
+  Los demás corren como los de un menú. En la PC sigue mirando toda en cada cuadro.
+- Una página que se escribe sin card y enseguida con card se le escapa a quien mira de a partes. En 200 peleas grabadas
+  fueron siempre las mismas seis (el reloj del kernel, sus eventos, por dónde va la lectura de un archivo): se comparan
+  desde el primer cuadro, en todas las plataformas.
+- El ajuste de la imagen no cuenta ese comienzo ni lo que el juego espera las entradas del otro, y vuelve a dibujar todos
+  los cuadros cuando a los que dibuja les sobra tiempo.
+
+La línea `[net] rollback on from frame 120` dice cuánto tardó el comienzo y cuánto llevó cada mirada (en reposo, guardar,
+comparar).
+
 ### Replays (tarea F5, 2026-11-11)
 
 Un replay es un espectador cuya partida es un archivo (`mk9_net_replay=<logs\session_*.mk9net>`): `feed::LoadFile` lo

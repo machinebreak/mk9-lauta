@@ -2,9 +2,14 @@
 // a GPU with a clock of its own that goes up and down with the work, frames that overlap, a processor, scenes heavier
 // than others, menus between the fights, the heat, and the hitches of a pipeline made or a file read. What a phone's
 // owner would see comes out: how long the game ran slower than it should (the hitches apart), how many times the picture
-// changed, and what it was drawn at.
+// changed, and what it was drawn at. Against somebody online each fight opens with two seconds of heavier frames (the
+// rollback learns its memory), some frames bring two more to run again, and now and then the other player's inputs are
+// late.
 //
 //   clang-cl /O2 /EHsc /std:c++20 /I app/src tools/android/quality_sim/quality_sim.cpp && quality_sim [-v] [-smooth]
+//   -counted: the fights' openings count as any other frame, and the waits for the other player as the phone's own work
+//   (as it was until 1.5.1-android.5)
+//   -half: every other frame from the start, as a game before this one left it (for the processor's sake)
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -43,9 +48,15 @@ const Phone kPhones[] = {
     {"Helio G85 (Mali-G52 MC2)", 1, 55.0, 13.5, 9.0, 1.0, true, 3.0},
     {"the same, without the GPU's times", 1, 55.0, 13.5, 9.0, 1.0, false, 3.0},
     {"Snapdragon 680 (Adreno 610)", 1, 50.0, 13.0, 8.5, 1.0, true},
+    {"a processor with little to spare", 3, 9.0, 13.0, 7.0, 1.0, true},
     {"a processor too slow to draw them all", 1, 12.0, 19.0, 10.0, 1.0, true},
     {"a processor too slow for anything", 1, 40.0, 30.0, 20.0, 1.0, true, 100.0},
 };
+
+constexpr double kOpening = 2.0;     // s: a fight's opening online
+constexpr double kOpeningMs = 14.0;  // more processor in each of its frames
+constexpr double kRollbacks = 4.0;   // a second
+constexpr double kStalls = 0.15;     // the other player's inputs late, a second: 20 to 90 ms each
 
 struct Result {
   double slow = 0, seconds = 0;  // s of the game's time lost, and played
@@ -54,11 +65,14 @@ struct Result {
   double worst = 0;  // the longest it ran slow in a row
 };
 
-Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool hitches, unsigned seed) {
-  std::mt19937 rng(seed), hitch_rng(seed + 1);
+Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool hitches, bool counted, bool half,
+            unsigned seed) {
+  std::mt19937 rng(seed), hitch_rng(seed + 1), online_rng(seed + 2);
   std::normal_distribution<double> noise(1.0, 0.04);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
   PhoneQuality quality;
+  if (half)
+    quality.Start(phone.chosen, true, true);
   Result r;
   double now = 0.0, clock = 0.4;        // of the GPU, 1 its highest
   double gpu_free = 0.0, gpu_busy = 0;  // when it ends what it has; of the governor's window
@@ -82,6 +96,16 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
                              ? 30.0 + 80.0 * unit(hitch_rng)
                              : 0.0;
     at += hitch;
+    const bool opening = online && fight && in < 30.0 + kOpening;
+    double others = 0.0;
+    if (opening) {
+      at += kOpeningMs;
+    } else if (online && fight) {
+      if (unit(online_rng) < kRollbacks * PhoneQuality::kFrame / 1000.0)
+        at += 2.0 + 2.0 * phone.cpu_hidden;
+      if (unit(online_rng) < kStalls * PhoneQuality::kFrame / 1000.0)
+        at += others = 20.0 + 70.0 * unit(online_rng);
+    }
     if (drawn) {
       const double pixels = kPixels[quality.level()] / kPixels[3];
       const double work = phone.gpu * scene * (0.3 + 0.7 * pixels) * jitter / clock;
@@ -106,7 +130,7 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
     limits.fight = fight;
     limits.steady = online && fight;
     const double wait = at - released;
-    const bool changed = quality.Frame(at / 1000.0, wait, drawn, limits, [&] {
+    const auto gpu = [&] {
       double median = 0.0;
       if (phone.times && times.size() >= 8) {
         std::nth_element(times.begin(), times.begin() + times.size() / 2, times.end());
@@ -114,7 +138,12 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
       }
       times.clear();
       return median;
-    });
+    };
+    bool changed = false;
+    if (opening && !counted)
+      quality.Pause(at / 1000.0);
+    else
+      changed = quality.Frame(at / 1000.0, wait, counted ? 0.0 : others, drawn, limits, gpu);
     if (changed) {
       ++r.changes;
       if (verbose)
@@ -126,7 +155,8 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
     due = std::max(due + PhoneQuality::kFrame, at - PhoneQuality::kFrame * 0.5);
     const double next = std::max(at, due);
     // (a late frame and the short one after it are two in time)
-    behind = std::max(-PhoneQuality::kFrame * 0.5, behind + next - released - hitch - PhoneQuality::kFrame);
+    behind = std::max(-PhoneQuality::kFrame * 0.5,
+                      behind + next - released - hitch - others - (opening ? kOpeningMs : 0.0) - PhoneQuality::kFrame);
     if (behind > 0.5) {
       r.slow += behind / 1000.0;
       behind = 0.0;
@@ -146,13 +176,17 @@ Result Play(const Phone &phone, double minutes, bool online, bool verbose, bool 
 } // namespace
 
 int main(int argc, char **argv) {
-  bool verbose = false, hitches = true;
+  bool verbose = false, hitches = true, counted = false, half = false;
   double minutes = 20.0;
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "-v"))
       verbose = true;
     else if (!std::strcmp(argv[i], "-smooth"))
       hitches = false;
+    else if (!std::strcmp(argv[i], "-counted"))
+      counted = true;
+    else if (!std::strcmp(argv[i], "-half"))
+      half = true;
     else
       minutes = std::atof(argv[i]);
   }
@@ -162,7 +196,7 @@ int main(int argc, char **argv) {
     for (const Phone &phone : kPhones) {
       if (verbose)
         std::printf("  %s\n", phone.name);
-      const Result r = Play(phone, minutes, online, verbose, hitches, 7);
+      const Result r = Play(phone, minutes, online, verbose, hitches, counted, half, 7);
       double frames = 0;
       for (int s = 0; s < 2; ++s)
         for (int l = 0; l < 6; ++l)
@@ -176,7 +210,7 @@ int main(int argc, char **argv) {
             shares += text;
           }
       const double slower = 100.0 * r.slow / r.seconds;
-      const bool wrong = slower > phone.slower;
+      const bool wrong = slower > phone.slower + (online ? 3.5 : 0.0);  // (a slow one's rollbacks do not fit in a frame)
       bad += wrong;
       std::printf("%s %-40s slower by %5.2f %% (at worst %4.1f s in a row), %2d changes: %s\n", wrong ? "!" : " ", phone.name,
                   slower, r.worst, r.changes, shares.c_str());

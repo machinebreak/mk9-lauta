@@ -114,6 +114,9 @@ uint64_t g_holes_at = ~0ull;  // the object table's mutation count g_holes are c
 // parked and their cores idle, and the timeline's compares and copies (~1500 pages a frame of a fight, ~2.3 ms on one
 // thread; a rollback's restore ~1.5 ms) are independent page by page. The caller takes part; with few pages, or no
 // spare cores, it does them alone.
+// mk9-lauta (2026-12-26): only the workers that got to the job are waited for: one that is still waking up when every
+// page is done finds the job over (on a phone a core asleep takes up to a millisecond to wake, and it was waited for to
+// find nothing left).
 class PageWorkers {
  public:
   static PageWorkers& Get() {
@@ -134,13 +137,14 @@ class PageWorkers {
       job_ = runner;
       count_ = n;
       next_.store(0, std::memory_order_relaxed);
-      pending_ = threads_.size();
+      open_ = true;
       ++generation_;
     }
     wake_.notify_all();
     Drain();
     std::unique_lock<std::mutex> lock(mutex_);
-    done_.wait(lock, [this] { return pending_ == 0; });
+    open_ = false;  // every page is taken: nobody comes in any more
+    done_.wait(lock, [this] { return inside_ == 0; });
     job_ = nullptr;
   }
 
@@ -170,11 +174,13 @@ class PageWorkers {
         std::unique_lock<std::mutex> lock(mutex_);
         wake_.wait(lock, [&] { return generation_ != seen; });
         seen = generation_;
+        if (!open_) continue;
+        ++inside_;
       }
       Drain();
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        --pending_;
+        --inside_;
       }
       done_.notify_one();
     }
@@ -184,7 +190,8 @@ class PageWorkers {
   std::mutex mutex_;
   std::condition_variable wake_, done_;
   std::function<void(size_t)> job_;
-  size_t count_ = 0, pending_ = 0;
+  size_t count_ = 0, inside_ = 0;  // the job's pages; the workers at it
+  bool open_ = false;              // a job is on, for whoever wakes
   uint64_t generation_ = 0;
   std::atomic<size_t> next_{0};
 };
@@ -361,15 +368,21 @@ void Timeline::Start(uint8_t* base, uint64_t frame, int keep, bool calibrate) {
   suspects_.clear();
   recent_.clear();
   committed_.clear();
+  verify_pages_.clear();
+  verify_at_ = 0;
   shadow_pages_ = foreign_count_ = 0;
   ConsumeCards(base);
   RefreshCommitted();
+  std::vector<uint32_t> pages;
   for (uint32_t page = 0; page < kPages; ++page) {
     if (!committed_[page]) continue;
     shadow_[page] = Take();
-    ++shadow_pages_;
-    std::memcpy(shadow_[page], base + (uint64_t(page) << 12), kPage);
+    pages.push_back(page);
   }
+  shadow_pages_ = pages.size();
+  PageWorkers::Get().Run(pages.size(), [&](size_t i) {
+    std::memcpy(shadow_[pages[i]], base + (uint64_t(pages[i]) << 12), kPage);
+  });
   // The pages other threads write while this one waits: the audio library's, the loaders'. Three looks, 15 ms apart.
   std::vector<uint32_t> found;
   for (int round = 0; calibrate && round < 3; ++round) {
@@ -411,6 +424,15 @@ void Timeline::Start(uint8_t* base, uint64_t frame, int keep, bool calibrate) {
         ++untracked_pages_;
       }
     }
+  }
+  // mk9-lauta (2026-12-26): the pages that the openings of 200 fights found written with no card, always the same few
+  // (the kernel's clock, its events, how far a file was read): compared from the first frame. A phone looks at its memory
+  // in parts (netplay.cpp, RollbackFrame), and a store with a card in between hides one that marked none.
+  for (const uint32_t at : {0x4007A000u, 0x4007B000u, 0x833A7000u, 0x833C3000u, 0x83425000u, 0x83462000u}) {
+    const uint32_t page = at >> 12;
+    if (!shadow_[page] || foreign_[page]) continue;
+    suspect_[page] = 1;
+    suspects_.push_back(page);
   }
   frame_ = frame;
   started_ = true;
@@ -577,14 +599,34 @@ bool Timeline::RollBack(uint8_t* base, uint64_t frame) {
   return true;
 }
 
-size_t Timeline::Verify(uint8_t* base) {
+size_t Timeline::Verify(uint8_t* base, size_t parts) {
   RefreshCommitted();
+  if (parts <= 1 || verify_at_ >= verify_pages_.size()) {  // every page again, from the first
+    verify_pages_.clear();
+    for (const auto& [lo, hi] : kRanges) {
+      for (uint32_t page = lo; page < hi; ++page) {
+        if (shadow_[page] && committed_[page] && (foreign_.empty() || !foreign_[page])) verify_pages_.push_back(page);
+      }
+    }
+    verify_at_ = 0;
+  }
+  const size_t first = verify_at_, all = verify_pages_.size();
+  const size_t count = std::min(all - first, parts <= 1 ? all : (all + parts - 1) / parts);
+  verify_at_ = first + count;
+  std::vector<uint8_t> differs(count, 0);
+  PageWorkers::Get().Run(count, [&](size_t i) {
+    const uint32_t page = verify_pages_[first + i];  // (decommitted since the pass began: no shadow)
+    if (shadow_[page] && committed_[page] &&
+        std::memcmp(shadow_[page], base + (uint64_t(page) << 12), kPage) != 0) {
+      differs[i] = 1;
+    }
+  });
   std::vector<uint32_t> changed;
-  for (uint32_t page = 0; page < kPages; ++page) {
-    uint8_t* shadow = shadow_[page];
-    if (!shadow || !committed_[page] || (!foreign_.empty() && foreign_[page])) continue;
-    const uint8_t* now = base + (uint64_t(page) << 12);
-    if (std::memcmp(shadow, now, kPage) != 0) {
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t page = verify_pages_[first + i];
+    if (differs[i]) {
+      uint8_t* shadow = shadow_[page];
+      const uint8_t* now = base + (uint64_t(page) << 12);
       // the first words that changed (big-endian), for the first pages: what the writer writes tells who it is
       static int detailed = 0;
       if (detailed < 60 && !suspect_[page]) {

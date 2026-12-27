@@ -271,6 +271,20 @@ REXCVAR_DEFINE_INT32(mk9_net_rest_ms, -1, "MK9 Online",
                      "rollbacks need (28 when one of two frames does not fit in what a frame leaves free, as on a slow "
                      "phone), 0 never")
     .range(-1, 60);
+// mk9-lauta (2026-12-26, issue #42): what a fight's opening costs (RollbackFrame)
+#if defined(__ANDROID__)
+#define MK9_NET_LEARN_EVERY 3
+#define MK9_NET_LEARN_PARTS 4
+#else
+#define MK9_NET_LEARN_EVERY 1
+#define MK9_NET_LEARN_PARTS 1
+#endif
+REXCVAR_DEFINE_INT32(mk9_net_learn_every, MK9_NET_LEARN_EVERY, "MK9 Online",
+                     "While a fight's opening learns the memory written with no card, one of every this many frames looks")
+    .range(1, 30);
+REXCVAR_DEFINE_INT32(mk9_net_learn_parts, MK9_NET_LEARN_PARTS, "MK9 Online",
+                     "... and each look compares one of this many parts of the memory (the last one compares all of it)")
+    .range(1, 32);
 REXCVAR_DEFINE_STRING(mk9_net_replay, "", "MK9 Online",
                       "A session recording (logs\\session_*.mk9net) played back from the game's start, as a spectator "
                       "watches a match: the menus fast and muted, the fights at their pace (F1 > Replays)");
@@ -590,9 +604,15 @@ struct Session {
   uint64_t confirms = 0, confirms_doomed = 0;  // ConfirmFrame: actions a rollback cannot undo, and those left to a rerun
   double ms_keep = 0, ms_restore = 0;
   uint64_t keeps = 0;
+  // mk9-lauta (2026-12-26): the fight's opening: its looks at the memory, and what each part of them took
+  uint64_t looks = 0, opened_us = 0;
+  double ms_look_rest = 0, ms_look_keep = 0, ms_look_compare = 0;
 };
 
 Session g;
+// mk9-lauta (2026-12-26): for the pace of the pictures (netplay.h WaitedMs, FightOpening)
+std::atomic<uint64_t> g_waited_total_us{0};
+std::atomic<bool> g_opening{false};
 // mk9-lauta (2026-12-26): the machines' texts (their release, their lobby id): the session writes them while the menus,
 // on the window's thread, copy them (Info). Its numbers need no lock: each is read whole.
 std::mutex g_texts_mutex;
@@ -1893,6 +1913,7 @@ void WaitFor(Done done) {
   }
   g_waiting_since_us.store(0, std::memory_order_relaxed);
   const double waited = (NowUs() - wait_start) / 1000.0;
+  g_waited_total_us.fetch_add(uint64_t(waited * 1000.0), std::memory_order_relaxed);
   g.wait_ms_window += waited;
   g.waited_ms += waited;
   g.wait_ms_max = std::max(g.wait_ms_max, waited);
@@ -2350,6 +2371,7 @@ bool WaitAtBarrier() {
   g_waiting_since_us.store(0, std::memory_order_relaxed);
   SendBarrier(next, last);  // in case the peer has not heard it yet
   const double waited = (NowUs() - start) / 1000.0;
+  g_waited_total_us.fetch_add(uint64_t(waited * 1000.0), std::memory_order_relaxed);
   REXLOG_INFO("[net] barrier of epoch {}: this side waited {:.1f} ms at its frame {}", next, waited, last);
   return !g.ended;
 }
@@ -3032,6 +3054,12 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     g.ms_keep += (NowUs() - t0) / 1000.0;
     ++g.keeps;
   };
+  // mk9-lauta (2026-12-26, issue #42: a phone at 60 fps alone and at 30 online): the opening's frames are in lockstep,
+  // nobody comes back to them, and what each one did (the threads at rest, then all of the fight's memory compared with
+  // its copy: 130 MB read) made a phone's first two seconds of every fight go slow. There one of every few frames looks,
+  // at a part of the memory, and the last one at all of it. The rest only have the work in the background finished, so
+  // that it ends at the same frame as on a machine that looks at each.
+  const bool looks = g.speculating || g.frame >= kLearnFrames || g.frame % REXCVAR_GET(mk9_net_learn_every) == 0;
   if (light) {
     FinishFrameHash();
     if (g.frame < g.latest) {
@@ -3041,11 +3069,25 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
     }
   } else if (g.frame == 0) {
     quiesce::Settle(ctx, base);
+    g.opened_us = NowUs();
+    g.looks = 0;
+    g.ms_look_rest = g.ms_look_keep = g.ms_look_compare = 0;
+  } else if (!looks) {
+    quiesce::DrainPools(ctx, base);
+    FinishFrameHash();
   } else {
+    const uint64_t rest_at = NowUs();
+    const double kept = g.ms_keep;
     rest_and_keep();
     FinishFrameHash();
     if (!g.speculating) {
-      g.timeline.Verify(base);  // learning the pages written with no card (the fight's intro)
+      // learning the pages written with no card (the fight's intro)
+      const uint64_t compare_at = NowUs();
+      g.timeline.Verify(base, g.frame >= kLearnFrames ? 1 : size_t(REXCVAR_GET(mk9_net_learn_parts)));
+      ++g.looks;
+      g.ms_look_keep += g.ms_keep - kept;
+      g.ms_look_rest += (compare_at - rest_at) / 1000.0 - (g.ms_keep - kept);
+      g.ms_look_compare += (NowUs() - compare_at) / 1000.0;
       if (g.frame >= kLearnFrames) {
         g.speculating = true;
         // the fight's own delay: lower than the intro's, so this side makes no input until the frames catch up with
@@ -3054,9 +3096,12 @@ void RollbackFrame(PPCContext& ctx, uint8_t* base) {
         g.delay = FightDelay();
         g.delay_check_at = g.latest + 120;  // AdjustFightDelay from here on
         g.lower_votes = 0;
-        REXLOG_INFO("[net] rollback on from frame {} of the fight ({} pages written with no card learnt); input delay "
-                    "{} frames (the intro's {}; round trip {:.0f} ms typical)",
-                    g.frame, g.timeline.suspect_pages(), g.delay, intro_delay, RoundTripTypical());
+        REXLOG_INFO("[net] rollback on from frame {} of the fight ({} pages written with no card known); input delay "
+                    "{} frames (the intro's {}; round trip {:.0f} ms typical); the opening took {:.2f} s, its {} looks "
+                    "{:.1f} ms each at rest, {:.1f} kept, {:.1f} compared",
+                    g.frame, g.timeline.suspect_pages(), g.delay, intro_delay, RoundTripTypical(),
+                    double(NowUs() - g.opened_us) * 1e-6, g.looks, g.ms_look_rest / double(g.looks),
+                    g.ms_look_keep / double(g.looks), g.ms_look_compare / double(g.looks));
       }
     }
   }
@@ -3694,6 +3739,9 @@ int LocalPlayer() {
 
 bool WaitingForPeer() { return g_waiting_since_us.load(std::memory_order_relaxed) != 0; }
 
+double WaitedMs() { return double(g_waited_total_us.load(std::memory_order_relaxed)) / 1000.0; }
+bool FightOpening() { return g_opening.load(std::memory_order_relaxed); }
+
 std::atomic<uint64_t> g_preparing_since_us{0};
 std::atomic<uint32_t> g_preparing_total{0}, g_preparing_left{0}, g_preparing_limit_s{0};
 
@@ -3802,6 +3850,7 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
     if (g.started && g.desync_at >= 0 && REXCVAR_GET(mk9_net_end_on_desync)) EndSession(EndReason::kDesync, true);
   }
   if (!Active()) {
+    g_opening.store(false, std::memory_order_relaxed);
     if (g.started) {
       sa2::renut::SetFrameHidden(false);  // a session that ended shows every frame again
       sound_replay::OnFrame(ctx, base, 0, false);
@@ -3888,6 +3937,7 @@ void OnFrame(PPCContext& ctx, uint8_t* base, uint64_t game_frame) {
                       : g.rollback   ? sound_sync::Mode::kOff
                                      : sound_sync::Mode::kLockstep,
                       g.epoch);
+  g_opening.store(g.rollback && !g.speculating, std::memory_order_relaxed);
   if (g.rollback) {
     RollbackFrame(ctx, base);
   } else {

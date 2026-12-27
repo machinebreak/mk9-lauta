@@ -230,7 +230,10 @@ pipeline here asks for.
 - **The resolution** (`app/src/renut_engine/gpu/phone_quality.h`, `mk9_phone_quality`). The game always runs at 60; what
   is drawn goes down by itself, from the resolution chosen in F2 to 360p, and then to every other frame. A PC goes by
   the GPU's time; a phone's lowers its clock until the work fills the frame, so there the frames that come late decide.
-  Where the fights of a session ended up is kept for the next (`mk9_quality_learned`).
+  Where the fights of a session ended up is kept for the next (`mk9_quality_learned`). Online, the first two seconds of
+  a fight and the waits for the other player's inputs do not count: until 1.5.1-android.5 they did, and a phone that
+  did 60 alone was left at every other frame for the whole match (issue #42). Every frame comes back once the drawn ones
+  leave the processor room.
 - **The memory** (`SaveMemory`, `app/src/mk9_hardware.cpp`). By steps, with 6, 4 and 3 GB, and one more each time
   Android ended the game for it: smaller caches, the largest level of the large textures left out, no pipelines kept.
 - **The clock** (`app/src/mk9_frame_hint.cpp`). From Android 13 on the system is told how long each frame's threads and

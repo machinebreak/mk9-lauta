@@ -10,6 +10,11 @@
  * and what was lowered is tried again: at once when the numbers leave no doubt, else after a while that doubles with each
  * try that fails. A menu says nothing of what a fight takes: only a fight raises.
  *
+ * Online (2026-12-26, issue #42: a phone that did 60 alone was left at 30 for whole matches): what the game waits for the
+ * other players is not this phone's work (others), nor is a fight's opening like the rest of it (Pause); and a picture
+ * halved for the processor comes back when a drawn frame leaves the processor room, which can be measured, where what
+ * the GPU would do with all of them cannot.
+ *
  * Only numbers come in and go out: tools/android/quality_sim plays phones of every kind against it.
  */
 #pragma once
@@ -36,20 +41,31 @@ public:
 
   int level() const { return level_; }
   bool skipping() const { return skipping_; }
+  bool processor() const { return processor_; }  // every other frame is for the processor's sake, not the GPU's
   const char *why() const { return why_; }
+  double own() const { return last_own_; }  // ms of the processor's a drawn frame took, in the last window
 
-  void Start(int level, bool skipping) {
+  void Start(int level, bool skipping, bool processor = false) {
     *this = PhoneQuality{};
     level_ = level;
     skipping_ = skipping;
+    processor_ = processor;
     started_ = true;
   }
 
-  // One Swap, at 'now' (seconds). wait: from the last one's release to this one (ms); drawn: that frame was. gpu: a
-  // function that gives the median time (ms) of the frames the GPU drew since it was last called, 0 when it does not
-  // know. True: level() or skipping() changed.
+  // The Swaps from the last one to this one say nothing (a fight online being set up), nor do those right after it.
+  void Pause(double now) {
+    swaps_ = late_ = drawn_ = long_ = slow_ = 0;
+    sum_ = long_sum_ = own_ = 0.0;
+    last_ = -1.0;
+    quiet_until_ = std::max(quiet_until_, now + 0.5);
+  }
+
+  // One Swap, at 'now' (seconds). wait: from the last one's release to this one (ms), others: how much of it the game
+  // waited for other players; drawn: that frame was. gpu: a function that gives the median time (ms) of the frames the
+  // GPU drew since it was last called, 0 when it does not know. True: level() or skipping() changed.
   template <typename Gpu>
-  bool Frame(double now, double wait, bool drawn, const Limits &limits, Gpu &&gpu) {
+  bool Frame(double now, double wait, double others, bool drawn, const Limits &limits, Gpu &&gpu) {
     if (!started_)
       Start(limits.chosen, false);
     // what the player no longer allows
@@ -69,10 +85,14 @@ public:
     }
     // how far apart they come: a drawn one that is late and the next that is not make two in time. (A load's long ones
     // count as late, no more.)
-    const double step = last_ >= 0.0 ? std::min((now - last_) * 1000.0, 100.0) : kFrame;
+    double step = last_ >= 0.0 ? std::min((now - last_) * 1000.0, 100.0) : kFrame;
+    if (step > kFrame)
+      step = std::max(step - others, kFrame);
+    wait = std::max(wait - others, 0.0);
     last_ = now;
     ++swaps_;
     drawn_ += drawn;
+    own_ += drawn ? wait : 0.0;
     late_ += wait > kFrame + 0.4;
     sum_ += step;
     if (step > 3.0 * kFrame) {
@@ -91,8 +111,10 @@ public:
     const double mean = sum_ / swaps_;                          // of a Swap
     const double apart = sum_ / std::max<uint32_t>(drawn_, 1);  // of a drawn frame
     const double share = double(late_) / swaps_, seconds = sum_ / 1000.0;
+    const double own = own_ / std::max<uint32_t>(drawn_, 1);    // of the processor's, a drawn frame
+    last_own_ = own;
     swaps_ = late_ = drawn_ = long_ = 0;
-    sum_ = long_sum_ = 0.0;
+    sum_ = long_sum_ = own_ = 0.0;
     const double measured = gpu();
     if (now < quiet_until_)
       return false;  // what was changed is not in the numbers yet
@@ -103,8 +125,15 @@ public:
     if (share > 0.2 && mean > kFrame + 0.3)
       return Late(now, limits, mean, apart, cost, known);
     slow_ = 0;
-    if (share < 0.06 && limits.fight)
-      return Fine(now, limits, seconds, cost, known);
+    if (!limits.fight)
+      return false;
+    // every other frame for the processor's sake, and now one that is drawn leaves it room, the frames a rollback runs
+    // again and all: every frame, at what the GPU did before (if that does not hold, back, and longer until the next try)
+    roomy_ = skipping_ && !limits.half && processor_ && own < 0.8 * kFrame && share < 0.15 ? roomy_ + seconds : 0.0;
+    if (roomy_ >= std::max(4.0, settle_) && now >= next_raise_)
+      return Raise(now, level_, false, "the processor has room for every frame");
+    if (share < 0.06)
+      return Fine(now, limits, seconds, cost, own, known);
     return false;
   }
 
@@ -119,7 +148,7 @@ private:
   void Clear(double now) {
     quiet_until_ = now + 0.25;
     slow_ = 0;
-    fine_ = 0.0;
+    fine_ = roomy_ = 0.0;
   }
 
   bool Go(double now, int level, bool skipping, const char *why) {
@@ -136,26 +165,31 @@ private:
 
   bool Late(double now, const Limits &limits, double mean, double apart, double cost, bool known) {
     fine_ = 0.0;
-    // the last raise did not hold: back, and longer until the next one
-    if (raised_at_ >= 0.0 && now - raised_at_ < 10.0) {
+    ++slow_;
+    // (a GPU that holds the frames back never rests: Android's governor leaves one that waits for the processor some
+    // time to spare, whatever its clock)
+    const bool processor = known && cost < 0.9 * apart;
+    // the last raise did not hold: back, and longer until the next one. (For the processor's sake after three windows, as
+    // below: the frames a rollback runs again make one late now and then, and a raise that met them was taken back.)
+    if (raised_at_ >= 0.0 && now - raised_at_ < 10.0 && (!processor || slow_ >= 3)) {
       raised_at_ = -1.0;
       wait_ = std::min(wait_ * 2.0, 900.0);
       next_raise_ = now + wait_;
       fell_ = false;
+      processor_ = processor;
       return Go(now, before_level_, before_skipping_, "the last step up did not hold");
     }
-    ++slow_;
     if (mean < 18.5 && slow_ < 2)
       return false;  // a little late: once more, to be sure
-    // (a GPU that holds the frames back never rests: Android's governor leaves one that waits for the processor some
-    // time to spare, whatever its clock)
-    if (known && cost < 0.9 * apart) {
+    if (processor) {
       // the processor's: fewer frames to draw are less work for two of its three threads; the pixels are none. (Not a
       // load's, whose frames are late whatever is drawn.)
       if (!limits.fight)
         return false;
-      if (slow_ >= 3 && !skipping_ && limits.skip)
+      if (slow_ >= 3 && !skipping_ && limits.skip) {
+        processor_ = true;
         return Go(now, level_, true, "the processor cannot draw them all");
+      }
       if (slow_ >= 6 && level_ > 0 && limits.resolution)
         return Go(now, level_ - 1, skipping_, "still late");  // (or the GPU's times are not what they say)
       return false;
@@ -175,15 +209,17 @@ private:
       for (int l = top; l >= bottom; --l) {
         if (At(limits, cost, l) > Budget(s) * 0.86)
           continue;
+        processor_ = processor_ && skipping_;
         return Go(now, l, s != 0, "the GPU cannot draw them in time");
       }
     }
     if (!limits.resolution)
       level = level_;
+    processor_ = processor_ && skipping_;
     return Go(now, level, skipping, "the GPU cannot draw them in time: the least there is");
   }
 
-  bool Fine(double now, const Limits &limits, double seconds, double cost, bool known) {
+  bool Fine(double now, const Limits &limits, double seconds, double cost, double own, bool known) {
     fine_ += seconds;
     held_ += seconds;
     if (raised_at_ >= 0.0 && now - raised_at_ > 30.0) {
@@ -203,7 +239,13 @@ private:
     // the next better: every frame at the highest that fits, before every other frame at a higher one
     int level = std::min(level_ + 1, limits.chosen);
     bool skipping = skipping_;
-    if (skipping_ && !limits.half) {
+    if (skipping_ && !limits.half && processor_) {
+      // for the processor's sake: what the GPU has left says nothing of it (Frame's roomy_ does). Alone, a try now and then
+      if (!limits.steady && fine_ >= wait_ && own < 0.95 * kFrame)
+        return Raise(now, level_, false, "tried again");
+      if (level == level_)
+        return false;
+    } else if (skipping_ && !limits.half) {
       const int bottom = limits.resolution ? 0 : level_;
       int every = bottom;
       for (int l = limits.resolution ? limits.chosen : level_; l > bottom && every == bottom; --l)
@@ -238,7 +280,9 @@ private:
   bool skipping_ = false;
   const char *why_ = "";
   uint32_t swaps_ = 0, late_ = 0, drawn_ = 0, long_ = 0, slow_ = 0;
-  double sum_ = 0.0, long_sum_ = 0.0, last_ = -1.0;
+  double sum_ = 0.0, long_sum_ = 0.0, own_ = 0.0, last_own_ = 0.0, last_ = -1.0;
+  bool processor_ = false;
+  double roomy_ = 0.0;        // seconds of windows with room in the processor for every frame
   double fine_ = 0.0;         // seconds of windows without late frames
   double quiet_until_ = 0.0;
   double wait_ = 20.0;        // of fine windows before a raise that may not hold

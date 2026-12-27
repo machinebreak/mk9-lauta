@@ -78,7 +78,10 @@ class Timeline {
   // Right after Advance: every shadowed page compared with memory; the ones that changed with a clean card (a writer
   // that marks none: the kernel's clock, file reads into the audio library's buffers) are logged, taken into the
   // shadow and become suspects: from then on every Advance compares them too. Returns how many.
-  size_t Verify(uint8_t* base);
+  // mk9-lauta (2026-12-26): parts: each call does one of that many of the pages (all 66 MB of a fight and as many of the
+  // shadow are more than a phone reads in a frame). A page that changed keeps its difference until its part comes, but
+  // for a store with a card in between, which takes the whole page.
+  size_t Verify(uint8_t* base, size_t parts = 1);
   size_t suspect_pages() const { return suspects_.size(); }
   const std::vector<uint32_t>& suspects() const { return suspects_; }
   uint64_t frame() const { return frame_; }
@@ -115,6 +118,8 @@ class Timeline {
   std::vector<uint8_t> foreign_;                    // by page: 1 = another thread writes it, or not the simulation
   std::vector<std::pair<uint32_t, uint32_t>> untracked_;  // what is not the simulation (sound_memory.h)
   size_t untracked_pages_ = 0;
+  std::vector<uint32_t> verify_pages_;              // the pass Verify is at: its pages, and how far it got
+  size_t verify_at_ = 0;
   std::vector<uint32_t> suspects_;                  // pages written with no card marked: compared at every Advance
   std::vector<uint8_t> suspect_;                    // by page: 1 = in suspects_
   std::vector<uint8_t> committed_;                  // by page: 1 = committed at the last RefreshCommitted

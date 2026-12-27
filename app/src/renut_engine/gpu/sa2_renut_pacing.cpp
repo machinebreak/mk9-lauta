@@ -75,8 +75,9 @@ REXCVAR_DEFINE_BOOL(mk9_phone_quality, MK9_PHONE_QUALITY, "MK9/Renderer",
                     "mk9_dynamic_resolution and mk9_draw_mode auto as a phone needs them (phone_quality.h): by the "
                     "frames that come late, not by the GPU's time alone; a PC's way: off");
 REXCVAR_DEFINE_STRING(mk9_quality_learned, "", "MK9/Renderer",
-                      "Written by the game on a phone: the resolution chosen, the one its fights ended up at and which "
-                      "frames were drawn (\"720p 540p all\"): where the next start begins from");
+                      "Written by the game on a phone: the resolution chosen, the one its fights ended up at, which "
+                      "frames were drawn (all; half, for the GPU; processor, half for its sake) and the rule that "
+                      "chose (\"720p 540p all 2\"): where the next start begins from");
 #if defined(__ANDROID__)
 REXCVAR_DEFINE_INT32(mk9_output_lines, -1, "MK9/Renderer",
                      "The lines of the images a phone's screen is given, which the display makes its own size: -1 by the "
@@ -336,6 +337,8 @@ bool Playing();
 namespace mk9::netplay {  // (online/netplay.h)
 int GameState();
 bool SessionGame();
+double WaitedMs();
+bool FightOpening();
 }
 namespace mk9::options_ui {  // (options_ui.h)
 bool SaveToConfig(const std::vector<std::pair<std::string, std::string>>& values);
@@ -454,7 +457,28 @@ void ChooseOutputFor(int level) {
 // mk9-lauta (2026-12-25): a phone's (phone_quality.h).
 PhoneQuality g_phone;
 
-const char* Learned() { return g_phone.skipping() ? "half" : "all"; }
+const char* Learned() { return !g_phone.skipping() ? "all" : g_phone.processor() ? "processor" : "half"; }
+
+// mk9_quality_learned, when it was learnt for the resolution chosen now. (2026-12-26: not what 1.5.1-android.5 and
+// before learnt, with no rule at its end: an online fight left it at the least.)
+struct LearnedQuality {
+  bool there = false;
+  int level = 0;
+  bool half = false, processor = false;
+};
+LearnedQuality QualityLearned() {
+  LearnedQuality q;
+  char chosen[8] = {}, level[8] = {}, frames[16] = {}, rule[8] = {};
+  const int now = ::renut::gpu::ResolutionLevel();
+  if (std::sscanf(REXCVAR_GET(mk9_quality_learned).c_str(), "%7s %7s %15s %7s", chosen, level, frames, rule) == 4 &&
+      !std::strcmp(rule, "2") && ::renut::gpu::ResolutionLevelOf(chosen) == now) {
+    q.there = true;
+    q.level = std::min(::renut::gpu::ResolutionLevelOf(level), now);
+    q.processor = !std::strcmp(frames, "processor");
+    q.half = q.processor || !std::strcmp(frames, "half");
+  }
+  return q;
+}
 
 // mk9-lauta (2026-12-26): a menu takes a third of what a fight does: a phone whose fights are drawn every other frame
 // draws its menus whole, until they come late as well (then a minute as the fights, and again).
@@ -482,6 +506,18 @@ void NoteWorkOnPhone(double work_ms, bool drawn) {
   static double changed_at = 0.0;
   if (mk9::movie::Playing()) return;  // its frames' pace is the movie's
   const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+  // mk9-lauta (2026-12-26): what the game waited for other players comes off this frame's time, or off the next one's
+  // (its thread goes up to a frame ahead of the Swaps')
+  static double waited_before = 0.0, owed = 0.0;
+  const double waited = mk9::netplay::WaitedMs();
+  owed = std::min(owed + waited - std::exchange(waited_before, waited), 200.0);
+  const double others = std::clamp(work_ms - PhoneQuality::kFrame, 0.0, owed);
+  owed = (owed - others) * 0.5;
+  if (started && mk9::netplay::FightOpening()) {
+    g_phone.Pause(now);
+    TakeGpuMedian();
+    return;
+  }
   const int mode = DrawMode();
   PhoneQuality::Limits limits;
   limits.chosen = ::renut::gpu::ResolutionLevel();
@@ -497,17 +533,14 @@ void NoteWorkOnPhone(double work_ms, bool drawn) {
     started = true;
     changed_at = now;
     // where the last game's fights ended up, with the same settings
-    char chosen[8] = {}, level[8] = {}, frames[8] = {};
-    if (std::sscanf(REXCVAR_GET(mk9_quality_learned).c_str(), "%7s %7s %7s", chosen, level, frames) == 3 &&
-        ::renut::gpu::ResolutionLevelOf(chosen) == limits.chosen) {
-      const int from = std::min(::renut::gpu::ResolutionLevelOf(level), limits.chosen);
-      g_phone.Start(limits.resolution ? from : limits.chosen, limits.skip && !std::strcmp(frames, "half"));
+    if (const LearnedQuality q = QualityLearned(); q.there) {
+      g_phone.Start(limits.resolution ? q.level : limits.chosen, limits.skip && q.half, q.processor);
       changed = true;
     }
   }
   static WholeMenus menus;
   const bool menu = (state == 2 || state == 3 || state == 7) && !limits.steady;  // (attract, the main menu, the select)
-  const bool whole = menu && !changed && g_phone.skipping() && !limits.half && menus.Frame(now, work_ms);
+  const bool whole = menu && !changed && g_phone.skipping() && !limits.half && menus.Frame(now, work_ms - others);
   if (!menu) menus.Reset();
   if (!whole && g_auto.skipping != g_phone.skipping()) g_auto.skipping = g_phone.skipping();
   if (whole && g_auto.skipping) {
@@ -516,14 +549,14 @@ void NoteWorkOnPhone(double work_ms, bool drawn) {
   }
   double gpu = 0.0;
   const bool moved =
-      !whole && g_phone.Frame(now, work_ms, drawn, limits, [&] { return gpu = TakeGpuMedian(8); });
+      !whole && g_phone.Frame(now, work_ms, others, drawn, limits, [&] { return gpu = TakeGpuMedian(8); });
   if (moved || changed) {
     ::renut::gpu::SetResolutionCap(g_phone.level());
     g_auto.skipping = g_phone.skipping();
     changed_at = now;
-    REXLOG_INFO("[renut] what this phone draws: {}, {}: {} (the GPU: {:.1f} ms a frame)", LevelName(g_phone.level()),
-                g_phone.skipping() ? "every other frame" : "every frame",
-                moved ? g_phone.why() : "as its last game ended", gpu);
+    REXLOG_INFO("[renut] what this phone draws: {}, {}: {} (the GPU: {:.1f} ms a frame, the processor: {:.1f})",
+                LevelName(g_phone.level()), g_phone.skipping() ? "every other frame" : "every frame",
+                moved ? g_phone.why() : "as its last game ended", gpu, g_phone.own());
   }
 #if defined(__ANDROID__)
   // the output follows what the fights settled at, or the player's choice; not in a fight: it is made again, and that shows
@@ -540,7 +573,8 @@ void NoteWorkOnPhone(double work_ms, bool drawn) {
   static std::string saved = REXCVAR_GET(mk9_quality_learned);
   if (limits.fight && now - changed_at > 45.0) {
     changed_at = now;
-    const std::string learned = std::string(LevelName(limits.chosen)) + " " + LevelName(g_phone.level()) + " " + Learned();
+    const std::string learned =
+        std::string(LevelName(limits.chosen)) + " " + LevelName(g_phone.level()) + " " + Learned() + " 2";
     if (learned != saved) {
       saved = learned;
       rex::cvar::SetFlagByName("mk9_quality_learned", learned);
@@ -588,12 +622,7 @@ void ChooseOutput(bool turned) {
   int level = g_output_level;
   if (level < 0) {  // the first window; one after it (back from another app) as the last
     level = ::renut::gpu::ResolutionLevel();
-    char chosen[8] = {}, learned[8] = {};
-    if (REXCVAR_GET(mk9_dynamic_resolution) &&
-        std::sscanf(REXCVAR_GET(mk9_quality_learned).c_str(), "%7s %7s", chosen, learned) == 2 &&
-        ::renut::gpu::ResolutionLevelOf(chosen) == level) {
-      level = std::min(level, ::renut::gpu::ResolutionLevelOf(learned));
-    }
+    if (const LearnedQuality q = QualityLearned(); q.there && REXCVAR_GET(mk9_dynamic_resolution)) level = q.level;
   }
   ChooseOutputFor(level);
 }

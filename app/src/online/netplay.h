@@ -40,6 +40,11 @@ bool Active();
 // mk9-lauta (2026-12-11): the game thread waits for another machine now (its inputs, a barrier, the handshake): a
 // stall that is the network's or the other game's, not this game's (the hang watch, mk9_hang_watch.h). Any thread.
 bool WaitingForPeer();
+// mk9-lauta (2026-12-26): how long the game has waited so far for other machines (their inputs, a fight's barrier), and
+// whether a fight online is in its opening (its first two seconds, in lockstep while the rollback learns its memory).
+// Neither says what this machine can draw. Any thread (sa2_renut_pacing.cpp).
+double WaitedMs();
+bool FightOpening();
 // mk9-lauta (2026-12-23): a fight's start waits for the graphics its stage and its fighters need (mk9_prebuild_wait_s),
 // with the picture still: how many of them there were and are left, for how long it has been and how long it may be at
 // most. total 0: no wait. Any thread (the line that says so, ui/notices.cpp).
